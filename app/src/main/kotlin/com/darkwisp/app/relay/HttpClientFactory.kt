@@ -1,6 +1,7 @@
 package com.darkwisp.app.relay
 
 import android.content.Context
+import android.os.Looper
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -40,6 +41,7 @@ object HttpClientFactory {
     @Volatile private var mediaClient: OkHttpClient? = null
     @Volatile private var nip05Client: OkHttpClient? = null
     @Volatile private var downloadClient: OkHttpClient? = null
+    @Volatile private var blossomUploadClient: OkHttpClient? = null
     @Volatile private var dmMediaClient: OkHttpClient? = null
     @Volatile private var relayClient: OkHttpClient? = null
     @Volatile private var loopbackClient: OkHttpClient? = null
@@ -88,6 +90,7 @@ object HttpClientFactory {
             mediaClient = null
             nip05Client = null
             downloadClient = null
+            blossomUploadClient = null
             dmMediaClient = null
             relayClient = null
             // loopbackClient intentionally survives — never proxied, can't leak
@@ -124,7 +127,12 @@ object HttpClientFactory {
             }
     }
 
-    fun createRelayClient(): OkHttpClient = track(relayClientBuilder().applyProxy().build())
+    fun createRelayClient(): OkHttpClient = track(relayClientBuilder()
+        .followSslRedirects(false)
+        .addInterceptor { chain ->
+            if (!chain.request().url.isHttps) throw java.io.IOException("Remote relays require WSS")
+            chain.proceed(chain.request())
+        }.applyProxy().build())
 
     /** Shared relay WebSocket client; relays resolve it through their client provider on every (re)connect. */
     fun getRelayClient(): OkHttpClient {
@@ -141,7 +149,13 @@ object HttpClientFactory {
     fun getLoopbackClient(): OkHttpClient {
         loopbackClient?.let { return it }
         return synchronized(this) {
-            loopbackClient ?: relayClientBuilder().build().also { loopbackClient = it }
+            loopbackClient ?: relayClientBuilder().followRedirects(false).addInterceptor { chain ->
+                val url = chain.request().url
+                if (!url.isHttps && !RelayConfig.isLocalRelayUrl(url.toString().replaceFirst("http://", "ws://"))) {
+                    throw java.io.IOException("Only local relays may use WS")
+                }
+                chain.proceed(chain.request())
+            }.build().also { loopbackClient = it }
         }
     }
 
@@ -199,6 +213,18 @@ object HttpClientFactory {
 
     // Full-file downloads need longer read timeouts than streaming —
     // a stalled chunk on a flaky connection shouldn't kill the download.
+    fun getBlossomUploadClient(): OkHttpClient {
+        blossomUploadClient?.let { return it }
+        return synchronized(this) {
+            blossomUploadClient ?: createHttpClient(
+                connectTimeoutSeconds = 10,
+                readTimeoutSeconds = 60,
+                writeTimeoutSeconds = 60,
+                followRedirects = false
+            ).also { blossomUploadClient = it }
+        }
+    }
+
     fun getDownloadClient(): OkHttpClient {
         downloadClient?.let { return it }
         return synchronized(this) {
@@ -230,6 +256,19 @@ object HttpClientFactory {
     }
 
     fun safeShutdownClient(client: OkHttpClient) {
+        // Eviction may close a TLS socket synchronously, and awaitTermination
+        // is blocking. Keep both off the UI thread, even from lifecycle callers.
+        if (Looper.getMainLooper()?.thread === Thread.currentThread()) {
+            thread(name = "postilla-http-shutdown", isDaemon = true) {
+                runCatching { shutdownClientBlocking(client) }
+                    .onFailure { android.util.Log.w("HttpClientFactory", "Client cleanup failed") }
+            }
+            return
+        }
+        shutdownClientBlocking(client)
+    }
+
+    private fun shutdownClientBlocking(client: OkHttpClient) {
         client.dispatcher.cancelAll()
         client.connectionPool.evictAll()
         client.dispatcher.executorService.shutdown()
@@ -239,6 +278,7 @@ object HttpClientFactory {
             }
         } catch (_: InterruptedException) {
             client.dispatcher.executorService.shutdownNow()
+            Thread.currentThread().interrupt()
         }
     }
 
@@ -252,6 +292,11 @@ object HttpClientFactory {
             .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
             .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
             .followRedirects(followRedirects)
+            .followSslRedirects(false)
+            .addInterceptor { chain ->
+                if (!chain.request().url.isHttps) throw java.io.IOException("HTTPS required")
+                chain.proceed(chain.request())
+            }
             .applyProxy()
 
         if (writeTimeoutSeconds > 0) {

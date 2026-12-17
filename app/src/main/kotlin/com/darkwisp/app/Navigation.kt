@@ -605,6 +605,10 @@ fun WispNavHost(
         deepLinkDmPeerPubkey,
         deepLinkDmConversationKey
     ) {
+        if (deepLinkUri == Nip17Recovery.INBOX_TARGET) {
+            deepLinkRoute = Routes.DM_LIST
+            return@LaunchedEffect
+        }
         val dmPeer = deepLinkDmPeerPubkey
             ?.lowercase()
             ?.takeIf { it.matches(Regex("^[0-9a-f]{64}$")) }
@@ -670,19 +674,11 @@ fun WispNavHost(
         if (currentRoute != Routes.FEED) feedChromeVisible = true
     }
 
-    // Keep NIP-99 items flowing into the shared feed even when users never
-    // open the Marketplace screen itself. The repository applies the same feed
-    // moderation and content filters as it does to ordinary kind-1 notes.
+    // The normal feed already subscribes to NIP-99 kinds. Do not start a
+    // global Marketplace query every time Home resumes (or reset the user's tab).
     LaunchedEffect(currentRoute) {
-        if (currentRoute == Routes.FEED) {
-            marketplaceViewModel.load(
-                selectedScope = com.darkwisp.app.viewmodel.MarketplaceScope.ALL,
-                relayPool = feedViewModel.relayPool,
-                eventRepository = feedViewModel.eventRepo,
-                followedPubkeys = emptyList(),
-                userPubkey = feedViewModel.getUserPubkey(),
-                relayListRepository = feedViewModel.relayListRepo
-            )
+        if (currentRoute != Routes.MARKETPLACE && currentRoute != Routes.MARKETPLACE_SELLER) {
+            marketplaceViewModel.stopLoading()
         }
     }
 
@@ -2424,7 +2420,6 @@ fun WispNavHost(
                 refreshInboxSubscriptionsIfStale()
                 // Decrypt pending gift wraps when signer is available
                 activeSigner?.let { dmListViewModel.decryptPending(it) }
-                dmListViewModel.markDmsRead()
                 // Fetch profile metadata for all DM peers
                 val allParticipants = dmListViewModel.conversationList.value.flatMap { it.participants }
                 for (pubkey in allParticipants) {

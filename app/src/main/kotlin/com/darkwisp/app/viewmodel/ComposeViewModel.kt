@@ -45,7 +45,8 @@ import com.darkwisp.app.repo.ProfileRepository
 import com.darkwisp.app.repo.RelayListRepository
 import com.darkwisp.app.R
 import com.darkwisp.app.ui.util.GifToMp4Converter
-import com.darkwisp.app.ui.util.MediaCompressor
+import com.darkwisp.app.ui.util.ImageOptimizer
+import com.darkwisp.app.ui.util.ImageOptimizationMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -362,8 +363,13 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
         }
     }
 
-    fun uploadMedia(uris: List<Uri>, contentResolver: ContentResolver, signer: NostrSigner? = null) {
+    fun uploadMedia(uris: List<Uri>, contentResolver: ContentResolver, signer: NostrSigner? = null,
+        imageMode: ImageOptimizationMode = ImageOptimizationMode.ORIGINAL,
+        preparedImage: Pair<Uri, com.darkwisp.app.ui.util.MediaCompressor.Result>? = null) {
+        if (uris.isEmpty() || _uploadProgress.value != null) return
+        _uploadProgress.value = "Uploading..."
         viewModelScope.launch {
+            try {
             val total = uris.size
             for ((index, uri) in uris.withIndex()) {
                 // Gallery mode limits: 1 video max, 21 images max, no mixing
@@ -391,26 +397,36 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
                 }
                 try {
                     _uploadProgress.value = if (total > 1) "Uploading ${index + 1}/$total..." else "Uploading..."
-                    val (rawBytes, rawMime, rawExt) = readFileFromUri(contentResolver, uri)
-                    val (bytes, mime, ext) = when {
-                        rawMime == "image/gif" -> GifToMp4Converter.convert(rawBytes, getApplication())
-                        rawMime.startsWith("image/") -> MediaCompressor.compressForContent(rawBytes, rawMime).asTriple()
-                        else -> Triple(rawBytes, rawMime, rawExt)
+                    // Use exactly the bytes measured in the dialog, not a second encoding.
+                    val (bytes, mime, ext) = if (preparedImage != null && preparedImage.first == uri) {
+                        preparedImage.second.asTriple()
+                    } else {
+                        val (rawBytes, rawMime, rawExt) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readFileFromUri(contentResolver, uri) }
+                        when {
+                            rawMime == "image/gif" -> GifToMp4Converter.convert(rawBytes, getApplication())
+                            rawMime.startsWith("image/") -> ImageOptimizer.optimize(rawBytes, rawMime, rawExt, imageMode).asTriple()
+                            else -> Triple(rawBytes, rawMime, rawExt)
+                        }
                     }
                     // Re-extract dimensions from post-pipeline bytes so dim tags match what's uploaded.
-                    val dims = extractDimensionsFromBytes(bytes, mime)
-                    val videoPosterBytes = if (_galleryMode.value && mime.startsWith("video/")) createVideoPosterBytes(bytes) else null
+                    val galleryVideo = _galleryMode.value && mime.startsWith("video/")
+                    val metadataStarted = android.os.SystemClock.elapsedRealtime()
+                    val dims = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { extractDimensionsFromBytes(bytes, mime) }
+                    val videoPosterBytes = if (galleryVideo) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { createVideoPosterBytes(bytes) } else null
                     val videoPosterUrl = videoPosterBytes?.let { poster ->
                         runCatching { blossomRepo.uploadMedia(poster, "image/jpeg", "jpg", signer) }
                             .onFailure { android.util.Log.w("PostillaGallery", "Video poster upload failed", it) }
                             .getOrNull()
                     }
-                    val thumbhash = when {
-                        mime.startsWith("image/") -> createThumbhash(bytes)
-                        videoPosterBytes != null -> createThumbhash(videoPosterBytes)
-                        else -> null
+                    val thumbhash = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        when {
+                            mime.startsWith("image/") -> createThumbhash(bytes)
+                            videoPosterBytes != null -> createThumbhash(videoPosterBytes)
+                            else -> null
+                        }
                     }
-                    val url = blossomRepo.uploadMedia(bytes, mime, ext, signer)
+                    android.util.Log.d("PostillaUpload", "Metadata ready after ${android.os.SystemClock.elapsedRealtime() - metadataStarted} ms; bytes=${bytes.size}")
+                    val url = blossomRepo.uploadMedia(bytes, mime, ext, signer, preserveBytes = mime.startsWith("image/"))
                     _uploadedUrls.value = _uploadedUrls.value + url
                     _uploadedMediaMeta[url] = UploadedMediaMeta(
                         mimeType = mime,
@@ -429,12 +445,16 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
                         _content.value = TextFieldValue(newText, TextRange(newText.length))
                         savedStateHandle["draft_content"] = newText
                     }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
                 } catch (e: Exception) {
                     _error.value = "Upload failed: ${e.message}"
                     break
                 }
             }
-            _uploadProgress.value = null
+            } finally {
+                _uploadProgress.value = null
+            }
         }
     }
 
@@ -1259,9 +1279,13 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
         contentResolver: ContentResolver,
         uri: Uri
     ): Triple<ByteArray, String, String> {
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw Exception("Cannot read file")
         val mimeType = contentResolver.getType(uri) ?: "application/octet-stream"
+        val bytes = contentResolver.openInputStream(uri)?.use {
+            if (mimeType.startsWith("image/") && mimeType != "image/gif") {
+                ImageOptimizer.readBounded(it, ImageOptimizer.MAX_UPLOAD_BYTES)
+                    ?: throw IllegalArgumentException(getApplication<android.app.Application>().getString(R.string.image_opt_too_large))
+            } else it.readBytes()
+        } ?: throw Exception("Cannot read file")
         val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "bin"
         return Triple(bytes, mimeType, ext)
     }

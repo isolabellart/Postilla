@@ -1146,6 +1146,13 @@ fun RichContent(
                                     )
                                 }
                             }
+                            kind == Nip51.KIND_FAVORITE_RELAYS -> {
+                                if (eventRepo != null && segment.author != null && segment.dTag.isEmpty()) {
+                                    FavoriteRelaysCard(segment.author, segment.relays, eventRepo)
+                                } else {
+                                    UnsupportedKindBadge(kind = kind, style = style)
+                                }
+                            }
                             kind == Nip51.KIND_CURATION_SET -> {
                                 if (eventRepo != null && segment.author != null) {
                                     CurationSetCard(
@@ -1870,15 +1877,17 @@ private fun CurationSetCard(
     }
     val curation = remember(event) { event?.let(Nip51::parseCurationSet) }
     val address = remember(author, dTag, relayHints) {
-        Nip19.naddrEncode(dTag, author, Nip51.KIND_CURATION_SET, relayHints)
+        Nip19.naddrEncodeForPreview(dTag, author, Nip51.KIND_CURATION_SET, relayHints)
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clickable {
-            if (onCurationClick != null) onCurationClick(author, dTag, relayHints)
-            else uriHandler.openUri("https://njump.me/" + address)
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clickable(enabled = address != null) {
+            if (address != null) {
+                if (onCurationClick != null) onCurationClick(author, dTag, relayHints)
+                else uriHandler.openUri("https://njump.me/" + address)
+            }
         }
     ) {
         if (curation?.image != null) {
@@ -1921,6 +1930,69 @@ private fun CurationSetCardText(title: String, description: String, itemCount: I
     }
 }
 
+/** Display public relay tags without connecting to them or modifying account settings. */
+@Composable
+private fun FavoriteRelaysCard(
+    author: String,
+    relayHints: List<String>,
+    eventRepo: EventRepository
+) {
+    val kind = Nip51.KIND_FAVORITE_RELAYS
+    val cached = remember(eventRepo, author) { eventRepo.findAddressableEvent(kind, author, "") }
+    val event by remember(eventRepo, author) {
+        eventRepo.observeAddressableEvent(kind, author, "")
+    }.collectAsState(initial = cached)
+    LaunchedEffect(eventRepo, author, relayHints) {
+        eventRepo.requestAddressableEvent(kind, author, "", relayHints)
+    }
+    val relays = remember(event) { event?.let { Nip51.parseRelaySet(it).distinct() }.orEmpty() }
+    var expanded by remember(author) { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(stringResource(R.string.postilla_favorite_relays_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary)
+            Text("NIP-51 · 10012", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (event == null) {
+                Text(stringResource(R.string.postilla_favorite_relays_unavailable),
+                    style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text(stringResource(R.string.relay_count_format, relays.size),
+                    style = MaterialTheme.typography.labelMedium)
+                SelectionContainer {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        relays.take(if (expanded) 100 else 5).forEach { relay ->
+                            Text(relay, style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                if (relays.size > 5) {
+                    TextButton(onClick = { expanded = !expanded }) {
+                        Text(stringResource(if (expanded) R.string.translate_show_less
+                            else R.string.translate_show_more))
+                    }
+                }
+                if (relays.size > 100 && expanded) {
+                    Text(stringResource(R.string.postilla_favorite_relays_preview_limit),
+                        style = MaterialTheme.typography.labelSmall)
+                }
+                if (relays.isEmpty()) {
+                    Text(stringResource(R.string.postilla_favorite_relays_no_public),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun GenericAddressableCard(
     kind: Int,
@@ -1950,15 +2022,17 @@ private fun GenericAddressableCard(
             ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
     }
     val address = remember(kind, author, dTag, relayHints) {
-        Nip19.naddrEncode(dTag, author, kind, relayHints)
+        Nip19.naddrEncodeForPreview(dTag, author, kind, relayHints)
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clickable {
-            if (onAddressClick != null) onAddressClick(kind, author, dTag)
-            else uriHandler.openUri("https://njump.me/" + address)
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clickable(enabled = address != null) {
+            if (address != null) {
+                if (onAddressClick != null) onAddressClick(kind, author, dTag)
+                else uriHandler.openUri("https://njump.me/" + address)
+            }
         }
     ) {
         Column {
@@ -1981,7 +2055,9 @@ private fun GenericAddressableCard(
                         "Not available from current relays · Open on njump.me",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.clickable { uriHandler.openUri("https://njump.me/" + address) }
+                        modifier = Modifier.clickable(enabled = address != null) {
+                            if (address != null) uriHandler.openUri("https://njump.me/" + address)
+                        }
                     )
                 }
             }
@@ -2046,7 +2122,7 @@ private fun ArticleCard(
             Column {
                 if (image != null) {
                     val meta = remember(event.id) { parseImetaTags(event.tags)[image] ?: MediaMeta(url = image) }
-                    val ratio = remember(meta.dimension) { parseAspectRatio(meta.dimension) }
+                    val ratio = remember(meta.dimension) { parseSafeMediaAspectRatio(meta.dimension) }
                     LoadingAsyncImage(
                         model = image,
                         contentDescription = meta.alt ?: title,
@@ -2205,7 +2281,7 @@ private fun LiveStreamCardContent(
                     )
                 } else if (image != null) {
                     val meta = remember(event.id) { parseImetaTags(event.tags)[image] ?: MediaMeta(url = image) }
-                    val ratio = remember(meta.dimension) { parseAspectRatio(meta.dimension) }
+                    val ratio = remember(meta.dimension) { parseSafeMediaAspectRatio(meta.dimension) }
                     val blurPainter = rememberMediaPlaceholderPainter(meta.thumbhash, meta.blurhash, meta.dimension)
                     LoadingAsyncImage(
                         model = image,
@@ -2747,7 +2823,7 @@ private fun ImageWithContextMenu(meta: MediaMeta, onFullScreen: () -> Unit) {
         return
     }
 
-    val ratio = remember(meta.dimension) { parseAspectRatio(meta.dimension) }
+    val ratio = remember(meta.dimension) { parseSafeMediaAspectRatio(meta.dimension) }
     val blurPainter = rememberMediaPlaceholderPainter(meta.thumbhash, meta.blurhash, meta.dimension)
 
     Box {
@@ -2808,11 +2884,9 @@ internal fun InlineVideoPlayerWithFullscreen(
     var loaded by remember(mediaSettings.autoLoadMedia, url) { mutableStateOf(mediaSettings.autoLoadMedia) }
 
     if (!loaded) {
-        val parts = meta.dimension?.split("x")
-        val w = parts?.getOrNull(0)?.toFloatOrNull()
-        val h = parts?.getOrNull(1)?.toFloatOrNull()
-        val ratio = if (w != null && h != null && w > 0f && h > 0f) w / h else 16f / 9f
+        val ratio = (parseSafeMediaAspectRatio(meta.dimension) ?: (16f / 9f)).coerceIn(0.3f, 3f)
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (!constraints.hasBoundedWidth || maxWidth <= 0.dp) return@BoxWithConstraints
             val height = if (ratio >= 1f) (maxWidth / ratio).coerceAtMost(500.dp) else 500.dp
             val width = (height * ratio).coerceAtMost(maxWidth)
             Surface(
@@ -2890,7 +2964,7 @@ internal fun InlineVideoPlayerWithFullscreen(
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    var videoAspectRatio by remember { mutableFloatStateOf(parseAspectRatio(meta.dimension) ?: (16f / 9f)) }
+    var videoAspectRatio by remember { mutableFloatStateOf(parseSafeMediaAspectRatio(meta.dimension) ?: (16f / 9f)) }
     val isMuted by globalMuted.collectAsState()
     var showControls by remember { mutableStateOf(false) }
     var userPaused by remember { mutableStateOf(false) }
@@ -2968,6 +3042,7 @@ internal fun InlineVideoPlayerWithFullscreen(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
     ) {
+        if (!constraints.hasBoundedWidth || maxWidth <= 0.dp) return@BoxWithConstraints
         val constrainedRatio = videoAspectRatio.coerceIn(0.3f, 3f)
         val playerWidth = minOf(maxWidth, 500.dp * constrainedRatio)
         val playerHeight = playerWidth / constrainedRatio
@@ -3324,7 +3399,7 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .heightIn(max = 500.dp)
-            .aspectRatio(videoAspectRatio)
+            .aspectRatio(videoAspectRatio.coerceIn(0.3f, 3f))
             .onGloballyPositioned { coordinates ->
                 val bounds = coordinates.boundsInWindow()
                 val viewHeight = view.height.toFloat()
@@ -3466,14 +3541,6 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
     }
 }
 
-private fun parseAspectRatio(dim: String?): Float? {
-    if (dim == null) return null
-    val parts = dim.split('x')
-    if (parts.size != 2) return null
-    val w = parts[0].toFloatOrNull() ?: return null
-    val h = parts[1].toFloatOrNull() ?: return null
-    return if (h > 0) w / h else null
-}
 
 private val mediaPlaceholderCache = LruCache<String, BitmapPainter>(200)
 

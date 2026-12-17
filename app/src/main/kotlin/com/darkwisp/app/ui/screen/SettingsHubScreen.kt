@@ -42,13 +42,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
+import android.widget.Toast
+import com.darkwisp.app.BuildConfig
+import com.darkwisp.app.MainActivity
+import com.darkwisp.app.SafeStartupGuard
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import com.darkwisp.app.R
 import com.darkwisp.app.ui.component.PostillaSettingsTitle
 
 private const val POSTILLA_PRIVACY_URL =
-    "https://github.com/isolabellart/postilla-android/blob/staging/postilla-indexer-migration-20261121/docs/PRIVACY.md"
+    "https://github.com/isolabellart/Postilla/blob/staging/postilla-v2.0.29-security-20261212/docs/PRIVACY.md"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,6 +77,7 @@ fun SettingsHubScreen(
     onConsole: () -> Unit
 ) {
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
     Scaffold(
         topBar = {
             TopAppBar(
@@ -107,7 +114,18 @@ fun SettingsHubScreen(
                     uriHandler.openUri(POSTILLA_PRIVACY_URL)
                 }
             )
-            entries.forEach { (labelRes, icon, action) ->
+            val visibleEntries = if (BuildConfig.BUILD_TYPE == "staging") entries + Triple(
+                R.string.safe_start_test_title, Icons.Outlined.BugReport, {
+                    if (SafeStartupGuard.requestPreviewTest(context)) {
+                        context.startActivity(Intent(context, MainActivity::class.java)
+                            .setAction(Intent.ACTION_MAIN)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                    } else {
+                        Toast.makeText(context, R.string.safe_start_retry_failed, Toast.LENGTH_LONG).show()
+                    }
+                }
+            ) else entries
+            visibleEntries.forEach { (labelRes, icon, action) ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
