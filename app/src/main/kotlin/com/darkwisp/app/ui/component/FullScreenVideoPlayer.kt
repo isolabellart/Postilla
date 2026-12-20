@@ -64,7 +64,6 @@ fun FullScreenVideoPlayer(
     DisposableEffect(videoUrl) {
         val activity = context.findActivity() ?: return@DisposableEffect onDispose {}
 
-        val ownsPlayer = existingPlayer == null
         val exoPlayer = existingPlayer ?: HttpClientFactory.createExoPlayer(context).apply {
             setMediaItem(MediaItem.fromUri(Uri.parse(videoUrl)))
             prepare()
@@ -72,6 +71,7 @@ fun FullScreenVideoPlayer(
             playWhenReady = true
         }
 
+        PipController.claimPlayback(videoUrl, exoPlayer)
         var minimizedToPip = false
 
         fun minimizeToPip() {
@@ -168,8 +168,15 @@ fun FullScreenVideoPlayer(
         dialog.show()
 
         onDispose {
-            if (!minimizedToPip) VideoMediaSession.release()
-            if (ownsPlayer) exoPlayer.release()
+            // Do not let a programmatic dismissal transfer a released player into PiP.
+            dialog.setOnDismissListener(null)
+            playerView.player = null
+            if (!minimizedToPip) {
+                VideoMediaSession.release()
+                PipController.relinquishPlayback(exoPlayer)
+                exoPlayer.pause()
+                exoPlayer.release()
+            }
             if (dialog.isShowing) dialog.dismiss()
         }
     }

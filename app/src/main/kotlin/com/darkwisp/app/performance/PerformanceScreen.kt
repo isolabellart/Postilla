@@ -28,9 +28,10 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun OfflineNotice() {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+    Surface(color = MaterialTheme.colorScheme.errorContainer) {
         Text(stringResource(R.string.perf_offline), Modifier.fillMaxWidth().statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
+            .padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onErrorContainer)
     }
 }
 

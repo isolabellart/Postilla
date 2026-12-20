@@ -221,7 +221,6 @@ internal sealed interface ContentSegment {
 
 private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "heif")
 private inline val globalMuted: MutableStateFlow<Boolean> get() = PipController.globalMuted
-private inline val activeVideoUrl: MutableStateFlow<String?> get() = PipController.activeVideoUrl
 
 private val videoExtensions = setOf("mp4", "mov", "webm", "m3u8")
 private val audioExtensions = setOf("mp3", "wav", "ogg", "m4a", "flac", "aac")
@@ -2985,6 +2984,11 @@ internal fun InlineVideoPlayerWithFullscreen(
     var playOnCreate by remember(url) { mutableStateOf(false) }
     var resumePositionMs by remember(url) { mutableLongStateOf(0L) }
     var exoPlayer by remember(url) { mutableStateOf<ExoPlayer?>(null) }
+    val previewOwner = remember(url) { Any() }
+    var previewOnly by remember(url) { mutableStateOf(false) }
+    DisposableEffect(previewOwner) {
+        onDispose { PipController.previewLease.release(previewOwner) }
+    }
 
     // Sync volume with global mute state
     LaunchedEffect(isMuted) {
@@ -2995,13 +2999,12 @@ internal fun InlineVideoPlayerWithFullscreen(
         !com.darkwisp.app.images.LocalPrivateImages.current
     DisposableEffect(url, playerWanted, publicClip) {
         if (!playerWanted) return@DisposableEffect onDispose {}
-        val player = (PipController.reclaimPlayer(url)
-            ?: HttpClientFactory.createExoPlayer(context, inline = true, publicClip = publicClip).apply {
+        val player = HttpClientFactory.createExoPlayer(context, inline = true,
+            publicClip = publicClip, preview = previewOnly).apply {
                 setMediaItem(MediaItem.fromUri(Uri.parse(url)))
                 prepare()
                 volume = if (globalMuted.value) 0f else 1f
                 playWhenReady = false
-            }).apply {
                 repeatMode = Player.REPEAT_MODE_ONE
             }
         if (resumePositionMs > 0) player.seekTo(resumePositionMs)
@@ -3009,6 +3012,13 @@ internal fun InlineVideoPlayerWithFullscreen(
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     videoAspectRatio = videoSize.width.toFloat() / videoSize.height.toFloat()
+                }
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) {
+                    previewOnly = false
+                    PipController.previewLease.release(previewOwner)
+                    PipController.claimPlayback(url, player)
                 }
             }
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -3025,20 +3035,21 @@ internal fun InlineVideoPlayerWithFullscreen(
         player.addListener(listener)
         if (playOnCreate) {
             playOnCreate = false
-            activeVideoUrl.value = url
+            PipController.claimPlayback(url, player)
             player.play()
         }
         exoPlayer = player
         onDispose {
             player.removeListener(listener)
-            activeVideoUrl.compareAndSet(url, null)
+            PipController.previewLease.release(previewOwner)
+            PipController.relinquishPlayback(player)
             resumePositionMs = player.currentPosition
             isPlaying = false
             isBuffering = false
             context.updateKeepScreenOn(false)
             exoPlayer = null
             // Only release if not handed off to PiP
-            if (PipController.pipState.value?.url != url) {
+            if (PipController.pipState.value?.player !== player) {
                 player.release()
             }
         }
@@ -3067,24 +3078,27 @@ internal fun InlineVideoPlayerWithFullscreen(
                 val visibleFraction = if (totalHeight > 0) visibleHeight / totalHeight else 0f
                 val player = exoPlayer
                 if (visibleFraction > 0.5f) {
-                    if (shouldAutoPlay && !userPaused) {
-                        val current = activeVideoUrl.value
-                        if (current == null || current == url) {
-                            if (player == null) {
-                                playerWanted = true
-                            } else if (!player.isPlaying) {
-                                activeVideoUrl.value = url
-                                player.play()
-                            }
+                    if (shouldAutoPlay && !userPaused && PipController.canAutoPlay(url, player)) {
+                        if (player == null) {
+                            playerWanted = true
+                        } else if (!player.isPlaying) {
+                            PipController.claimPlayback(url, player, explicit = false)
+                            player.play()
                         }
+                    } else if (!shouldAutoPlay && mediaSettings.autoLoadMedia && publicClip && meta.image.isNullOrBlank() && meta.thumbhash.isNullOrBlank() && meta.blurhash.isNullOrBlank() &&
+                        !playerWanted && PipController.pipState.value == null &&
+                        PipController.previewLease.acquire(previewOwner)) {
+                        previewOnly = true
+                        playerWanted = true
                     }
-                } else if (visibleFraction <= 0f) {
+                } else if (visibleFraction <= 0f || previewOnly) {
                     // Fully off-screen: release the player, keep the position
                     if (playerWanted) playerWanted = false
+                    previewOnly = false
                     userPaused = false
                 } else {
                     if (player?.playWhenReady == true) player.pause()
-                    activeVideoUrl.compareAndSet(url, null)
+                    player?.let { PipController.relinquishPlayback(it) }
                     userPaused = false
                 }
             }
@@ -3099,6 +3113,8 @@ internal fun InlineVideoPlayerWithFullscreen(
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable {
                         userPaused = false
+                        previewOnly = false
+                        PipController.previewLease.release(previewOwner)
                         playOnCreate = true
                         playerWanted = true
                     },
@@ -3234,7 +3250,7 @@ internal fun InlineVideoPlayerWithFullscreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .clickable {
-                        activeVideoUrl.value = url
+                        PipController.claimPlayback(url, player)
                         userPaused = false
                         if (player.playbackState == Player.STATE_ENDED) {
                             player.seekTo(0)
@@ -3347,6 +3363,11 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
     var playOnCreate by remember(url) { mutableStateOf(false) }
     var resumePositionMs by remember(url) { mutableLongStateOf(0L) }
     var exoPlayer by remember(url) { mutableStateOf<ExoPlayer?>(null) }
+    val previewOwner = remember(url) { Any() }
+    var previewOnly by remember(url) { mutableStateOf(false) }
+    DisposableEffect(previewOwner) {
+        onDispose { PipController.previewLease.release(previewOwner) }
+    }
 
     LaunchedEffect(isMuted) {
         exoPlayer?.volume = if (isMuted) 0f else 1f
@@ -3356,13 +3377,12 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
         !com.darkwisp.app.images.LocalPrivateImages.current
     DisposableEffect(url, playerWanted, publicClip) {
         if (!playerWanted) return@DisposableEffect onDispose {}
-        val player = (PipController.reclaimPlayer(url)
-            ?: HttpClientFactory.createExoPlayer(context, inline = true, publicClip = publicClip).apply {
+        val player = HttpClientFactory.createExoPlayer(context, inline = true,
+            publicClip = publicClip, preview = previewOnly).apply {
                 setMediaItem(MediaItem.fromUri(Uri.parse(url)))
                 prepare()
                 volume = if (globalMuted.value) 0f else 1f
                 playWhenReady = false
-            }).apply {
                 repeatMode = Player.REPEAT_MODE_ONE
             }
         if (resumePositionMs > 0) player.seekTo(resumePositionMs)
@@ -3370,6 +3390,13 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     videoAspectRatio = videoSize.width.toFloat() / videoSize.height.toFloat()
+                }
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) {
+                    previewOnly = false
+                    PipController.previewLease.release(previewOwner)
+                    PipController.claimPlayback(url, player)
                 }
             }
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -3386,19 +3413,20 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
         player.addListener(listener)
         if (playOnCreate) {
             playOnCreate = false
-            activeVideoUrl.value = url
+            PipController.claimPlayback(url, player)
             player.play()
         }
         exoPlayer = player
         onDispose {
             player.removeListener(listener)
-            activeVideoUrl.compareAndSet(url, null)
+            PipController.previewLease.release(previewOwner)
+            PipController.relinquishPlayback(player)
             resumePositionMs = player.currentPosition
             isPlaying = false
             isBuffering = false
             context.updateKeepScreenOn(false)
             exoPlayer = null
-            if (PipController.pipState.value?.url != url) {
+            if (PipController.pipState.value?.player !== player) {
                 player.release()
             }
         }
@@ -3418,24 +3446,27 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
                 val visibleFraction = if (totalHeight > 0) visibleHeight / totalHeight else 0f
                 val player = exoPlayer
                 if (visibleFraction > 0.5f) {
-                    if (mediaSettings.videoAutoPlay && !userPaused) {
-                        val current = activeVideoUrl.value
-                        if (current == null || current == url) {
-                            if (player == null) {
-                                playerWanted = true
-                            } else if (!player.isPlaying) {
-                                activeVideoUrl.value = url
-                                player.play()
-                            }
+                    if (mediaSettings.videoAutoPlay && !userPaused && PipController.canAutoPlay(url, player)) {
+                        if (player == null) {
+                            playerWanted = true
+                        } else if (!player.isPlaying) {
+                            PipController.claimPlayback(url, player, explicit = false)
+                            player.play()
                         }
+                    } else if (!mediaSettings.videoAutoPlay && mediaSettings.autoLoadMedia && publicClip &&
+                        !playerWanted && PipController.pipState.value == null &&
+                        PipController.previewLease.acquire(previewOwner)) {
+                        previewOnly = true
+                        playerWanted = true
                     }
-                } else if (visibleFraction <= 0f) {
+                } else if (visibleFraction <= 0f || previewOnly) {
                     // Fully off-screen: release the player, keep the position
                     if (playerWanted) playerWanted = false
+                    previewOnly = false
                     userPaused = false
                 } else {
                     if (player?.playWhenReady == true) player.pause()
-                    activeVideoUrl.compareAndSet(url, null)
+                    player?.let { PipController.relinquishPlayback(it) }
                     userPaused = false
                 }
             }
@@ -3449,6 +3480,8 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable {
                         userPaused = false
+                        previewOnly = false
+                        PipController.previewLease.release(previewOwner)
                         playOnCreate = true
                         playerWanted = true
                     },
@@ -3522,7 +3555,7 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .fillMaxSize()
                     .clickable {
-                        activeVideoUrl.value = url
+                        PipController.claimPlayback(url, player)
                         userPaused = false
                         if (player.playbackState == Player.STATE_ENDED) {
                             player.seekTo(0)
