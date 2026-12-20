@@ -153,7 +153,7 @@ class StartupCoordinator(
         notifSeedJob?.cancel()
         marketplaceWatchlistNotificationsJob?.cancel()
         relayPool.closeOnAllRelays(MARKETPLACE_WATCHLIST_NOTIF_SUB_ID)
-        feedSub.reset()
+        feedSub.reset(clearSelection = clearPersisted)
 
         // Stop lifecycle manager and disconnect relays
         lifecycleManager.stop()

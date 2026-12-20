@@ -102,6 +102,9 @@ class FeedSubscriptionManager(
     /** Call after [reset] and before starting subscriptions for the new account. */
     fun rekeyPubkey(newPubkey: String?) { pubkeyHex = newPubkey }
 
+    private fun canPersistSelection(): Boolean =
+        pubkeyHex != null && keyRepo.getAnonSessionPubkey() == null
+
     private fun selectionKey(field: String): String =
         com.darkwisp.app.performance.feedSelectionKey(pubkeyHex.orEmpty(), field)
 
@@ -293,7 +296,7 @@ class FeedSubscriptionManager(
         _selectedRelaySet.value = null
         _selectedRelay.value = url
         if (_feedType.value == FeedType.RELAY) {
-            if (pubkeyHex != null) prefs.edit()
+            if (canPersistSelection()) prefs.edit()
                 .putString(selectionKey(KEY_LAST_RELAY_URL), url)
                 .remove(selectionKey(KEY_LAST_RELAY_SET_NAME)).remove(selectionKey(KEY_LAST_RELAY_SET_RELAYS))
                 .apply()
@@ -306,7 +309,7 @@ class FeedSubscriptionManager(
         _selectedRelaySet.value = relaySet
         _selectedRelay.value = null
         if (_feedType.value == FeedType.RELAY) {
-            if (pubkeyHex != null) prefs.edit()
+            if (canPersistSelection()) prefs.edit()
                 .putString(selectionKey(KEY_LAST_RELAY_SET_NAME), relaySet.name)
                 .putString(selectionKey(KEY_LAST_RELAY_SET_RELAYS), relaySet.relays.joinToString(","))
                 .remove(selectionKey(KEY_LAST_RELAY_URL))
@@ -1393,7 +1396,7 @@ class FeedSubscriptionManager(
     }
 
     /** Reset state for account switch. */
-    fun reset() {
+    fun reset(clearSelection: Boolean = false) {
         feedEoseJob?.cancel()
         feedEoseJob = null
         refreshJob?.cancel()
@@ -1433,11 +1436,20 @@ class FeedSubscriptionManager(
         _trendingUsersLoading.value = false
         isLoadingMore = false
         hasRestoredFeedType = false
-        // Account selection survives the reset; the next owner reads only its own keys.
+        // Keep the selection on ordinary A→B switches, but delete the old owner's
+        // selection on explicit logout. Anon sessions never read/write this state.
+        if (clearSelection && pubkeyHex != null) {
+            val editor = prefs.edit()
+            for (field in listOf(KEY_LAST_FEED_TYPE, KEY_LAST_RELAY_URL, KEY_LAST_RELAY_SET_NAME,
+                KEY_LAST_RELAY_SET_RELAYS, KEY_LAST_LIST_PUBKEY, KEY_LAST_LIST_DTAG)) {
+                editor.remove(selectionKey(field)).remove(field)
+            }
+            editor.apply()
+        }
     }
 
     private fun persistFeedSelection(type: FeedType) {
-        if (pubkeyHex == null) return
+        if (!canPersistSelection()) return
         val editor = prefs.edit().putString(selectionKey(KEY_LAST_FEED_TYPE), type.name)
         when (type) {
             FeedType.RELAY -> {
@@ -1468,7 +1480,7 @@ class FeedSubscriptionManager(
         if (hasRestoredFeedType) return
         hasRestoredFeedType = true
 
-        if (pubkeyHex == null) return
+        if (!canPersistSelection()) return
         val savedName = prefs.getString(selectionKey(KEY_LAST_FEED_TYPE), null) ?: return
         val savedType = try { FeedType.valueOf(savedName) } catch (_: Exception) { return }
         if (savedType == _feedType.value) return
