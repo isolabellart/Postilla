@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.util.Log
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.awaitClose
@@ -40,6 +39,15 @@ sealed class ConnectivityStatus {
 @OptIn(FlowPreview::class)
 object ConnectivityFlow {
     private const val TAG = "ConnectivityFlow"
+
+    fun isOffline(context: Context): Boolean {
+        val manager = context.applicationContext
+            .getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = manager.activeNetwork ?: return true
+        val caps = manager.getNetworkCapabilities(network) ?: return true
+        return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
 
     fun isWifiConnected(context: Context): Boolean {
         val manager = context.applicationContext
@@ -102,11 +110,8 @@ object ConnectivityFlow {
             }
         }
 
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
-
-        connectivityManager.registerNetworkCallback(request, callback)
+        // Observe the default transport, not secondary Wi-Fi/cellular/VPN networks.
+        connectivityManager.registerDefaultNetworkCallback(callback)
         Log.d(TAG, "Registered network callback")
 
         // Emit initial state

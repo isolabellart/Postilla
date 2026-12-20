@@ -50,3 +50,18 @@ internal class CacheBudget(private val maxUnits: Long) {
     }
     @Synchronized fun release(units: Long) { used -= units }
 }
+
+/** Never restore a previous account's global feed selection. */
+internal fun feedSelectionKey(account: String, field: String): String =
+    "feed_selection_" + positionKey(account, listOf(field))
+
+/** A single opportunistic paused preview, independent of active playback. Main-thread owned. */
+internal class PreviewLease {
+    private var owner: Any? = null
+    fun acquire(candidate: Any): Boolean {
+        if (owner != null && owner !== candidate) return false
+        owner = candidate
+        return true
+    }
+    fun release(candidate: Any) { if (owner === candidate) owner = null }
+}

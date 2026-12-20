@@ -139,4 +139,21 @@ class SmartPerformanceTest {
         assertFalse(PublicVideo.storable(clip().header("Set-Cookie", "test").build(), request().url))
         assertFalse(PublicVideo.storable(clip().build(), request("$url?x").url))
     }
+    @Test fun feedSelectionKeysAreAccountAndFieldScoped() {
+        assertNotEquals(feedSelectionKey("a", "type"), feedSelectionKey("b", "type"))
+        assertNotEquals(feedSelectionKey("a", "type"), feedSelectionKey("a", "relay"))
+        assertEquals(feedSelectionKey("a", "type"), feedSelectionKey("a", "type"))
+    }
+
+    @Test fun previewLeaseIsExclusiveAndOnlyOwnerCanRelease() {
+        val lease = PreviewLease()
+        val a = Any()
+        val b = Any()
+        assertTrue(lease.acquire(a))
+        assertFalse(lease.acquire(b))
+        lease.release(b)
+        assertFalse(lease.acquire(b))
+        lease.release(a)
+        assertTrue(lease.acquire(b))
+    }
 }

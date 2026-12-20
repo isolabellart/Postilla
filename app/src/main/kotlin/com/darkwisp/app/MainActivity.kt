@@ -130,7 +130,7 @@ class MainActivity : FragmentActivity() {
             var wifiAvailable by remember {
                 mutableStateOf(ConnectivityFlow.isWifiConnected(this@MainActivity))
             }
-            var offline by remember { mutableStateOf(false) }
+            var offline by remember { mutableStateOf(ConnectivityFlow.isOffline(this@MainActivity)) }
             val mode by PerformanceMode.mode.collectAsState()
             val limited by PerformanceMode.restricted.collectAsState()
             val foreground by PerformanceMode.foreground.collectAsState()
@@ -151,7 +151,7 @@ class MainActivity : FragmentActivity() {
                 ConnectivityFlow.observe(this@MainActivity).collect {
                     // Inspect Android's active default network, not merely any available
                     // Wi-Fi/cellular transport reported by NetworkCallback.
-                    offline = it is com.darkwisp.app.relay.ConnectivityStatus.Off
+                    offline = ConnectivityFlow.isOffline(this@MainActivity)
                     PerformanceStats.offline = offline
                     wifiAvailable = ConnectivityFlow.isWifiConnected(this@MainActivity)
                     cellularAvailable = ConnectivityFlow.isCellularConnected(this@MainActivity)

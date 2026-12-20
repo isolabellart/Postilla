@@ -102,6 +102,9 @@ class FeedSubscriptionManager(
     /** Call after [reset] and before starting subscriptions for the new account. */
     fun rekeyPubkey(newPubkey: String?) { pubkeyHex = newPubkey }
 
+    private fun selectionKey(field: String): String =
+        com.darkwisp.app.performance.feedSelectionKey(pubkeyHex.orEmpty(), field)
+
     init {
         // Relay feed subs bypass RelayPool's seen-event dedup so events already
         // received by the main feed subscription can still appear in relay feeds.
@@ -290,9 +293,9 @@ class FeedSubscriptionManager(
         _selectedRelaySet.value = null
         _selectedRelay.value = url
         if (_feedType.value == FeedType.RELAY) {
-            prefs.edit()
-                .putString(KEY_LAST_RELAY_URL, url)
-                .remove(KEY_LAST_RELAY_SET_NAME).remove(KEY_LAST_RELAY_SET_RELAYS)
+            if (pubkeyHex != null) prefs.edit()
+                .putString(selectionKey(KEY_LAST_RELAY_URL), url)
+                .remove(selectionKey(KEY_LAST_RELAY_SET_NAME)).remove(selectionKey(KEY_LAST_RELAY_SET_RELAYS))
                 .apply()
             eventRepo.clearRelayFeed()
             subscribeRelayFeed()
@@ -303,10 +306,10 @@ class FeedSubscriptionManager(
         _selectedRelaySet.value = relaySet
         _selectedRelay.value = null
         if (_feedType.value == FeedType.RELAY) {
-            prefs.edit()
-                .putString(KEY_LAST_RELAY_SET_NAME, relaySet.name)
-                .putString(KEY_LAST_RELAY_SET_RELAYS, relaySet.relays.joinToString(","))
-                .remove(KEY_LAST_RELAY_URL)
+            if (pubkeyHex != null) prefs.edit()
+                .putString(selectionKey(KEY_LAST_RELAY_SET_NAME), relaySet.name)
+                .putString(selectionKey(KEY_LAST_RELAY_SET_RELAYS), relaySet.relays.joinToString(","))
+                .remove(selectionKey(KEY_LAST_RELAY_URL))
                 .apply()
             eventRepo.clearRelayFeed()
             subscribeRelayFeed()
@@ -1430,33 +1433,30 @@ class FeedSubscriptionManager(
         _trendingUsersLoading.value = false
         isLoadingMore = false
         hasRestoredFeedType = false
-        prefs.edit()
-            .remove(KEY_LAST_FEED_TYPE).remove(KEY_LAST_RELAY_URL)
-            .remove(KEY_LAST_RELAY_SET_NAME).remove(KEY_LAST_RELAY_SET_RELAYS)
-            .remove(KEY_LAST_LIST_PUBKEY).remove(KEY_LAST_LIST_DTAG)
-            .apply()
+        // Account selection survives the reset; the next owner reads only its own keys.
     }
 
     private fun persistFeedSelection(type: FeedType) {
-        val editor = prefs.edit().putString(KEY_LAST_FEED_TYPE, type.name)
+        if (pubkeyHex == null) return
+        val editor = prefs.edit().putString(selectionKey(KEY_LAST_FEED_TYPE), type.name)
         when (type) {
             FeedType.RELAY -> {
                 val set = _selectedRelaySet.value
                 if (set != null) {
-                    editor.putString(KEY_LAST_RELAY_SET_NAME, set.name)
-                    editor.putString(KEY_LAST_RELAY_SET_RELAYS, set.relays.joinToString(","))
-                    editor.remove(KEY_LAST_RELAY_URL)
+                    editor.putString(selectionKey(KEY_LAST_RELAY_SET_NAME), set.name)
+                    editor.putString(selectionKey(KEY_LAST_RELAY_SET_RELAYS), set.relays.joinToString(","))
+                    editor.remove(selectionKey(KEY_LAST_RELAY_URL))
                 } else {
                     val url = _selectedRelay.value
-                    if (url != null) editor.putString(KEY_LAST_RELAY_URL, url)
-                    editor.remove(KEY_LAST_RELAY_SET_NAME).remove(KEY_LAST_RELAY_SET_RELAYS)
+                    if (url != null) editor.putString(selectionKey(KEY_LAST_RELAY_URL), url)
+                    editor.remove(selectionKey(KEY_LAST_RELAY_SET_NAME)).remove(selectionKey(KEY_LAST_RELAY_SET_RELAYS))
                 }
             }
             FeedType.LIST -> {
                 val list = listRepo.selectedList.value
                 if (list != null) {
-                    editor.putString(KEY_LAST_LIST_PUBKEY, list.pubkey)
-                    editor.putString(KEY_LAST_LIST_DTAG, list.dTag)
+                    editor.putString(selectionKey(KEY_LAST_LIST_PUBKEY), list.pubkey)
+                    editor.putString(selectionKey(KEY_LAST_LIST_DTAG), list.dTag)
                 }
             }
             else -> {}
@@ -1468,7 +1468,8 @@ class FeedSubscriptionManager(
         if (hasRestoredFeedType) return
         hasRestoredFeedType = true
 
-        val savedName = prefs.getString(KEY_LAST_FEED_TYPE, null) ?: return
+        if (pubkeyHex == null) return
+        val savedName = prefs.getString(selectionKey(KEY_LAST_FEED_TYPE), null) ?: return
         val savedType = try { FeedType.valueOf(savedName) } catch (_: Exception) { return }
         if (savedType == _feedType.value) return
 
@@ -1476,8 +1477,8 @@ class FeedSubscriptionManager(
         when (savedType) {
             FeedType.FOLLOWS, FeedType.WITH_REPLIES, FeedType.TRENDING, FeedType.EXTENDED_FOLLOWS -> setFeedType(savedType)
             FeedType.RELAY -> {
-                val relaySetName = prefs.getString(KEY_LAST_RELAY_SET_NAME, null)
-                val relaySetRelays = prefs.getString(KEY_LAST_RELAY_SET_RELAYS, null)
+                val relaySetName = prefs.getString(selectionKey(KEY_LAST_RELAY_SET_NAME), null)
+                val relaySetRelays = prefs.getString(selectionKey(KEY_LAST_RELAY_SET_RELAYS), null)
                 if (relaySetName != null && relaySetRelays != null) {
                     val urls = relaySetRelays.split(",").filter { it.isNotBlank() }.toSet()
                     if (urls.isNotEmpty()) {
@@ -1487,15 +1488,15 @@ class FeedSubscriptionManager(
                         return
                     }
                 }
-                val url = prefs.getString(KEY_LAST_RELAY_URL, null)
+                val url = prefs.getString(selectionKey(KEY_LAST_RELAY_URL), null)
                 if (url != null) {
                     _selectedRelay.value = url
                     setFeedType(FeedType.RELAY)
                 }
             }
             FeedType.LIST -> {
-                val pubkey = prefs.getString(KEY_LAST_LIST_PUBKEY, null) ?: return
-                val dTag = prefs.getString(KEY_LAST_LIST_DTAG, null) ?: return
+                val pubkey = prefs.getString(selectionKey(KEY_LAST_LIST_PUBKEY), null) ?: return
+                val dTag = prefs.getString(selectionKey(KEY_LAST_LIST_DTAG), null) ?: return
                 val list = listRepo.getList(pubkey, dTag)
                 if (list != null) {
                     listRepo.selectList(list)
