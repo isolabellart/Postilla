@@ -8,3 +8,6 @@ Stato: modifica sorgente e test unitari aggiunti, NON ancora compilata/collaudat
 
 ## F2.1 — header (parziale, non validato)
 Panel inline presenza e relay, esclusivi e chiudibili, avatar 42dp max due righe, link profilo e connessioni reali, espansione URL/copia e navigazione relay, nessun polling. Rimosse duplicazioni drawer. Le statistiche esistenti non espongono RTT passivo corrente: stato Connected/Disconnected, non inventare ms. Restano da verificare layout 48dp, trasferimento filtri/avatar in F2.2, visuale compatta e stato account. Nessuna compilazione o collaudo ancora. F2.0 follow-up d144ea9 ha rimosso argomento non supportato dalla card bozze articolo.
+
+## F2.2 — bottom navigation (checkpoint intermedio)
+Header 48dp e tre azioni. Barra conserva capsule/inset, quattro destinazioni, triangolo filtri, avatar; Wallet solo dal drawer. Riusa filtri effettivi ALL/text/articles/gallery/polls/marketplace/stories/live. Foto/video/audio/link separati non esistevano nella baseline: da implementare o mantenere evidenza senza fingere. Avatar attualmente apre Home/drawer; global overlay non ancora migrato (F2.5). Lampo 1s; animazioni e riduzione movimento da validare. Non compilato.

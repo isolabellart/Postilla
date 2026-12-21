@@ -271,6 +271,8 @@ fun FeedScreen(
     onSendStoryDm: (suspend (String, String) -> Result<Unit>)? = null,
     startupHandoff: Boolean = false,
     onStartupFrameReady: () -> Unit = {},
+    drawerRequest: Int = 0,
+    onDrawerRequestConsumed: () -> Unit = {},
 ) {
     val feed by viewModel.feed.collectAsState()
     val feedType by viewModel.feedType.collectAsState()
@@ -526,6 +528,12 @@ fun FeedScreen(
     var showContentFilterDropdown by remember { mutableStateOf(false) }
     var showSocialGraphDialog by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    LaunchedEffect(drawerRequest) {
+        if (drawerRequest != 0) {
+            drawerState.open()
+            onDrawerRequestConsumed()
+        }
+    }
     val scope = rememberCoroutineScope()
     var settingsExpanded by rememberSaveable { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1132,27 +1140,17 @@ fun FeedScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(60.dp)
-                            .padding(horizontal = 12.dp),
+                            .height(48.dp)
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (!drawerOnRight) {
-                            IconButton(
-                                onClick = { scope.launch { drawerState.open() } },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                ProfilePicture(url = userProfile?.picture, size = 34)
-                            }
-                            Spacer(Modifier.width(10.dp))
-                        }
-
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            PostillaBrandMark(size = 32.dp)
-                            Spacer(Modifier.width(10.dp))
-                            PostillaWordmark(fontSize = 23.sp)
+                            PostillaBrandMark(size = 28.dp)
+                            Spacer(Modifier.width(4.dp))
+                            PostillaWordmark(fontSize = 18.sp)
                         }
 
                         IconButton(
@@ -1182,134 +1180,6 @@ fun FeedScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        Box {
-                            IconButton(
-                                onClick = { showContentFilterDropdown = true },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Box(
-                                    Modifier.size(34.dp).background(
-                                        MaterialTheme.colorScheme.surface.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.HeaderControlBackingAlpha),
-                                        CircleShape
-                                    ), contentAlignment = Alignment.Center
-                                ) { Icon(
-                                    imageVector = Icons.Outlined.FilterList,
-                                    contentDescription = stringResource(R.string.tab_all),
-                                    modifier = Modifier.size(24.dp),
-                                    tint = if (contentFilter == FeedContentFilter.ALL) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    }
-                                ) }
-                            }
-                            DropdownMenu(
-                                expanded = showContentFilterDropdown,
-                                onDismissRequest = { showContentFilterDropdown = false },
-                                containerColor = MaterialTheme.colorScheme.surface
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.tab_all)) },
-                                    leadingIcon = { Icon(Icons.Outlined.GridView, contentDescription = null) },
-                                    onClick = {
-                                        viewModel.setFeedContentFilter(FeedContentFilter.ALL)
-                                        showContentFilterDropdown = false
-                                    },
-                                    trailingIcon = if (contentFilter == FeedContentFilter.ALL) {{
-                                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    }} else null
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.tab_text)) },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Article, contentDescription = null) },
-                                    onClick = {
-                                        viewModel.setFeedContentFilter(FeedContentFilter.TEXT_ONLY)
-                                        showContentFilterDropdown = false
-                                    },
-                                    trailingIcon = if (contentFilter == FeedContentFilter.TEXT_ONLY) {{
-                                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    }} else null
-                                )
-                                if (feedType != FeedType.WITH_REPLIES) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.tab_articles)) },
-                                        leadingIcon = { Icon(Icons.Outlined.MenuBook, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.setFeedContentFilter(FeedContentFilter.ARTICLES_ONLY)
-                                            showContentFilterDropdown = false
-                                        },
-                                        trailingIcon = if (contentFilter == FeedContentFilter.ARTICLES_ONLY) {{
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }} else null
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.tab_gallery)) },
-                                        leadingIcon = { Icon(Icons.Outlined.Photo, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.setFeedContentFilter(FeedContentFilter.GALLERY_ONLY)
-                                            showContentFilterDropdown = false
-                                        },
-                                        trailingIcon = if (contentFilter == FeedContentFilter.GALLERY_ONLY) {{
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }} else null
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.tab_polls)) },
-                                        leadingIcon = { Icon(Icons.Outlined.HowToVote, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.setFeedContentFilter(FeedContentFilter.POLLS_ONLY)
-                                            showContentFilterDropdown = false
-                                        },
-                                        trailingIcon = if (contentFilter == FeedContentFilter.POLLS_ONLY) {{
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }} else null
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.tab_marketplace)) },
-                                        leadingIcon = { Icon(Icons.Outlined.Storefront, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.setFeedContentFilter(FeedContentFilter.MARKETPLACE_ONLY)
-                                            showContentFilterDropdown = false
-                                        },
-                                        trailingIcon = if (contentFilter == FeedContentFilter.MARKETPLACE_ONLY) {{
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }} else null
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.tab_stories)) },
-                                        leadingIcon = { Icon(Icons.Outlined.AutoStories, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.setFeedContentFilter(FeedContentFilter.STORIES_ONLY)
-                                            showContentFilterDropdown = false
-                                        },
-                                        trailingIcon = if (contentFilter == FeedContentFilter.STORIES_ONLY) {{
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }} else null
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.tab_live)) },
-                                        leadingIcon = { Icon(Icons.Outlined.LiveTv, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.setFeedContentFilter(FeedContentFilter.LIVE_STREAMS_ONLY)
-                                            showContentFilterDropdown = false
-                                        },
-                                        trailingIcon = if (contentFilter == FeedContentFilter.LIVE_STREAMS_ONLY) {{
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }} else null
-                                    )
-                                }
-                            }
-                        }
-
-                        if (drawerOnRight) {
-                            Spacer(Modifier.width(8.dp))
-                            IconButton(
-                                onClick = { scope.launch { drawerState.open() } },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                ProfilePicture(url = userProfile?.picture, size = 34)
-                            }
-                        }
                     }
                     }
 

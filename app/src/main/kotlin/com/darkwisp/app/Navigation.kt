@@ -737,6 +737,16 @@ fun WispNavHost(
         navController.navigate(route) { launchSingleTop = true }
     }
 
+    var atelierDrawerRequest by remember { mutableStateOf(0) }
+    val bottomProfileKey = feedViewModel.getUserPubkey()
+    val bottomProfileVersion by remember(bottomProfileKey) {
+        bottomProfileKey?.let { feedViewModel.eventRepo.profileVersionFor(it) } ?: kotlinx.coroutines.flow.MutableStateFlow(0)
+    }.collectAsState(initial = 0)
+    val bottomAvatar = remember(bottomProfileKey, bottomProfileVersion) {
+        bottomProfileKey?.let { feedViewModel.eventRepo.getProfileData(it)?.picture }
+    }
+    val bottomFeedFilter by feedViewModel.feedContentFilter.collectAsState()
+    val bottomFeedType by feedViewModel.feedType.collectAsState()
     val newNoteCount by feedViewModel.newNoteCount.collectAsState()
     val hasUnreadDms by dmListViewModel.hasUnreadDms.collectAsState()
     val hasUnreadNotifications by notificationsViewModel.hasUnread.collectAsState()
@@ -745,7 +755,7 @@ fun WispNavHost(
     LaunchedEffect(Unit) {
         notificationsViewModel.zapReceived.collect {
             isZapAnimating = true
-            kotlinx.coroutines.delay(900)
+            kotlinx.coroutines.delay(1000)
             isZapAnimating = false
         }
     }
@@ -953,6 +963,17 @@ fun WispNavHost(
                         isReplyAnimating = isReplyAnimating,
                         notifSoundEnabled = notifSoundEnabled,
                         hiddenTabs = if (anonMode != null) setOf(BottomTab.WALLET) else emptySet(),
+                        avatarUrl = bottomAvatar,
+                        selectedFilter = bottomFeedFilter,
+                        allowSectionFilters = bottomFeedType != FeedType.WITH_REPLIES,
+                        onFilterSelected = { filter ->
+                            feedViewModel.setFeedContentFilter(filter)
+                            if (currentRoute != Routes.FEED) navController.popBackStack(Routes.FEED, false)
+                        },
+                        onAvatarClick = {
+                            atelierDrawerRequest++
+                            if (currentRoute != Routes.FEED) navController.popBackStack(Routes.FEED, false)
+                        },
                         onTabSelected = { tab ->
                             if (currentRoute == tab.route) {
                                 scrollToTopTrigger++
@@ -1105,6 +1126,8 @@ fun WispNavHost(
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
                 scrollToTopTrigger = scrollToTopTrigger,
+                drawerRequest = atelierDrawerRequest,
+                onDrawerRequestConsumed = { atelierDrawerRequest = 0 },
                 startupHandoff = startupHandoff,
                 onStartupFrameReady = {
                     if (navController.currentDestination?.route == Routes.FEED) {
