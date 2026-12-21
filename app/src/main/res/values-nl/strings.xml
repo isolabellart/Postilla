@@ -1599,4 +1599,8 @@
     <string name="marketplace_publish_partial">Opgeslagen door een relay, maar verspreiding via gedeelde Marketplace-relays is niet bevestigd. Andere accounts kunnen nog een oudere versie zien.</string>
     <string name="wallet_spark_address_pending">Spark-adres nog niet bevestigd. Probeer opnieuw of open de app online opnieuw. Registreer geen nieuw adres.</string>
     <string name="wallet_profile_update_unconfirmed">Profielupdate niet bevestigd. Controleer je verbinding of sluit en probeer opnieuw.</string>
+    <string name="search_invalid_reference">Ongeldige of niet-ondersteunde Nostr-verwijzing.</string>
+    <string name="search_partial_results">Zoekopdracht onvolledig. Sommige bronnen reageerden niet; beschikbare resultaten worden getoond.</string>
+    <string name="search_retry_request">Opnieuw proberen</string>
+    <string name="search_no_confirmed_results">Geen bevestigde resultaten</string>
 </resources>

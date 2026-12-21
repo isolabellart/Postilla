@@ -1560,4 +1560,8 @@
     <string name="marketplace_publish_partial">Объявление сохранено ретранслятором, но распространение через общие ретрансляторы Marketplace не подтверждено. Другие аккаунты могут видеть старую версию.</string>
     <string name="wallet_spark_address_pending">Адрес Spark ещё не подтверждён. Повторите попытку или откройте приложение снова с сетью. Не регистрируйте новый адрес.</string>
     <string name="wallet_profile_update_unconfirmed">Обновление профиля не подтверждено. Проверьте подключение или закройте и повторите попытку.</string>
+    <string name="search_invalid_reference">Недопустимая или неподдерживаемая ссылка Nostr.</string>
+    <string name="search_partial_results">Поиск не завершён. Некоторые источники не ответили; показаны доступные результаты.</string>
+    <string name="search_retry_request">Повторить</string>
+    <string name="search_no_confirmed_results">Нет подтверждённых результатов</string>
 </resources>

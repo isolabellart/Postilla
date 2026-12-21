@@ -98,8 +98,7 @@ fun InterfaceScreen(
     onChanged: () -> Unit,
     appearance: FormaAppearance,
     onSelectAppearance: (FormaAppearance) -> Unit,
-    onLegacyDmChanged: (Boolean) -> Unit = {},
-    onReplaySwipeTutorial: () -> Unit = {}
+    onLegacyDmChanged: (Boolean) -> Unit = {}
 ) {
     var textSize by remember { mutableStateOf(interfacePrefs.getTextSize()) }
     var newNotesHidden by remember { mutableStateOf(interfacePrefs.isNewNotesButtonHidden()) }
@@ -339,27 +338,6 @@ fun InterfaceScreen(
                     },
                     colors = wispSwitchColors()
                 )
-            }
-
-            Spacer(Modifier.height(24.dp))
-
-            Text(
-                stringResource(R.string.settings_swipe_tutorial),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                stringResource(R.string.settings_swipe_tutorial_description),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = onReplaySwipeTutorial,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(stringResource(R.string.settings_replay_tutorial))
             }
 
             Spacer(Modifier.height(24.dp))

@@ -1652,4 +1652,8 @@
     <string name="marketplace_publish_partial">リレーに保存されましたが、共有マーケットプレイスリレーへの配信は未確認です。他のアカウントには古い版が表示される場合があります。</string>
     <string name="wallet_spark_address_pending">Sparkアドレスはまだ確認されていません。再試行するか、オンラインでアプリを開き直してください。新しいアドレスは登録しないでください。</string>
     <string name="wallet_profile_update_unconfirmed">プロフィールの更新は未確認です。接続を確認するか、閉じて再試行してください。</string>
+    <string name="search_invalid_reference">無効または未対応の Nostr 参照です。</string>
+    <string name="search_partial_results">検索は未完了です。一部のソースが応答しなかったため、取得できた結果を表示しています。</string>
+    <string name="search_retry_request">再試行</string>
+    <string name="search_no_confirmed_results">確認済みの結果なし</string>
 </resources>

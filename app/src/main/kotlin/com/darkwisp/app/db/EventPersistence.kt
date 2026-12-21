@@ -131,20 +131,49 @@ class EventPersistence(
         }
     }
 
-    fun searchNotes(query: String, limit: Int = 50): List<NostrEvent> {
+    fun searchNotes(query: String, limit: Int = 50, author: String? = null): List<NostrEvent> {
         if (query.isBlank()) return emptyList()
         return try {
-            val entities = box.query(
-                EventEntity_.kind.equal(1)
-                    .and(EventEntity_.content.contains(query, StringOrder.CASE_INSENSITIVE))
-            )
+            val term = query.trim().split(Regex("\\s+")).maxByOrNull { it.length } ?: query
+            val textCondition = EventEntity_.content.contains(term, StringOrder.CASE_INSENSITIVE)
+                .or(EventEntity_.kind.equal(30023).and(EventEntity_.tags.contains(term, StringOrder.CASE_INSENSITIVE)))
+            var condition = EventEntity_.kind.oneOf(intArrayOf(1, 30023)).and(textCondition)
+            if (author != null) condition = condition.and(EventEntity_.pubkey.equal(author))
+            val entities = box.query(condition)
                 .order(EventEntity_.createdAt, io.objectbox.query.QueryBuilder.DESCENDING)
                 .build()
-                .use { it.find(0, limit.toLong()) }
-            entities.mapNotNull { it.toNostrEvent() }
+                .use { it.find(0, limit.toLong() * 4) }
+            entities.mapNotNull { it.toNostrEvent() }.filter { com.darkwisp.app.nostr.matchesSearchText(it, query) }.take(limit)
         } catch (e: Exception) {
             Log.w("EventPersistence", "searchNotes failed: ${e.message}")
             emptyList()
+        }
+    }
+
+    /** Disk resolution uses the exact coordinate, including an empty parameter. */
+    fun searchAddress(target: com.darkwisp.app.nostr.SearchTarget.Address): NostrEvent? {
+        return try {
+            box.query(EventEntity_.pubkey.equal(target.author).and(EventEntity_.kind.equal(target.kind)))
+                .order(EventEntity_.createdAt, io.objectbox.query.QueryBuilder.DESCENDING)
+                .build().use { query ->
+                    var offset = 0L
+                    var best: NostrEvent? = null
+                    while (true) {
+                        val page = query.find(offset, 100)
+                        if (page.isEmpty()) break
+                        for (entity in page) {
+                            val current = best
+                            if (current != null && entity.createdAt < current.created_at) return@use current
+                            val event = entity.toNostrEvent() ?: continue
+                            if (target.matches(event) && (current == null || Nip01EventOrder.isNewer(event, current))) best = event
+                        }
+                        offset += page.size
+                        if (page.size < 100) break
+                    }
+                    best
+                }
+        } catch (_: Exception) {
+            null
         }
     }
 

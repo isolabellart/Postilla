@@ -1653,4 +1653,8 @@
     <string name="marketplace_publish_partial">Enregistré par un relais, mais la diffusion sur les relais partagés du Marketplace reste non confirmée. Les autres comptes peuvent encore voir une ancienne version.</string>
     <string name="wallet_spark_address_pending">Adresse Spark non confirmée. Réessayez ou rouvrez l’application en ligne. Ne créez pas de nouvelle adresse.</string>
     <string name="wallet_profile_update_unconfirmed">Mise à jour du profil non confirmée. Vérifiez la connexion ou fermez et réessayez.</string>
+    <string name="search_invalid_reference">Référence Nostr invalide ou non prise en charge.</string>
+    <string name="search_partial_results">Recherche incomplète. Certaines sources ne répondent pas ; les résultats disponibles sont affichés.</string>
+    <string name="search_retry_request">Réessayer</string>
+    <string name="search_no_confirmed_results">Aucun résultat confirmé</string>
 </resources>

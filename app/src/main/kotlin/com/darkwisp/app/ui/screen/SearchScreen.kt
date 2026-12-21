@@ -70,6 +70,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.darkwisp.app.nostr.Nip02
+import com.darkwisp.app.nostr.Nip23
 import com.darkwisp.app.nostr.Nip69
 import com.darkwisp.app.nostr.NostrEvent
 import com.darkwisp.app.nostr.ProfileData
@@ -87,6 +88,7 @@ import com.darkwisp.app.ui.component.PostCard
 import com.darkwisp.app.ui.component.ProfilePicture
 import com.darkwisp.app.viewmodel.RelayOption
 import com.darkwisp.app.viewmodel.SearchFilter
+import com.darkwisp.app.viewmodel.SearchIssue
 import com.darkwisp.app.viewmodel.SearchViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -131,6 +133,7 @@ fun SearchScreen(
     val users by viewModel.users.collectAsState()
     val notes by viewModel.notes.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
+    val searchIssue by viewModel.searchIssue.collectAsState()
     val selectedRelayOption by viewModel.selectedRelayOption.collectAsState()
     val selectedRelayUrl by viewModel.selectedRelayUrl.collectAsState()
     val searchRelays by viewModel.searchRelays.collectAsState()
@@ -287,9 +290,23 @@ fun SearchScreen(
                 }
             }
 
+            searchIssue?.let { issue ->
+                Text(stringResource(if (issue == SearchIssue.INVALID_REFERENCE) R.string.search_invalid_reference else R.string.search_partial_results),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (issue == SearchIssue.INCOMPLETE && !isSearching) {
+                    TextButton(onClick = { viewModel.search(query, relayPool, eventRepo, muteRepo) }) {
+                        Text(stringResource(R.string.search_retry_request))
+                    }
+                }
+            }
+            // Keep cached/partial results visible while network requests are active.
+            if (isSearching && (users.isNotEmpty() || notes.isNotEmpty())) {
+                androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
             // Results
             when {
-                isSearching -> {
+                isSearching && users.isEmpty() && notes.isEmpty() -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -312,7 +329,7 @@ fun SearchScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                stringResource(R.string.error_no_results_found),
+                                stringResource(if (searchIssue == null) R.string.error_no_results_found else R.string.search_no_confirmed_results),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
@@ -356,7 +373,16 @@ fun SearchScreen(
                                 )
                             }
                         } else {
-                            items(notes, key = { it.id }, contentType = { "post" }) { event ->
+                            items(notes, key = { it.id }, contentType = { if (it.kind == Nip23.KIND_LONG_FORM) "article" else "post" }) { event ->
+                                if (event.kind == Nip23.KIND_LONG_FORM) {
+                                    Column(Modifier.fillMaxWidth().clickable { onNoteClick(event) }.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(Nip23.title(event).ifBlank { event.content.lineSequence().firstOrNull().orEmpty() }, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                        Text(Nip23.summary(event).ifBlank { event.content }, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                        Text(event.pubkey.take(12), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    HorizontalDivider()
+                                    return@items
+                                }
                                 val translationState = remember(translationVersion, event.id) {
                                     translationRepo?.getState(event.id) ?: TranslationState()
                                 }
