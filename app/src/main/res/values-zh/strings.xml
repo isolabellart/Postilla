@@ -1604,4 +1604,5 @@
     <string name="search_partial_results">搜索未完成。部分来源未响应，现显示可用结果。</string>
     <string name="search_retry_request">重试</string>
     <string name="search_no_confirmed_results">没有已确认的结果</string>
+    <string name="forma_filter_links">链接</string>
 </resources>

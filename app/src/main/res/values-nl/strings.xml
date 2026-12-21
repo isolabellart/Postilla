@@ -1603,4 +1603,5 @@
     <string name="search_partial_results">Zoekopdracht onvolledig. Sommige bronnen reageerden niet; beschikbare resultaten worden getoond.</string>
     <string name="search_retry_request">Opnieuw proberen</string>
     <string name="search_no_confirmed_results">Geen bevestigde resultaten</string>
+    <string name="forma_filter_links">Links</string>
 </resources>

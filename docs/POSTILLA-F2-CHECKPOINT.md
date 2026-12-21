@@ -20,3 +20,6 @@ Stories/Live e sezioni nello stesso AnimatedVisibility, barra inferiore con lo s
 
 ## F2.5 — Atelier Drawer (checkpoint intermedio)
 Drawer globale da avatar, non cambia destinazione alla apertura, pop-up focusable ancorato sopra barra, rispetta preferenza lato accessibile, chiusura back/route/account. Riutilizza contenuto e percorsi originali, callback logout estratta senza alterare operazioni, wallet refresh solo apertura, Anon/Tor preservati. Nuove voci Media Center e Living Mark; Communities conservate perché distinte da Rooms. Nessun cambiamento a protocolli o storage. Da verificare compilazione, layout e navigazione reale; F2.0–F2.5 implementazione sorgente intermedia, non gate superati.
+
+## Consolidamento filtri
+Nuove categorie foto/video/audio/link con classificazione locale tramite renderer RichContent e imeta; i filtri storici Galleria/Sondaggi/Marketplace/Tutti restano disponibili. Nessuna richiesta aggiuntiva. Test aggiunti. Versione candidata 2.0.50 build 253; tag/ramo staging non risultavano occupati all'avvio, necessaria verifica prima della promozione. Tutti gli esiti automatici e manuali rimangono in attesa.

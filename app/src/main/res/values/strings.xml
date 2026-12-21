@@ -1931,4 +1931,5 @@
     <string name="search_partial_results">Search incomplete. Some sources did not respond; available results are shown.</string>
     <string name="search_retry_request">Retry</string>
     <string name="search_no_confirmed_results">No confirmed results</string>
+    <string name="forma_filter_links">Links</string>
 </resources>

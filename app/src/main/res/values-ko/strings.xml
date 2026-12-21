@@ -1586,4 +1586,5 @@
     <string name="search_partial_results">검색이 완료되지 않았습니다. 일부 소스가 응답하지 않아 사용 가능한 결과를 표시합니다.</string>
     <string name="search_retry_request">다시 시도</string>
     <string name="search_no_confirmed_results">확인된 결과 없음</string>
+    <string name="forma_filter_links">링크</string>
 </resources>

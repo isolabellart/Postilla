@@ -279,7 +279,7 @@ fun FeedScreen(
     // kind filter directly rebuilds the standard feed, while these sources are separate.
     val visibleFeed = remember(feed, feedType, contentFilter) {
         if (feedType == FeedType.WITH_REPLIES) feed
-        else contentFilter.postKinds?.let { kinds -> feed.filter { it.kind in kinds } } ?: feed
+        else contentFilter.postKinds?.let { kinds -> feed.filter { it.kind in kinds && com.darkwisp.app.ui.component.matchesMediaFilter(it.kind, it.content, it.tags, contentFilter) } } ?: feed
     }
     val sectionOnlyFilter = feedType != FeedType.WITH_REPLIES &&
         contentFilter in setOf(FeedContentFilter.STORIES_ONLY, FeedContentFilter.LIVE_STREAMS_ONLY)
@@ -1313,6 +1313,7 @@ fun FeedScreen(
                                         FeedContentFilter.MARKETPLACE_ONLY -> stringResource(R.string.postilla_feed_no_marketplace)
                                         FeedContentFilter.STORIES_ONLY -> stringResource(R.string.postilla_feed_no_stories)
                                         FeedContentFilter.LIVE_STREAMS_ONLY -> stringResource(R.string.postilla_feed_no_live)
+                                        FeedContentFilter.PHOTOS_ONLY, FeedContentFilter.VIDEOS_ONLY, FeedContentFilter.AUDIO_ONLY, FeedContentFilter.LINKS_ONLY,
                                         FeedContentFilter.ALL -> stringResource(R.string.postilla_feed_no_posts)
                                     },
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -3970,6 +3971,10 @@ private fun FeedContentFilterIconTab(
         FeedContentFilter.TEXT_ONLY -> Icons.AutoMirrored.Outlined.Article to stringResource(R.string.tab_text)
         FeedContentFilter.ARTICLES_ONLY -> Icons.Outlined.MenuBook to stringResource(R.string.tab_articles)
         FeedContentFilter.GALLERY_ONLY -> Icons.Outlined.Photo to stringResource(R.string.tab_gallery)
+        FeedContentFilter.PHOTOS_ONLY -> Icons.Outlined.Photo to stringResource(R.string.profile_gallery_photos)
+        FeedContentFilter.VIDEOS_ONLY -> Icons.Outlined.LiveTv to stringResource(R.string.media_category_videos)
+        FeedContentFilter.AUDIO_ONLY -> Icons.Outlined.WifiTethering to stringResource(R.string.media_category_audio)
+        FeedContentFilter.LINKS_ONLY -> Icons.Outlined.Tag to stringResource(R.string.forma_filter_links)
         FeedContentFilter.POLLS_ONLY -> Icons.Outlined.HowToVote to stringResource(R.string.tab_polls)
         FeedContentFilter.MARKETPLACE_ONLY -> Icons.Outlined.Storefront to stringResource(R.string.tab_marketplace)
         FeedContentFilter.STORIES_ONLY -> Icons.Outlined.AutoStories to stringResource(R.string.tab_stories)
