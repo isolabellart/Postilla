@@ -15,7 +15,7 @@ Mandato: recupero documenti, mockup e approvazioni, non sviluppo.
 - Checkpoint F0 [Library](https://chatgpt.com/library?file_id=libfile_15efdf77c108819197709987727ad801&account_id=personal), F1.1 [Library](https://chatgpt.com/library?file_id=libfile_a0d3ec0123c48191af4fef4fdcd7665f&account_id=personal), F1 [repo](https://github.com/isolabellart/Postilla/blob/ef416efe4725c0f43cff6492933193fac01e02ff/docs/POSTILLA-F1-FORMA-DESIGN-SYSTEM.md), F2 e F2.6 [repo](https://github.com/isolabellart/Postilla/tree/ef416efe4725c0f43cff6492933193fac01e02ff/docs).
 - Quattro riferimenti visivi identificati dalla F0, uno recuperato nei byte originali e con hash coincidente (marchio O-03); altri visibili ma esportazione raw bloccata.
 - Cinque screenshot precedenti di contesto, non classificati come approvazioni.
-- Quattro screenshot reali 2.0.51 copiati nella Library privata `/Sviluppo Postilla/RECOVERY-01/`, insieme al marchio O-03. File di origine hasheati; copia accettata dal servizio Library, non byte-ricontrollata.
+- Quattro screenshot reali 2.0.51 copiati nella Library privata `/Sviluppo Postilla/RECOVERY-01/`, insieme al marchio O-03. File di origine hasheati; **tutte e cinque le copie Library riesportate e verificate SHA-256 identiche agli originali**.
 - Riferimenti storici 2.0.42 su GitHub per otto schermate, SHA blob Git identificati e verificati sull'albero di release; persistono identici nell'albero 2.0.51.
 - Matrice Studio/per-area e inventario asset negli altri due documenti di questo checkpoint.
 
