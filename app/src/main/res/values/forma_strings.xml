@@ -3,4 +3,6 @@
     <string name="forma_text_small">Small</string>
     <string name="forma_text_medium">Medium</string>
     <string name="forma_text_large">Large</string>
+    <string name="forma_theme_semi_dark">Semi-Dark</string>
+    <string name="forma_appearance_body">Choose the appearance of Postilla.</string>
 </resources>

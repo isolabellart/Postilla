@@ -12,12 +12,14 @@ import kotlinx.coroutines.flow.first
 @Composable
 internal fun ReadingPosition(
     state: LazyListState, account: String, filters: List<String?>,
-    items: List<NostrEvent>, headers: Int
+    items: List<NostrEvent>, headers: Int,
+    onInitialRestoreComplete: () -> Unit = {}
 ) {
     val positions = rememberSaveable { Bundle() }
     val key = remember(account, filters) { positionKey(account, filters) }
     val latest by rememberUpdatedState(items)
     val start by rememberUpdatedState(headers)
+    val restored by rememberUpdatedState(onInitialRestoreComplete)
     LaunchedEffect(state, key) {
         val target = positions.getString(key)
         if (target != null) {
@@ -32,6 +34,7 @@ internal fun ReadingPosition(
             if (index != null && index >= 0 && !state.isScrollInProgress &&
                 latest.getOrNull(index)?.id == id) state.scrollToItem(index + start, offset)
         }
+        restored()
         snapshotFlow {
             if (state.isScrollInProgress) null else {
                 val index = state.firstVisibleItemIndex

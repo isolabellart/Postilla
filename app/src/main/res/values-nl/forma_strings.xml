@@ -3,4 +3,6 @@
     <string name="forma_text_small">Klein</string>
     <string name="forma_text_medium">Middel</string>
     <string name="forma_text_large">Groot</string>
+    <string name="forma_theme_semi_dark">Halfdonker</string>
+    <string name="forma_appearance_body">Kies het uiterlijk van Postilla.</string>
 </resources>

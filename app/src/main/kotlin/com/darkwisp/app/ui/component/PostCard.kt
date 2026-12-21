@@ -423,7 +423,7 @@ fun PostCard(
                 ) {
                     if (isTranslating) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.offset(x = 8.dp).size(16.dp),
                             strokeWidth = 1.5.dp,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -445,7 +445,7 @@ fun PostCard(
                                 translationState.status == TranslationStatus.DONE && showTranslation
                             ) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.offset(x = 8.dp).size(20.dp)
                         )
                     }
                 }
@@ -478,7 +478,7 @@ fun PostCard(
                         Icons.Default.MoreVert,
                         contentDescription = stringResource(R.string.cd_more_options),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.offset(x = 10.dp).size(24.dp)
                     )
                 }
                 PostillaDropdownMenu(

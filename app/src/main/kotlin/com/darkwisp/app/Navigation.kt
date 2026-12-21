@@ -2,6 +2,10 @@ package com.darkwisp.app
 
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -305,11 +309,13 @@ fun WispNavHost(
     deepLinkDmPeerPubkey: String? = null,
     deepLinkDmConversationKey: String? = null,
     onDeepLinkConsumed: () -> Unit = {},
-    isDarkTheme: Boolean = true,
-    onToggleTheme: () -> Unit = {},
+    appearance: com.darkwisp.app.ui.theme.FormaAppearance = com.darkwisp.app.ui.theme.FormaAppearance.DARK,
+    onSelectAppearance: (com.darkwisp.app.ui.theme.FormaAppearance) -> Unit = {},
     isLargeText: Boolean = false,
     onInterfaceChanged: () -> Unit = {}
 ) {
+    val isDarkTheme = appearance.isDark
+    val onToggleTheme = { onSelectAppearance(appearance.next()) }
     val navController = rememberNavController()
     val storyReferenceScope = rememberCoroutineScope()
     val authViewModel: AuthViewModel = viewModel()
@@ -698,6 +704,10 @@ fun WispNavHost(
     // After process death, Navigation restores the last screen but the ViewModel
     // is fresh (no relay connections, empty feed). Redirect to LOADING to re-fetch.
     val loadingComplete by feedViewModel.loadingScreenComplete.collectAsState()
+    var startupHandoff by remember { mutableStateOf(false) }
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != Routes.LOADING && currentRoute != Routes.FEED) startupHandoff = false
+    }
     if (currentRoute != null && currentRoute !in nonAppRoutes && !loadingComplete) {
         LaunchedEffect(Unit) {
             feedViewModel.initRelays()
@@ -908,6 +918,7 @@ fun WispNavHost(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
@@ -1049,7 +1060,9 @@ fun WispNavHost(
             )
         }
 
-        composable(Routes.LOADING) {
+        composable(Routes.LOADING, exitTransition = {
+            if (targetState.destination.route == Routes.FEED) ExitTransition.None else null
+        }) {
             // Ensure relays are initialized whenever the loading screen is shown —
             // covers both initial cold start and account switches (where initRelays()
             // is not called eagerly so old relay connections fully close first).
@@ -1059,24 +1072,7 @@ fun WispNavHost(
                 feedViewModel.awaitAccountSwitch()
                 feedViewModel.initRelays()
             }
-            LoadingScreen(
-                viewModel = feedViewModel,
-                onReady = {
-                    val target = deepLinkRoute
-                    if (target != null) {
-                        onDeepLinkConsumed()
-                        // Navigate to Feed first (as backstack root), then to the deep link target
-                        navController.navigate(Routes.FEED) {
-                            popUpTo(Routes.LOADING) { inclusive = true }
-                        }
-                        navController.navigate(target)
-                    } else {
-                        navController.navigate(Routes.FEED) {
-                            popUpTo(Routes.LOADING) { inclusive = true }
-                        }
-                    }
-                }
-            )
+            Box(Modifier.fillMaxSize())
         }
 
         composable("swipe_tutorial") {
@@ -1094,7 +1090,9 @@ fun WispNavHost(
             )
         }
 
-        composable(Routes.FEED) {
+        composable(Routes.FEED, enterTransition = {
+            if (initialState.destination.route == Routes.LOADING) EnterTransition.None else null
+        }) {
             LaunchedEffect(loadingComplete) {
                 if (loadingComplete && !feedViewModel.interfacePrefs.isSwipeTutorialShown()) {
                     feedViewModel.interfacePrefs.setSwipeTutorialShown(true)
@@ -1107,6 +1105,13 @@ fun WispNavHost(
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
                 scrollToTopTrigger = scrollToTopTrigger,
+                startupHandoff = startupHandoff,
+                onStartupFrameReady = {
+                    if (navController.currentDestination?.route == Routes.FEED) {
+                        startupHandoff = false
+                        com.darkwisp.app.performance.PerformanceStats.ready()
+                    }
+                },
                 onCompose = {
                     replyTarget = null
                     quoteTarget = null
@@ -4227,8 +4232,8 @@ fun WispNavHost(
                 interfacePrefs = interfacePrefs,
                 onBack = { navController.popBackStack() },
                 onChanged = onInterfaceChanged,
-                isDarkTheme = isDarkTheme,
-                onToggleTheme = onToggleTheme,
+                appearance = appearance,
+                onSelectAppearance = onSelectAppearance,
                 onLegacyDmChanged = { feedViewModel.refreshDmsAndNotifications() },
                 onReplaySwipeTutorial = { navController.navigate("swipe_tutorial") }
             )
@@ -5039,4 +5044,36 @@ fun WispNavHost(
     } // Box
 
     } // Scaffold
+
+    // One stationary cover above the destination AND floating chrome. No briefly
+    // exposed empty NavHost, crossfade, half-rendered list or animated bottom bar.
+    val showStartupCover = currentRoute == Routes.LOADING ||
+        (currentRoute == null && startDestination == Routes.LOADING) ||
+        (currentRoute == Routes.FEED && startupHandoff) ||
+        (currentRoute != null && currentRoute !in nonAppRoutes && !loadingComplete)
+    if (showStartupCover) {
+        LoadingScreen(
+            viewModel = feedViewModel,
+            modifier = Modifier.pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            },
+            onReady = if (currentRoute == Routes.LOADING) {
+                {
+                    val target = deepLinkRoute
+                    startupHandoff = target == null
+                    if (target != null) onDeepLinkConsumed()
+                    navController.navigate(Routes.FEED) {
+                        popUpTo(Routes.LOADING) { inclusive = true }
+                    }
+                    if (target != null) navController.navigate(target)
+                }
+            } else null
+        )
+    }
+    } // Startup cover
 }

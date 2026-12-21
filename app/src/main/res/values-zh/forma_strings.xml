@@ -3,4 +3,6 @@
     <string name="forma_text_small">小</string>
     <string name="forma_text_medium">中</string>
     <string name="forma_text_large">大</string>
+    <string name="forma_theme_semi_dark">半深色</string>
+    <string name="forma_appearance_body">选择 Postilla 的外观。</string>
 </resources>
