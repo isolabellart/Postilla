@@ -1534,9 +1534,10 @@ fun FeedScreen(
                         val imagePrefs by com.darkwisp.app.images.PublicImages.settings.collectAsState()
                         val allowCellular = com.darkwisp.app.ui.component.LocalMediaSettings.current.allowCellularAutoLoad
                         val autoMedia = com.darkwisp.app.ui.component.LocalMediaSettings.current.autoLoadMedia
+                        val activePerformanceMode by com.darkwisp.app.performance.PerformanceMode.mode.collectAsState()
                         // Keys exclude headers/loaders and stay correct when the displayed feed changes.
                         LaunchedEffect(
-                            listState, viewModel, visibleFeed, feedType, contentFilter, headerCount, imagePrefs, autoMedia, allowCellular,
+                            listState, viewModel, visibleFeed, feedType, contentFilter, headerCount, imagePrefs, autoMedia, allowCellular, activePerformanceMode,
                             selectedList, selectedRelay, selectedRelaySet,
                             trendingMetric, trendingTimeframe, trendingMode
                         ) {

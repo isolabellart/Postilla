@@ -18,3 +18,6 @@ Contatori da snapshot effettivi e deduplicati, stesso elenco relay, limite visiv
 
 ## F2.6.4 — actual connection attempts and measured EOSE explanation
 Aggiunta fase connecting dalle reali transizioni connect, senza timeout fittizi o richieste aggiuntive; spiegazione EOSE vs RTT in 11 lingue. Header spazio numerico stabile e scalabile. Verifica UI e test a gate.
+
+## F2.6.6 — adaptive speculative media policy and documented modes
+Audit delle tre modalità effettive: differenze prefetch 180/90ms, SAVE senza autoplay/prefetch e buffer ridotto; safety flags comuni. SMART evita trasferimenti speculativi su rete a consumo, FAST mantiene permessi espliciti, cambio profilo invalida effetto viewport. Nessun cambio a protocolli, connessione o cache persistente. Documento tecnico per il futuro lancio, nessuna metrica inventata.

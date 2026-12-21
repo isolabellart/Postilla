@@ -9,6 +9,15 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class Mode { SMART, SAVE, FAST }
 
+internal object PerformancePolicy {
+    fun prefetchDelayMillis(mode: Mode): Long = if (mode == Mode.FAST) 90L else 180L
+    // Metered cellular prefetch is opportunistic, never required for visible media.
+    // Smart preserves allowance for explicitly requested media but skips speculative transfers.
+    fun allowSpeculativePrefetch(mode: Mode, restricted: Boolean, metered: Boolean, wifi: Boolean, cellularAllowed: Boolean): Boolean =
+        mode != Mode.SAVE && !restricted && (!metered || (mode == Mode.FAST && !wifi && cellularAllowed))
+}
+
+
 internal object PerformanceMode {
     private val selected = MutableStateFlow(Mode.SMART)
     val mode = selected.asStateFlow()

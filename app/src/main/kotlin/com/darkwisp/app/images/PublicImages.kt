@@ -211,7 +211,7 @@ internal object PublicImages : Interceptor, CacheStrategy {
     suspend fun prefetch(context: Context, urls: List<String>, cellularAllowed: Boolean) {
         val performance = com.darkwisp.app.performance.PerformanceMode
         if (performance.constrained()) return
-        delay(if (performance.mode.value == com.darkwisp.app.performance.Mode.FAST) 90L else 180L)
+        delay(com.darkwisp.app.performance.PerformancePolicy.prefetchDelayMillis(performance.mode.value))
         withContext(Dispatchers.IO) {
             val cm = context.getSystemService(ConnectivityManager::class.java) ?: return@withContext
             val power = context.getSystemService(PowerManager::class.java)
@@ -219,9 +219,11 @@ internal object PublicImages : Interceptor, CacheStrategy {
                 if (performance.constrained()) break
                 val wifi = ConnectivityFlow.isWifiConnected(context)
                 val cellular = cellularAllowed && ConnectivityFlow.isCellularConnected(context)
-                if (!settings.value.allowPrefetch(wifi, cellular, power?.isPowerSaveMode == true ||
-                    cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED ||
-                    (wifi && cm.isActiveNetworkMetered))) break
+                val restricted = power?.isPowerSaveMode == true ||
+                    cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+                if (!com.darkwisp.app.performance.PerformancePolicy.allowSpeculativePrefetch(
+                        performance.mode.value, restricted, cm.isActiveNetworkMetered, wifi, cellular
+                    ) || !settings.value.allowPrefetch(wifi, cellular, restricted)) break
                 if (remoteImage(url)?.hasCredentials() != false) continue
                 SingletonImageLoader.get(context).execute(ImageRequest.Builder(context).data(url)
                     .size(128).memoryCacheKey("avatar:$url:128:${avatarVersions.value[url] ?: 0}").memoryCacheKeyExtra("avatar", "128")
