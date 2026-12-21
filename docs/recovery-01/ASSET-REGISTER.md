@@ -13,7 +13,7 @@ Stato: **PARZIALE; NON equivale ad archivio completo degli Studio**. Originali, 
 |---|---|---|---|---|
 | O-01 | Pennellate header Dark/Light 872×149, originale dichiarato | [Library](https://chatgpt.com/library?file_id=libfile_799a70f344c881919f8df561f69ee96a&account_id=personal) | d2f7739b99c4e543601295afa01d251c9a5caa040c0561f6a5728d0e0714a768 | Visibile, **esportazione bytes negata**; hash storico NON ricalcolato oggi |
 | O-02 | Living Mark organico 1109×776 | [Library](https://chatgpt.com/library?file_id=libfile_90f54848d46881918ab6e816d4b95996&account_id=personal) | 89e1e115148b0576f948236041904b2bb3815716edbbc91fa1d61c3c4aea255a | Visibile, esportazione bytes negata; hash storico |
-| O-03 | Marchio/linguetta 1025×1025, 10943(1).png | [Copia privata RECOVERY-01](https://chatgpt.com/library?file_id=libfile_34ebec20e6ec8191b72d43ff1aa9d7c6&account_id=personal) | 90a9f9cf930b3fe7d996cbae72f8bb6ef64c9f6a346f6266e8631d1cab0cec96 | **File originale recuperato**, dimensioni e SHA-256 ricalcolati e corrispondenti. Copia privata creata. Bytes non caricati nel repository GitHub |
+| O-03 | Marchio/linguetta 1025×1025, 10943(1).png | [Copia privata RECOVERY-01](https://chatgpt.com/library?file_id=libfile_34ebec20e6ec8191b72d43ff1aa9d7c6&account_id=personal) | 90a9f9cf930b3fe7d996cbae72f8bb6ef64c9f6a346f6266e8631d1cab0cec96 | **File originale recuperato**, dimensioni e SHA-256 ricalcolati e corrispondenti; **copia Library riletta e SHA coincidente**. Bytes non caricati nel repository GitHub |
 | O-04 | Wishlist precedente 1080×1098 | [Library](https://chatgpt.com/library?file_id=libfile_157f0091677c819185a0fdc9edce2223&account_id=personal) | ecf6ad79184a063647b170784bc241c1506496a008ce7419c45475dd8e5ed58f | Visibile, esportazione bytes negata; hash storico; verifica che sia mockup **approvato** non disponibile |
 
 ## Screenshot storici identificati da F0 (NON automaticamente mockup approvati)
@@ -35,7 +35,7 @@ Non esporre nel repository pubblico: immagini con profilo/account, saldo e conte
 | E-51-03 | Menu filtri senza icone, 18:24:50 | 960d3001c6139507f05e35b84b3372f7be032cd601d4023457f626601574c228 | [Copia](https://chatgpt.com/library?file_id=libfile_0c6982cdc9b48191b1d41a358439f3a1&account_id=personal) |
 | E-51-04 | Safe area, bottone pubblicazione, 12225.jpg | 026e930ab1a3899c5267a999dca5cb45be2b934a4cc504f224f71894f87d57fe | [Copia](https://chatgpt.com/library?file_id=libfile_c631a621bf6c819183e7782d59638620&account_id=personal) |
 
-Questi SHA sono dei file allegati originali; la copia è stata accettata dalla Library, ma la ricalcolazione dei bytes *della copia* non è stata ancora ottenuta. Il file PNG O-03 è verificato dal byte originale; SHA-256 della copia Library resta da ricontrollare in caso di export.
+**Verifica completata:** le 4 copie Library sono state esportate nuovamente e i rispettivi SHA-256 coincidono byte per byte con quelli degli allegati originali. Anche la copia Library di O-03 è stata esportata e confrontata: hash identico all'originale.
 
 ## Reference release 2.0.42 — riferimenti di repository
 SHA commit release: e2515ff92a01e16f83d0cbecf57a8e71ec31dac0.
