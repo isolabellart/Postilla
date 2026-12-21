@@ -245,60 +245,6 @@ fun WispDrawerContent(
                         )
                     }
                 }
-                if (onlineCount > 0) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                    onClick = onOnlineClick,
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Outlined.Person,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = WispThemeColors.repostColor
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            onlineCount.toString(),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                }
-                Box {
-                    Surface(
-                        onClick = onConnectedRelaysClick,
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Outlined.Hub,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = if (connectedRelayCount > 0) WispThemeColors.repostColor
-                                    else Color(0xFFF08A32)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                connectedRelayCount.toString(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    connectedRelayMenu()
-                }
                 Spacer(modifier = Modifier.weight(1f))
                 IconButton(onClick = onToggleTheme) {
                     Icon(

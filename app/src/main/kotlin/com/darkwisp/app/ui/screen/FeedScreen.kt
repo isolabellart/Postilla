@@ -36,6 +36,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -706,60 +709,6 @@ fun FeedScreen(
     val favoriteRelays by viewModel.relaySetRepo.favoriteRelays.collectAsState()
     val ownRelaySets by viewModel.relaySetRepo.ownRelaySets.collectAsState()
 
-    if (showOnlineSheet) {
-        androidx.compose.material3.ModalBottomSheet(
-            onDismissRequest = { showOnlineSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            Column(
-                modifier = Modifier
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 24.dp)
-                    .navigationBarsPadding()
-            ) {
-                Text(
-                    stringResource(R.string.online_now),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(8.dp))
-                val greenColor = WispThemeColors.repostColor
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.foundation.Canvas(modifier = Modifier.size(8.dp)) {
-                        drawCircle(color = greenColor)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        stringResource(R.string.online_in_network, onlinePubkeys.size),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                Spacer(Modifier.height(16.dp))
-                FlowRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    onlinePubkeys.forEach { pubkey ->
-                        val profile = viewModel.eventRepo.getProfileData(pubkey)
-                        ProfilePicture(
-                            url = profile?.picture,
-                            size = 44,
-                            onClick = {
-                                showOnlineSheet = false
-                                onProfileClick(pubkey)
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
-
     if (showRelayPicker) {
         RelayPickerDialog(
             scoredRelays = viewModel.getScoredRelays(),
@@ -1152,55 +1101,6 @@ fun FeedScreen(
                 walletConfigured = walletConfigured,
                 walletBalanceMsats = walletBalanceMsats,
                 isWatchOnly = isWatchOnly,
-                onlineCount = onlinePubkeys.size,
-                connectedRelayCount = connectedCount,
-                onOnlineClick = {
-                    scope.launch {
-                        drawerState.close()
-                        showOnlineSheet = true
-                    }
-                },
-                onConnectedRelaysClick = { showRelayDropdown = true },
-                connectedRelayMenu = {
-                    DropdownMenu(
-                        expanded = showRelayDropdown,
-                        onDismissRequest = { showRelayDropdown = false }
-                    ) {
-                        val connectedUrls = viewModel.relayPool.getAllConnectedUrls()
-                        if (connectedUrls.isEmpty()) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        stringResource(R.string.postilla_no_relays_connected),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                leadingIcon = { Icon(Icons.Outlined.Hub, contentDescription = null) },
-                                onClick = {}
-                            )
-                        } else {
-                            val coverageCounts = viewModel.getRelayCoverageCounts()
-                            connectedUrls.forEach { url ->
-                                val count = coverageCounts[url]
-                                val label = buildString {
-                                    append(url.removePrefix("wss://").removeSuffix("/"))
-                                    if (count != null && count > 0) append(" ($count)")
-                                }
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(label, style = MaterialTheme.typography.bodyMedium)
-                                    },
-                                    leadingIcon = { Icon(Icons.Outlined.Hub, contentDescription = null) },
-                                    onClick = {
-                                        showRelayDropdown = false
-                                        viewModel.setSelectedRelay(url)
-                                        viewModel.setFeedType(FeedType.RELAY)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                },
                 userStatus = statusVersion.let { userPubkey?.let { viewModel.eventRepo.getUserStatus(it) } },
                 onUpdateStatus = { status ->
                     viewModel.publishUserStatus(status)
@@ -1255,8 +1155,28 @@ fun FeedScreen(
                             PostillaWordmark(fontSize = 23.sp)
                         }
 
+                        IconButton(
+                            onClick = {
+                                showRelayDropdown = false
+                                showOnlineSheet = !showOnlineSheet
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Outlined.Person, contentDescription = stringResource(R.string.online_in_network, onlinePubkeys.size),
+                                tint = if (showOnlineSheet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(
+                            onClick = {
+                                showOnlineSheet = false
+                                showRelayDropdown = !showRelayDropdown
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Outlined.Hub, contentDescription = stringResource(R.string.relay_count_format, connectedCount),
+                                tint = if (showRelayDropdown) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         FormaIconButton(
-                            onClick = onSearch,
+                            onClick = { showOnlineSheet = false; showRelayDropdown = false; onSearch() },
                             imageVector = Icons.Outlined.Search,
                             contentDescription = stringResource(R.string.nav_search),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1391,6 +1311,87 @@ fun FeedScreen(
                             }
                         }
                     }
+                    }
+
+                    if (showOnlineSheet) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(R.string.online_in_network, onlinePubkeys.size),
+                                    modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                                IconButton(onClick = { showOnlineSheet = false }) {
+                                    Icon(Icons.Default.Close, stringResource(R.string.cd_close))
+                                }
+                            }
+                            val columns = remember(onlinePubkeys) { onlinePubkeys.toList().sorted().chunked(2) }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(columns, key = { it.first() }) { pubkeys ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        pubkeys.forEach { pubkey ->
+                                            val version by remember(pubkey) { viewModel.eventRepo.profileVersionFor(pubkey) }.collectAsState()
+                                            val person = remember(pubkey, version) { viewModel.eventRepo.getProfileData(pubkey) }
+                                            Column(
+                                                Modifier.width(72.dp).clickable { showOnlineSheet = false; onProfileClick(pubkey) }
+                                                    .padding(3.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                ProfilePicture(url = person?.picture, size = 42)
+                                                Text(person?.displayString ?: pubkey.take(8), maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (showRelayDropdown) {
+                        val context = LocalContext.current
+                        val maxPanelHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp / 2 - 48).coerceAtLeast(96).dp
+                        var expandedRelay by remember { mutableStateOf<String?>(null) }
+                        val connected = remember(connectedCount) { viewModel.relayPool.getAllConnectedUrls().toSet() }
+                        val relayUrls = remember(connectedCount, connected) { (viewModel.relayPool.getRelayUrls() + connected).distinct().sorted() }
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(R.string.drawer_relays), modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                                IconButton(onClick = { showRelayDropdown = false }) {
+                                    Icon(Icons.Default.Close, stringResource(R.string.cd_close))
+                                }
+                            }
+                            LazyColumn(Modifier.heightIn(max = maxPanelHeight)) {
+                                items(relayUrls, key = { it }) { url ->
+                                    val isConnected = url in connected
+                                    Row(Modifier.fillMaxWidth().clickable { expandedRelay = if (expandedRelay == url) null else url }
+                                        .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(8.dp).background(
+                                            if (isConnected) WispThemeColors.repostColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            CircleShape))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(url.removePrefix("wss://").removePrefix("ws://").removeSuffix("/"),
+                                            modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodyMedium)
+                                        Text(stringResource(if (isConnected) R.string.tab_connected else R.string.postilla_source_disconnected),
+                                            style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    if (expandedRelay == url) {
+                                        Text(url, style = MaterialTheme.typography.bodySmall)
+                                        Row {
+                                            TextButton(onClick = {
+                                                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Relay", url))
+                                            }) { Text(stringResource(R.string.btn_copy)) }
+                                            TextButton(onClick = {
+                                                showRelayDropdown = false
+                                                viewModel.setSelectedRelay(url)
+                                                viewModel.setFeedType(FeedType.RELAY)
+                                            }) { Text(stringResource(R.string.tab_relay)) }
+                                        }
+                                    }
+                                }
+                            }
+                            TextButton(onClick = { showRelayDropdown = false; onRelays() }) {
+                                Text(stringResource(R.string.drawer_relays))
+                            }
+                        }
                     }
 
                     AnimatedVisibility(visible = !autoHideFeedChrome || feedChromeVisible) {
