@@ -538,7 +538,7 @@ internal fun ArticleMarkdownPreview(
                     val link = "https://njump.me/" + block.address.removePrefix("nostr:")
                     Text(buildAnnotatedString { withLink(LinkAnnotation.Url(link)) { append(block.address) } }, color = MaterialTheme.colorScheme.primary)
                 }
-                is ArticleMarkdownBlock.Footnote -> Text("[" + block.id + "] " + block.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                is ArticleMarkdownBlock.Footnote -> Text(buildArticleInlineMarkdown("[" + block.id + "] " + block.text, onHashtagClick), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 is ArticleMarkdownBlock.Math -> ArticleMathFormula(block.text)
                 is ArticleMarkdownBlock.Code -> Text(block.text, modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)).padding(12.dp), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 ArticleMarkdownBlock.Divider -> Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))

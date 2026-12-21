@@ -620,7 +620,7 @@ fun ArticleScreen(
                             is MdBlock.ListItem -> ArticleMarkdownListItem(ArticleMarkdownBlock.ListItem(block.ordered, block.number, block.text), onHashtagClick)
                             is MdBlock.TaskItem -> ArticleMarkdownTaskItem(ArticleMarkdownBlock.TaskItem(block.checked, block.text), onHashtagClick)
                             is MdBlock.Table -> ArticleMarkdownTable(ArticleMarkdownBlock.Table(block.headers, block.rows), onHashtagClick)
-                            is MdBlock.Footnote -> ArticleMarkdownPreview(markdown = "[^" + block.id + "]: " + block.text, modifier = Modifier.padding(horizontal = 16.dp))
+                            is MdBlock.Footnote -> ArticleMarkdownPreview(markdown = "[^" + block.id + "]: " + block.text, modifier = Modifier.padding(horizontal = 16.dp), onHashtagClick = onHashtagClick)
                             is MdBlock.Math -> ArticleMarkdownPreview(markdown = "\$\$\n" + block.text + "\n\$\$", modifier = Modifier.padding(horizontal = 16.dp))
                             is MdBlock.HorizontalRule -> HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
@@ -863,7 +863,7 @@ private fun ArticleCodeBlock(block: MdBlock.CodeBlock) {
 
 @Composable
 private fun ArticleBlockQuote(block: MdBlock.BlockQuote, emojiMap: Map<String, String>, onHashtagClick: ((String) -> Unit)? = null) {
-    ArticleMarkdownQuote(block.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+    ArticleMarkdownQuote(block.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), onHashtagClick = onHashtagClick,
         paragraph = { text ->
             val formatted = formatInlineWithEmoji(text, emojiMap, onHashtagClick)
             Text(text = formatted.text,
@@ -949,7 +949,7 @@ private fun formatInlineWithEmoji(
                         var i = 0
                         while (i < segmentText.length) {
                             val inlineMath = findInlineMathAt(segmentText, i)
-                            val hashtagToken = if (segmentText[i] == '#' || segmentText[i] == 'h' || segmentText[i] == 'w') articleHashtagTokens.matchAt(segmentText, i) else null
+                            val hashtagToken = if (segmentText[i] == '#' || segmentText[i].lowercaseChar() == 'h' || segmentText[i].lowercaseChar() == 'w') articleHashtagTokens.matchAt(segmentText, i) else null
                             when {
                                 segmentText.startsWith("![", i) -> {
                                     val closeBracket = segmentText.indexOf(']', i + 2)

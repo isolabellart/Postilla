@@ -1022,7 +1022,7 @@ fun FeedScreen(
                                                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                                                 clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Relay", url))
                                             }) { Text(stringResource(R.string.btn_copy)) }
-                                            TextButton(onClick = {
+                                            if (relay.canBrowse) TextButton(onClick = {
                                                 showRelayDropdown = false
                                                 viewModel.setSelectedRelay(url)
                                                 viewModel.setFeedType(FeedType.RELAY)

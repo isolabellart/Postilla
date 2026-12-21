@@ -1004,7 +1004,7 @@ fun WispNavHost(
                 )
             ) {
                 if (!imeVisible) FloatingAudioPlayer()
-                AnimatedVisibility(visible = showBottomBar && !imeVisible && (currentRoute != Routes.FEED || feedChromeVisible)) {
+                AnimatedVisibility(visible = shouldShowFloatingNavigation(showBottomBar, currentRoute == Routes.FEED, feedChromeVisible, imeVisible)) {
                     WispBottomBar(
                         currentRoute = currentRoute,
                         hasUnreadHome = newNoteCount > 0,

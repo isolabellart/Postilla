@@ -1,0 +1,18 @@
+package com.darkwisp.app
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class FloatingNavigationPolicyTest {
+    @Test fun keyboardAndExcludedRoutesAlwaysWin() {
+        for (home in listOf(false, true)) for (chrome in listOf(false, true)) {
+            assertFalse(shouldShowFloatingNavigation(true, home, chrome, true))
+            assertFalse(shouldShowFloatingNavigation(false, home, chrome, false))
+        }
+    }
+    @Test fun feedAutohideDoesNotHideNavigationOnOtherRoutes() {
+        assertFalse(shouldShowFloatingNavigation(true, true, false, false))
+        assertTrue(shouldShowFloatingNavigation(true, true, true, false))
+        assertTrue(shouldShowFloatingNavigation(true, false, false, false))
+    }
+}

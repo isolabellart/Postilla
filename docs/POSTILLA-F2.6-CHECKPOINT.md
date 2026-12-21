@@ -24,3 +24,6 @@ Audit delle tre modalità effettive: differenze prefetch 180/90ms, SAVE senza au
 
 ## F2.6.7 — polish story tiles and measured Atelier anchor
 Propria Story e creazione allineate alla tile 48dp con avatar/plus, profili aggiornati via Flow per tile, niente riordino durante scroll. Con Stories nascoste niente gruppi elaborati nella rail; discovery condivisa per profili/live/deep-link/notifiche preservata. Drawer ancorato all'altezza reale del chrome, chiuso all'IME; ulteriori compensazioni fisse eliminate. Nessun redesign First Impression.
+
+## F2.6.8–9 — regression tests and quality gate safeguards
+Aggiunti 13 test mirati: preferenze quattro combinazioni e compatibilità legacy, IME/auto-hide, policy prestazioni, misure EOSE, token hashtag Unicode/URL. Quote/footnote e URL maiuscole propagano correttamente ricerca. Pannello non avvia feed su relay privati non configurati per lettura pubblica. Nessun test eseguito localmente; gate GitHub Actions e collaudo fisico da eseguire.

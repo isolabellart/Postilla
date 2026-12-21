@@ -39,7 +39,7 @@ internal fun <T : Any> removeIfExpectedInstance(
 ): Boolean = relays.remove(url, expected)
 data class RelayEoseSignal(val subscriptionId: String, val relayUrl: String)
 
-data class RelayDisplay(val url: String, val connected: Boolean, val connecting: Boolean, val eoseMillis: Long?)
+data class RelayDisplay(val url: String, val connected: Boolean, val connecting: Boolean, val eoseMillis: Long?, val canBrowse: Boolean)
 data class PublishResult(val relayUrl: String, val eventId: String, val accepted: Boolean, val message: String)
 data class PublishOutcome(val sentCount: Int, val confirmed: Boolean)
 data class BroadcastState(val accepted: Int, val sent: Int)
@@ -756,9 +756,11 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     // change the historical socket count used by reconnect policy or other callers.
     private fun updateRelayDisplay() {
         val all = relays + dmRelays + groupRelays.values + ephemeralRelays.values
+        // Never start public feed subscriptions on a private-only DM or group relay.
+        val browsable = relays.filter { it.config.read }.mapTo(HashSet()) { it.config.url }
         _relayDisplay.value = all.groupBy { it.config.url }.map { (url, sockets) ->
             val connected = sockets.filter { it.isConnected }
-            RelayDisplay(url, connected.isNotEmpty(), connected.isEmpty() && sockets.any { it.isConnecting }, connected.firstNotNullOfOrNull { it.publicFeedTiming.millis })
+            RelayDisplay(url, connected.isNotEmpty(), connected.isEmpty() && sockets.any { it.isConnecting }, connected.firstNotNullOfOrNull { it.publicFeedTiming.millis }, url in browsable)
         }.sortedBy { it.url }
     }
 
