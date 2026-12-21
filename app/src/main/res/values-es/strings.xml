@@ -888,7 +888,7 @@
     <string name="wallet_connect_lightning">Conecta una cartera Lightning para enviar y recibir sats. Pega una cadena de conexión NWC de tu proveedor de cartera.</string>
     <string name="wallet_recommended">Carteras recomendadas</string>
     <string name="wallet_lightning_address_setup">Configura tu dirección Lightning</string>
-    <string name="wallet_get_username">Obtén una dirección username@breez.tips</string>
+    <string name="wallet_get_username">Obtén una dirección username@breez.cash</string>
     <string name="wallet_spark_subtitle">Autocustodia integrada. Usa tu cartera predeterminada o restáurala desde la semilla o los relés.</string>
     <string name="wallet_nwc_restore_subtitle">Copia cifrada de NWC desde otro dispositivo</string>
     <string name="wallet_receive_invoice_tab">Factura</string>
@@ -1652,4 +1652,6 @@
     <string name="safe_start_test_message">Prueba de la pantalla de recuperación. No se ha provocado ningún cierre ni se han borrado datos. Elige el inicio normal para terminar la prueba.</string>
     <string name="marketplace_hide_hidden">Ocultar los ocultos</string>
     <string name="marketplace_publish_partial">Guardado por un relay, pero la difusión en los relays compartidos del Marketplace no está confirmada. Otras cuentas podrían seguir viendo una versión anterior.</string>
+    <string name="wallet_spark_address_pending">Dirección Spark aún sin confirmar. Reintenta o abre de nuevo la app con conexión. No registres otra dirección.</string>
+    <string name="wallet_profile_update_unconfirmed">Actualización del perfil sin confirmar. Comprueba la conexión o cierra y vuelve a intentar.</string>
 </resources>

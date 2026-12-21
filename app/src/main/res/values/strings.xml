@@ -528,7 +528,7 @@
     <string name="wallet_recommended">Recommended wallets</string>
     <string name="wallet_connecting">Connecting…</string>
     <string name="wallet_lightning_address_setup">Set up your Lightning Address</string>
-    <string name="wallet_get_username">Get a username@breez.tips address</string>
+    <string name="wallet_get_username">Get a username@breez.cash address</string>
     <string name="wallet_tap_to_reveal">Tap to reveal</string>
     <string name="dm_decrypting">Decrypting messages…</string>
     <string name="dm_mining">Mining…</string>
@@ -1932,4 +1932,6 @@
     <string name="safe_start_test_message">Recovery screen test. No crash was generated and no user data was erased. Choose normal startup to finish the test.</string>
     <string name="marketplace_hide_hidden">Hide hidden</string>
     <string name="marketplace_publish_partial">Saved by a relay, but shared Marketplace propagation is not confirmed. Other accounts may still see an older version.</string>
+    <string name="wallet_spark_address_pending">Spark address not yet confirmed. Retry or reopen the app online. Do not register a new address.</string>
+    <string name="wallet_profile_update_unconfirmed">Profile update not confirmed. Check your connection or close and retry.</string>
 </resources>

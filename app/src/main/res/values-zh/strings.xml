@@ -889,7 +889,7 @@
     <string name="wallet_connect_lightning">连接 Lightning 钱包以发送和接收 sats。粘贴钱包服务提供商提供的 NWC 连接字符串。</string>
     <string name="wallet_recommended">推荐的钱包</string>
     <string name="wallet_lightning_address_setup">设置 Lightning 地址</string>
-    <string name="wallet_get_username">获取 username@breez.tips 地址</string>
+    <string name="wallet_get_username">获取 username@breez.cash 地址</string>
     <string name="wallet_spark_subtitle">内置自托管。使用默认钱包，或通过助记词/中继恢复。</string>
     <string name="wallet_nwc_restore_subtitle">来自另一台设备的加密 NWC 备份</string>
     <string name="wallet_receive_invoice_tab">发票</string>
@@ -1598,4 +1598,6 @@
     <string name="safe_start_test_message">恢复界面测试。未触发崩溃，也未清除任何用户数据。选择正常启动即可结束测试。</string>
     <string name="marketplace_hide_hidden">隐藏已隐藏商品</string>
     <string name="marketplace_publish_partial">已由中继保存，但尚未确认已传播至共享市场中继。其他账户可能仍会看到旧版本。</string>
+    <string name="wallet_spark_address_pending">Spark 地址尚未确认。请重试或联网后重新打开应用，不要注册新地址。</string>
+    <string name="wallet_profile_update_unconfirmed">个人资料更新未确认。请检查网络连接，或关闭后重试。</string>
 </resources>

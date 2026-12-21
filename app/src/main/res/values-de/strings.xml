@@ -889,7 +889,7 @@
     <string name="wallet_connect_lightning">Verbinde ein Lightning-Wallet, um Sats zu senden und zu empfangen. Füge eine NWC-Verbindungszeichenfolge deines Wallet-Anbieters ein.</string>
     <string name="wallet_recommended">Empfohlene Wallets</string>
     <string name="wallet_lightning_address_setup">Lightning-Adresse einrichten</string>
-    <string name="wallet_get_username">Eine username@breez.tips-Adresse erhalten</string>
+    <string name="wallet_get_username">Eine username@breez.cash-Adresse erhalten</string>
     <string name="wallet_spark_subtitle">Integrierte Selbstverwahrung. Verwende dein Standard-Wallet oder stelle es über Seed-Phrase bzw. Relays wieder her.</string>
     <string name="wallet_nwc_restore_subtitle">Verschlüsseltes NWC-Backup von einem anderen Gerät</string>
     <string name="wallet_receive_invoice_tab">Rechnung</string>
@@ -1651,4 +1651,6 @@
     <string name="safe_start_test_message">Test des Wiederherstellungsbildschirms. Kein Absturz wurde ausgelöst und keine Daten wurden gelöscht. Wähle den normalen Start, um den Test zu beenden.</string>
     <string name="marketplace_hide_hidden">Ausgeblendete verbergen</string>
     <string name="marketplace_publish_partial">Von einem Relay gespeichert, aber die Verteilung über gemeinsame Marketplace-Relays ist nicht bestätigt. Andere Konten sehen möglicherweise noch eine ältere Version.</string>
+    <string name="wallet_spark_address_pending">Spark-Adresse noch nicht bestätigt. Erneut versuchen oder die App online neu öffnen. Keine neue Adresse registrieren.</string>
+    <string name="wallet_profile_update_unconfirmed">Profilaktualisierung nicht bestätigt. Verbindung prüfen oder schließen und erneut versuchen.</string>
 </resources>

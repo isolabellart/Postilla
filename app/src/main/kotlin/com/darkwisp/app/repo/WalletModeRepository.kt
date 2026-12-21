@@ -46,6 +46,14 @@ class WalletModeRepository(private val context: Context, pubkeyHex: String? = nu
         prefs.edit().putBoolean("auto_create_skipped", skipped).apply()
     }
 
+    // Scoped to the account-specific preference file and exact address pair.
+    fun isLightningAddressProfilePromptDone(address: String): Boolean =
+        prefs.getString("lightning_address_profile_prompt_done_for", null) == address
+
+    fun setLightningAddressProfilePromptDone(address: String) {
+        prefs.edit().putString("lightning_address_profile_prompt_done_for", address).apply()
+    }
+
     companion object {
         private fun prefsName(pubkeyHex: String?) =
             if (pubkeyHex != null) "wisp_wallet_mode_$pubkeyHex" else "wisp_wallet_mode"

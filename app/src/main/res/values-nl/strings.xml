@@ -888,7 +888,7 @@
     <string name="wallet_connect_lightning">Verbind een Lightning-wallet om sats te versturen en te ontvangen. Plak een NWC-verbindingsreeks van je walletprovider.</string>
     <string name="wallet_recommended">Aanbevolen wallets</string>
     <string name="wallet_lightning_address_setup">Je Lightning-adres instellen</string>
-    <string name="wallet_get_username">Een username@breez.tips-adres krijgen</string>
+    <string name="wallet_get_username">Een username@breez.cash-adres krijgen</string>
     <string name="wallet_spark_subtitle">Zelfbeheer, ingebouwd. Gebruik je standaardwallet of herstel deze met de seedzin of via relays.</string>
     <string name="wallet_nwc_restore_subtitle">Versleutelde NWC-back-up vanaf een ander apparaat</string>
     <string name="wallet_receive_invoice_tab">Factuur</string>
@@ -1597,4 +1597,6 @@
     <string name="safe_start_test_message">Test van het herstelscherm. Er is geen crash veroorzaakt en er zijn geen gegevens gewist. Kies normaal opstarten om de test te beëindigen.</string>
     <string name="marketplace_hide_hidden">Verborgen advertenties verbergen</string>
     <string name="marketplace_publish_partial">Opgeslagen door een relay, maar verspreiding via gedeelde Marketplace-relays is niet bevestigd. Andere accounts kunnen nog een oudere versie zien.</string>
+    <string name="wallet_spark_address_pending">Spark-adres nog niet bevestigd. Probeer opnieuw of open de app online opnieuw. Registreer geen nieuw adres.</string>
+    <string name="wallet_profile_update_unconfirmed">Profielupdate niet bevestigd. Controleer je verbinding of sluit en probeer opnieuw.</string>
 </resources>

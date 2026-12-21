@@ -184,6 +184,7 @@ import com.darkwisp.app.BuildConfig
 import com.darkwisp.app.R
 import com.darkwisp.app.nostr.NipA3
 import com.darkwisp.app.repo.BalanceUnit
+import com.darkwisp.app.repo.BreezLightningAddress
 import com.darkwisp.app.repo.WalletBalanceDisplayMode
 import com.darkwisp.app.repo.FiatPreferences
 import com.darkwisp.app.repo.WalletMode
@@ -246,6 +247,40 @@ fun WalletScreen(
                 result
             },
             onDismiss = { showWithdrawOnchain = false }
+        )
+    }
+
+    val profilePrompt by viewModel.profileAddressPrompt.collectAsState()
+    val profileBusy by viewModel.profileAddressBusy.collectAsState()
+    val profileFailed by viewModel.profileAddressFailed.collectAsState()
+    profilePrompt?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = { if (!profileBusy) viewModel.dismissProfileAddressPrompt() },
+            title = { Text(stringResource(R.string.postilla_wallet_update_profile_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.postilla_wallet_update_profile_message))
+                    prompt.previous?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(prompt.address, fontWeight = FontWeight.SemiBold)
+                    if (profileFailed) Text(
+                        stringResource(R.string.wallet_profile_update_unconfirmed),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    if (profileBusy) CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmProfileAddressPrompt, enabled = !profileBusy) {
+                    Text(stringResource(R.string.postilla_wallet_yes))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissProfileAddressPrompt, enabled = !profileBusy) {
+                    Text(stringResource(R.string.postilla_wallet_no))
+                }
+            }
         )
     }
 
@@ -616,6 +651,8 @@ fun WalletScreen(
                         onBalanceUnitChange = { viewModel.setBalanceUnit(it) },
                         lightningAddress = viewModel.lightningAddress.collectAsState().value,
                         lightningAddressLoading = viewModel.lightningAddressLoading.collectAsState().value,
+                        sparkAddressPending = viewModel.sparkAddressPending.collectAsState().value,
+                        onRetrySparkAddress = viewModel::fetchLightningAddress,
                         onSetupAddress = {
                             viewModel.resetAddressSetupState()
                             viewModel.navigateTo(WalletPage.LightningAddressSetup)
@@ -654,17 +691,22 @@ fun WalletScreen(
                         addressCheckLoading = viewModel.addressCheckLoading.collectAsState().value,
                         isLoading = viewModel.lightningAddressLoading.collectAsState().value,
                         error = viewModel.lightningAddressError.collectAsState().value,
-                        showBioPrompt = viewModel.showBioPrompt.collectAsState().value,
+                        sparkAddressPending = viewModel.sparkAddressPending.collectAsState().value,
+                        onRetrySparkAddress = viewModel::fetchLightningAddress,
                         onCheckAvailability = { viewModel.checkAddressAvailable(it) },
                         onRegister = { viewModel.registerLightningAddress(it) },
-                        onAddToBio = { viewModel.addAddressToNostrBio() },
-                        onDismissBioPrompt = { viewModel.dismissBioPrompt() },
                         modifier = Modifier.padding(padding)
                     )
-                    is WalletPage.LightningAddressQR -> LightningAddressQRContent(
-                        address = viewModel.lightningAddress.value ?: "",
-                        modifier = Modifier.padding(padding)
-                    )
+                    is WalletPage.LightningAddressQR -> {
+                        val address by viewModel.lightningAddress.collectAsState()
+                        if (BreezLightningAddress.isCurrent(address)) {
+                            LightningAddressQRContent(address = address.orEmpty(), modifier = Modifier.padding(padding))
+                        } else {
+                            Column(modifier = Modifier.padding(padding).padding(16.dp)) {
+                                SparkAddressPendingContent(viewModel::fetchLightningAddress)
+                            }
+                        }
+                    }
                     is WalletPage.DeleteWalletConfirm -> {
                         val context = LocalContext.current
                         val walletMode = viewModel.walletMode.collectAsState().value
@@ -4411,6 +4453,8 @@ private fun WalletSettingsContent(
     onBalanceUnitChange: (BalanceUnit) -> Unit = {},
     lightningAddress: String?,
     lightningAddressLoading: Boolean = false,
+    sparkAddressPending: Boolean = false,
+    onRetrySparkAddress: () -> Unit = {},
     onSetupAddress: () -> Unit,
     onShowAddressQR: () -> Unit,
     onDeleteAddress: () -> Unit = {},
@@ -4471,6 +4515,8 @@ private fun WalletSettingsContent(
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp))
                 }
+            } else if (sparkAddressPending) {
+                SparkAddressPendingContent(onRetrySparkAddress)
             } else if (lightningAddress != null) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -4935,14 +4981,21 @@ private fun LightningAddressSetupContent(
     addressCheckLoading: Boolean,
     isLoading: Boolean,
     error: String?,
-    showBioPrompt: Boolean,
+    sparkAddressPending: Boolean,
+    onRetrySparkAddress: () -> Unit,
     onCheckAvailability: (String) -> Unit,
     onRegister: (String) -> Unit,
-    onAddToBio: () -> Unit,
-    onDismissBioPrompt: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var username by remember { mutableStateOf("") }
+
+    if (sparkAddressPending) {
+        Column(modifier = modifier.fillMaxWidth().padding(16.dp)) {
+            if (isLoading) CircularProgressIndicator(modifier = Modifier.size(24.dp))
+            else SparkAddressPendingContent(onRetrySparkAddress)
+        }
+        return
+    }
 
     Column(
         modifier = modifier
@@ -4984,7 +5037,7 @@ private fun LightningAddressSetupContent(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                "@breez.tips",
+                BreezLightningAddress.SUFFIX,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -5059,24 +5112,16 @@ private fun LightningAddressSetupContent(
         }
     }
 
-    // Bio update prompt dialog
-    if (showBioPrompt) {
-        AlertDialog(
-            onDismissRequest = onDismissBioPrompt,
-            title = { Text(stringResource(R.string.postilla_wallet_update_profile_title)) },
-            text = { Text(stringResource(R.string.postilla_wallet_update_profile_message)) },
-            confirmButton = {
-                TextButton(onClick = onAddToBio) {
-                    Text(stringResource(R.string.postilla_wallet_yes))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissBioPrompt) {
-                    Text(stringResource(R.string.postilla_wallet_no))
-                }
-            }
-        )
-    }
+}
+
+@Composable
+private fun SparkAddressPendingContent(onRetry: () -> Unit) {
+    Text(
+        stringResource(R.string.wallet_spark_address_pending),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium
+    )
+    TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
 }
 
 // --- Lightning Address QR ---

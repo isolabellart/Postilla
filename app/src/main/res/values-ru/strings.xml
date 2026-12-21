@@ -849,7 +849,7 @@
     <string name="wallet_connect_lightning">Подключите Lightning-кошелёк для отправки и получения сатоши. Вставьте строку подключения NWC от вашего кошелька.</string>
     <string name="wallet_recommended">Рекомендуемые кошельки</string>
     <string name="wallet_lightning_address_setup">Настроить адрес Lightning</string>
-    <string name="wallet_get_username">Получить адрес username@breez.tips</string>
+    <string name="wallet_get_username">Получить адрес username@breez.cash</string>
     <string name="wallet_spark_subtitle">Встроенное самостоятельное хранение. Используйте кошелёк по умолчанию или восстановите его из seed-фразы или ретрансляторов.</string>
     <string name="wallet_nwc_restore_subtitle">Зашифрованная резервная копия NWC с другого устройства</string>
     <string name="wallet_receive_invoice_tab">Счёт</string>
@@ -1558,4 +1558,6 @@
     <string name="safe_start_test_message">Проверка экрана восстановления. Сбой не вызывался, данные не удалялись. Выберите обычный запуск для завершения проверки.</string>
     <string name="marketplace_hide_hidden">Скрыть скрытые объявления</string>
     <string name="marketplace_publish_partial">Объявление сохранено ретранслятором, но распространение через общие ретрансляторы Marketplace не подтверждено. Другие аккаунты могут видеть старую версию.</string>
+    <string name="wallet_spark_address_pending">Адрес Spark ещё не подтверждён. Повторите попытку или откройте приложение снова с сетью. Не регистрируйте новый адрес.</string>
+    <string name="wallet_profile_update_unconfirmed">Обновление профиля не подтверждено. Проверьте подключение или закройте и повторите попытку.</string>
 </resources>
