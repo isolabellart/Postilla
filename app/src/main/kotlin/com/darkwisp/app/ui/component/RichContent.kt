@@ -942,7 +942,8 @@ fun RichContent(
 
                 // Retain link annotations while dispatching to the latest handlers.
                 val annotated = remember(
-                    inlineSegments, profileNames, color, effectiveLinkColor, linkDecoration, uriHandler
+                    inlineSegments, profileNames, color, effectiveLinkColor, linkDecoration, uriHandler,
+                    curHashtagClick.value != null
                 ) {
                     buildAnnotatedString {
                     var inlineMathIndex = 0
@@ -967,14 +968,16 @@ fun RichContent(
                             }
                             is ContentSegment.HashtagSegment -> {
                                 val tag = seg.tag
-                                withLink(
-                                    LinkAnnotation.Clickable("hashtag") {
+                                if (curHashtagClick.value != null) {
+                                    withLink(LinkAnnotation.Clickable("hashtag:$tag") {
                                         curHashtagClick.value?.invoke(tag)
+                                    }) {
+                                        withStyle(SpanStyle(color = effectiveLinkColor, textDecoration = linkDecoration)) {
+                                            append("#$tag")
+                                        }
                                     }
-                                ) {
-                                    withStyle(SpanStyle(color = effectiveLinkColor, textDecoration = linkDecoration)) {
-                                        append("#${seg.tag}")
-                                    }
+                                } else {
+                                    withStyle(SpanStyle(color = color)) { append("#$tag") }
                                 }
                             }
                             is ContentSegment.NostrProfileSegment -> {

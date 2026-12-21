@@ -4472,6 +4472,7 @@ fun WispNavHost(
             }
 
             BookmarksScreen(
+                onHashtagClick = openHashtag,
                 bookmarkedIds = bookmarkedIds,
                 eventRepo = feedViewModel.eventRepo,
                 userPubkey = feedViewModel.getUserPubkey(),
@@ -4522,6 +4523,7 @@ fun WispNavHost(
             }
 
             BookmarkSetScreen(
+                onHashtagClick = openHashtag,
                 bookmarkSet = bookmarkSet,
                 eventRepo = feedViewModel.eventRepo,
                 userPubkey = feedViewModel.getUserPubkey(),
@@ -4798,6 +4800,7 @@ fun WispNavHost(
 
             NotificationsScreen(
                 viewModel = notificationsViewModel,
+                onHashtagClick = openHashtag,
                 scrollToTopTrigger = scrollToTopTrigger,
                 userPubkey = feedViewModel.getUserPubkey(),
                 notifSoundEnabled = notifSoundEnabled,

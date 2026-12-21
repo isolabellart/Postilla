@@ -1,0 +1,5 @@
+# POSTILLA F2.6 — checkpoint rev1.1 — 21 dicembre 2026
+Baseline 2.0.50/253 10bd56bb4c597becf1f9e290b7517ef1f5b6580e; backup verificato backup/postilla-v2.5-f26-20261221; main de2ef2937fb3e196b68b743390be24c7ab2408c6. CI 50824765876/50824765891 success baseline. Target 2.0.51/254 disponibile al controllo iniziale. Originale rev2.0 letto integralmente, F2 checkpoint riusato, screenshot 12225 visionato (pulsante Pubblica articolo coperto). Studio originali eseguibili non tutti recuperati; First Impression esclusa.
+
+## F2.6.1 — connect public notification and bookmark hashtags
+Causa confermata: NotifPostCardParams e i due NoteActions di ReferencedNotePostCard non propagano onHashtagClick; inoltre anteprime prive di callback creano LinkAnnotation inattive. Collegamento a openHashtag in notifiche/bookmark, reply pubbliche, guard per note private e assenza di falsa affordance. ThreadScreen già propagava il callback; da verificare tocco UI e Markdown nel follow-up. Nessuna compilazione ancora.

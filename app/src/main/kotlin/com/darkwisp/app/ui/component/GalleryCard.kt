@@ -237,7 +237,7 @@ fun GalleryCard(
             isOwnEvent = isOwnEvent,
             nip05Repo = nip05Repo,
             onQuotedNoteClick = onQuotedNoteClick,
-            noteActions = noteActions,
+            noteActions = contentActions,
             onAddToList = onAddToList,
             isInList = isInList,
             onPin = onPin,
@@ -252,6 +252,10 @@ fun GalleryCard(
         return
     }
 
+    val privateHashtags = eventRepo?.isPrivate(event.id) == true
+    val contentActions = remember(noteActions, privateHashtags) {
+        if (privateHashtags) noteActions?.copy(onHashtagClick = null) else noteActions
+    }
     val displayName = remember(event.pubkey, profile?.displayString) {
         profile?.displayString
             ?: event.pubkey.take(8) + "..." + event.pubkey.takeLast(4)
@@ -701,7 +705,7 @@ fun GalleryCard(
                 emojiMap = emojiMap,
                 onProfileClick = onNavigateToProfile,
                 onNoteClick = onQuotedNoteClick,
-                noteActions = noteActions,
+                noteActions = contentActions,
                 quoteDepth = quoteDepth,
                 authorPubkey = event.pubkey,
                 modifier = Modifier,
