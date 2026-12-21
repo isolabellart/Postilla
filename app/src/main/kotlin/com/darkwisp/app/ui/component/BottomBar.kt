@@ -1,6 +1,12 @@
 package com.darkwisp.app.ui.component
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -116,12 +122,7 @@ fun WispBottomBar(
                 // Reuse the bar's capsule geometry for the selected destination surface.
                 modifier = Modifier
                     .padding(horizontal = 1.dp, vertical = 2.dp)
-                    .clip(capsuleShape)
-                    .background(
-                        color = if (selected) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha)
-                        else Color.Transparent,
-                        shape = capsuleShape
-                    ),
+                    .clip(capsuleShape),
                 onClick = { HapticHelper.blip(); onTabSelected(tab) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.primary,
@@ -130,9 +131,10 @@ fun WispBottomBar(
                     indicatorColor = Color.Transparent
                 ),
                 icon = {
-                    val useBolt = com.darkwisp.app.ui.util.useBoltIcon()
                     Box(
-                        modifier = Modifier.requiredSize(24.dp),
+                        modifier = Modifier.requiredSize(40.dp).background(
+                            if (selected) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha) else Color.Transparent,
+                            CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         val zapTint = if (selected) MaterialTheme.colorScheme.primary
@@ -170,10 +172,18 @@ fun WispBottomBar(
                             }
                         }
                         if (hasUnread) {
+                            val pulse = remember { Animatable(1f) }
+                            LaunchedEffect(tab) {
+                                if (tab == BottomTab.NOTIFICATIONS) repeat(3) {
+                                    pulse.animateTo(0.45f, tween(180))
+                                    pulse.animateTo(1f, tween(180))
+                                }
+                            }
                             // Unread state is a small orange punctuation mark in Postilla.
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
+                                    .alpha(pulse.value)
                                     .align(Alignment.TopEnd)
                                     .offset(x = 2.dp, y = (-2).dp)
                                     .background(
@@ -256,7 +266,10 @@ fun WispBottomBar(
             selected = false,
             onClick = { HapticHelper.blip(); onAvatarClick() },
             colors = NavigationBarItemDefaults.colors(indicatorColor = Color.Transparent),
-            icon = { ProfilePicture(url = avatarUrl, size = 32) },
+            icon = {
+                val description = stringResource(R.string.drawer_settings)
+                ProfilePicture(url = avatarUrl, size = 32, modifier = Modifier.semantics { contentDescription = description })
+            },
             label = null, alwaysShowLabel = false
         )
     }

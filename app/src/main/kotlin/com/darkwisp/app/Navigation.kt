@@ -1012,7 +1012,9 @@ fun WispNavHost(
                         allowSectionFilters = bottomFeedType != FeedType.WITH_REPLIES,
                         onFilterSelected = { filter ->
                             feedViewModel.setFeedContentFilter(filter)
-                            if (currentRoute != Routes.FEED) navController.popBackStack(Routes.FEED, false)
+                            if (currentRoute != Routes.FEED && !navController.popBackStack(Routes.FEED, false)) {
+                                navController.navigate(Routes.FEED) { launchSingleTop = true }
+                            }
                         },
                         onAvatarClick = { atelierDrawerOpen = true },
                         onTabSelected = { tab ->

@@ -23,3 +23,6 @@ Drawer globale da avatar, non cambia destinazione alla apertura, pop-up focusabl
 
 ## Consolidamento filtri
 Nuove categorie foto/video/audio/link con classificazione locale tramite renderer RichContent e imeta; i filtri storici Galleria/Sondaggi/Marketplace/Tutti restano disponibili. Nessuna richiesta aggiuntiva. Test aggiunti. Versione candidata 2.0.50 build 253; tag/ramo staging non risultavano occupati all'avvio, necessaria verifica prima della promozione. Tutti gli esiti automatici e manuali rimangono in attesa.
+
+## Pre-CI follow-up
+Corretti due Flow<Int> profilo (collectAsState initial 0), altezza effettiva del box header, rimozione collector Home non più usati, fallback nav filtro, selezione circolare e pulsazione limitata del dot notifiche. Nessun test ridotto. La CI precedente è stata avviata per il candidato bbe044e; il nuovo SHA la sostituisce usando concurrency già presente, non due staging distinte.

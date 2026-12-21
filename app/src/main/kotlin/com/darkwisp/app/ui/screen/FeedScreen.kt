@@ -286,7 +286,6 @@ fun FeedScreen(
 
     val drawerPrefsContext = LocalContext.current.applicationContext
     val interfacePrefs = remember(drawerPrefsContext) { InterfacePreferences(drawerPrefsContext) }
-    var drawerOnRight by remember { mutableStateOf(interfacePrefs.isDrawerOnRight()) }
     var storiesHidden by remember { mutableStateOf(interfacePrefs.isStoriesHidden()) }
     var liveStreamsHidden by remember { mutableStateOf(interfacePrefs.isLiveStreamsHidden()) }
     var autoDeleteStoriesDefault by remember { mutableStateOf(interfacePrefs.isAutoDeleteExpiredStories()) }
@@ -296,7 +295,6 @@ fun FeedScreen(
     DisposableEffect(drawerSharedPreferences) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
-                InterfacePreferences.KEY_DRAWER_ON_RIGHT -> drawerOnRight = interfacePrefs.isDrawerOnRight()
                 InterfacePreferences.KEY_STORIES_HIDDEN -> storiesHidden = interfacePrefs.isStoriesHidden()
                 InterfacePreferences.KEY_LIVE_STREAMS_HIDDEN -> liveStreamsHidden = interfacePrefs.isLiveStreamsHidden()
                 "delete_expired_stories" -> autoDeleteStoriesDefault = interfacePrefs.isAutoDeleteExpiredStories()
@@ -311,7 +309,6 @@ fun FeedScreen(
     // specific event/author), NOT here — collecting global counters at screen level
     // recomposes every visible card on every reaction, zap, or profile event.
     val followList by viewModel.contactRepo.followList.collectAsState()
-    val statusVersion by viewModel.eventRepo.statusVersion.collectAsState()
     val connectedCount by viewModel.relayPool.connectedCount.collectAsState()
     val liveNowStreams by viewModel.liveNowStreams.collectAsState()
     val storyGroups by viewModel.storyGroups.collectAsState()
@@ -523,7 +520,6 @@ fun FeedScreen(
     var showOnlineSheet by remember { mutableStateOf(false) }
     val onlinePubkeys by viewModel.eventRepo.onlinePubkeys.collectAsState()
     var showFeedTypeDropdown by remember { mutableStateOf(false) }
-    var showContentFilterDropdown by remember { mutableStateOf(false) }
     var showSocialGraphDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -553,13 +549,6 @@ fun FeedScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val myProfileVersion by remember(viewModel, userPubkey) {
-        userPubkey?.let { viewModel.eventRepo.profileVersionFor(it) } ?: MutableStateFlow(0)
-    }.collectAsState(initial = 0)
-    val userProfile = remember(viewModel, myProfileVersion, userPubkey) {
-        userPubkey?.let { viewModel.eventRepo.getProfileData(it) }
-    }
-
     val newNoteCount by viewModel.newNoteCount.collectAsState()
     val newNotesButtonHidden by viewModel.newNotesButtonHidden.collectAsState()
     val initLoadingState by viewModel.initLoadingState.collectAsState()
@@ -889,7 +878,7 @@ fun FeedScreen(
                             .background(MaterialTheme.colorScheme.surface)
                             .windowInsetsPadding(WindowInsets.statusBars)
                     ) {
-                    Box(Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().height(48.dp)) {
                     FormaHeaderPigment(
                         background = MaterialTheme.colorScheme.surface,
                         alpha = com.darkwisp.app.ui.theme.FormaTokens.HeaderActionPigmentAlpha
@@ -954,7 +943,7 @@ fun FeedScreen(
                                 items(columns, key = { it.first() }) { pubkeys ->
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         pubkeys.forEach { pubkey ->
-                                            val version by remember(pubkey) { viewModel.eventRepo.profileVersionFor(pubkey) }.collectAsState()
+                                            val version by remember(pubkey) { viewModel.eventRepo.profileVersionFor(pubkey) }.collectAsState(initial = 0)
                                             val person = remember(pubkey, version) { viewModel.eventRepo.getProfileData(pubkey) }
                                             Column(
                                                 Modifier.width(72.dp).clickable { showOnlineSheet = false; onProfileClick(pubkey) }

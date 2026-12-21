@@ -261,7 +261,7 @@ fun StoryRail(
 
             items(liveStreams, key = { "live-" + it.aTagValue }) { stream ->
                 val pubkey = stream.activity.streamerPubkey ?: stream.activity.hostPubkey
-                val version by remember(pubkey) { eventRepo.profileVersionFor(pubkey) }.collectAsState()
+                val version by remember(pubkey) { eventRepo.profileVersionFor(pubkey) }.collectAsState(initial = 0)
                 val profile = remember(pubkey, version) { eventRepo.getProfileData(pubkey) }
                 Column(Modifier.width(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     AtelierStoryTile(stream.activity.image, profile?.picture, unseen = true, live = true,
