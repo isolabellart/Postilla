@@ -532,7 +532,6 @@ fun InterfaceScreen(
                     onCheckedChange = {
                         storiesHidden = it
                         interfacePrefs.setStoriesHidden(it)
-                        if (!it) liveStreamsHidden = true
                         onChanged()
                     },
                     colors = wispSwitchColors()
@@ -556,7 +555,6 @@ fun InterfaceScreen(
                     onCheckedChange = {
                         liveStreamsHidden = it
                         interfacePrefs.setLiveStreamsHidden(it)
-                        if (!it) storiesHidden = true
                         onChanged()
                     },
                     colors = wispSwitchColors()

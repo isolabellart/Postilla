@@ -176,22 +176,16 @@ class InterfacePreferences(context: Context) {
         getHomeMediaStripMode() != HomeMediaStripMode.STORIES
     )
 
-    fun setStoriesHidden(hidden: Boolean) {
-        val edit = prefs.edit().putBoolean(KEY_STORIES_HIDDEN, hidden)
-        if (!hidden) edit.putBoolean(KEY_LIVE_STREAMS_HIDDEN, true)
-        edit.apply()
-    }
+    fun setStoriesHidden(hidden: Boolean) =
+        prefs.edit().putBoolean(KEY_STORIES_HIDDEN, hidden).apply()
 
     fun isLiveStreamsHidden(): Boolean = prefs.getBoolean(
         KEY_LIVE_STREAMS_HIDDEN,
         getHomeMediaStripMode() != HomeMediaStripMode.LIVE_STREAMS
     )
 
-    fun setLiveStreamsHidden(hidden: Boolean) {
-        val edit = prefs.edit().putBoolean(KEY_LIVE_STREAMS_HIDDEN, hidden)
-        if (!hidden) edit.putBoolean(KEY_STORIES_HIDDEN, true)
-        edit.apply()
-    }
+    fun setLiveStreamsHidden(hidden: Boolean) =
+        prefs.edit().putBoolean(KEY_LIVE_STREAMS_HIDDEN, hidden).apply()
 
     /** Missing preference means Stories: show the feature on first upgrade. */
     fun getHomeMediaStripMode(): HomeMediaStripMode =
