@@ -148,7 +148,7 @@ fun InterfaceScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
                 // Keep the final update controls and version link clear of the floating bottom bar.
-                .padding(bottom = 120.dp)
+                .padding(bottom = 16.dp)
         ) {
             // Postilla identity and direct light/dark theme controls.
             Card(

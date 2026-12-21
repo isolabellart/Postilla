@@ -9,3 +9,6 @@ Completato passaggio esplicito via card e quote compatte senza introdurre azioni
 
 ## F2.6.2 — independent Stories and Live visibility
 Rimosso accoppiamento dai due setter e dai due toggle. Le preferenze esplicite esistenti prevalgono e fallback legacy Stories/Live/None mantenuto, anche quando manca una delle chiavi; nessun opt-in forzato. Feed già gestisce due flag indipendenti ed espliciti filtri Stories/Live. Le sottoscrizioni condivise con profili/indicatori/notifiche non vengono disabilitate arbitrariamente; da verificare ottimizzazione mirata e test.
+
+## F2.6.9 — reserve measured floating chrome and system insets
+Root cause: Scaffold bottom slot reported layout(0,0), content ignored padding, editor relied on 88dp. Replaced with measured slot, actual system bottom WindowInsets, consumeWindowInsets for destinations; capsule hidden with IME; fixed offsets removed/reduced across 16 audited public app screens. Fullscreen video/status remain within safe viewport. Gesture/3-button, font scale, keyboard, scrolling, modal, and real-device interaction must still be verified; no claim of manual gate passed.

@@ -106,7 +106,7 @@ fun CustomEmojiScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showCreateSetDialog = true }, modifier = Modifier.padding(bottom = 88.dp)) {
+            FloatingActionButton(onClick = { showCreateSetDialog = true }, modifier = Modifier.padding(bottom = 0.dp)) {
                 Icon(Icons.Default.Add, contentDescription = "Create Emoji Set")
             }
         }

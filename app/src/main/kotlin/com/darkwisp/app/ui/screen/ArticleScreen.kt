@@ -323,7 +323,7 @@ fun ArticleScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(padding),
-                        contentPadding = PaddingValues(bottom = 112.dp)
+                        contentPadding = PaddingValues(bottom = 16.dp)
                     ) {
                     // Header
                     item(key = "header") {

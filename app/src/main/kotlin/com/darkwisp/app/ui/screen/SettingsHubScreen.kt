@@ -111,7 +111,7 @@ fun SettingsHubScreen(
             )
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 88.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             val entries = listOf(
                 Triple(R.string.drawer_interface, Icons.Outlined.Tune, onInterface),
                 Triple(R.string.perf_title, Icons.Outlined.TrackChanges, { performance.value = true }),

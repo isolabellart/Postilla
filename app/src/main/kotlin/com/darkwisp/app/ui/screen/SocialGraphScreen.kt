@@ -264,7 +264,7 @@ private fun ProgressColumn(
             .fillMaxSize()
             .padding(padding)
             .padding(horizontal = 16.dp)
-            .padding(bottom = 96.dp),
+            .padding(bottom = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         content()
@@ -402,7 +402,7 @@ private fun GraphContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(bottom = 96.dp)
+                .padding(bottom = 16.dp)
         )
     }
 

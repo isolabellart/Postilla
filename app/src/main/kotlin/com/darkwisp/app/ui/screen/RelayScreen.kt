@@ -178,7 +178,7 @@ fun RelayScreen(
                             .weight(1f)
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .padding(bottom = 112.dp)
+                            .padding(bottom = 16.dp)
                     ) {
                         if (relayPool != null) {
                             val buttonLabel = when (selectedTab) {
