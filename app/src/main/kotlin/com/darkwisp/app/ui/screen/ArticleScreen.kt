@@ -863,25 +863,14 @@ private fun ArticleCodeBlock(block: MdBlock.CodeBlock) {
 
 @Composable
 private fun ArticleBlockQuote(block: MdBlock.BlockQuote, emojiMap: Map<String, String>) {
-    val formatted = formatInlineWithEmoji(block.text, emojiMap)
-    Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-        Box(
-            modifier = Modifier
-                .width(3.dp)
-                .height(24.dp)
-                .background(
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                    RoundedCornerShape(2.dp)
-                )
-        )
-        Text(
-            text = formatted.text,
-            style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 12.dp),
-            inlineContent = formatted.inlineContent
-        )
-    }
+    ArticleMarkdownQuote(block.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        paragraph = { text ->
+            val formatted = formatInlineWithEmoji(text, emojiMap)
+            Text(text = formatted.text,
+                style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                inlineContent = formatted.inlineContent)
+        })
 }
 
 @Composable

@@ -8,7 +8,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -359,11 +360,27 @@ internal fun parseArticleMarkdown(markdown: String, mediaMetadata: Map<String, M
             }
             line.startsWith(">") -> {
                 val quoteLines = mutableListOf<String>()
-                while (index < lines.size && lines[index].trim().startsWith(">")) {
-                    quoteLines.add(lines[index].trim().removePrefix(">").trimStart())
+                var lazyParagraph = false
+                while (index < lines.size) {
+                    val raw = lines[index]
+                    val marker = Regex("^ {0,3}>[ \\t]?").find(raw)
+                    if (marker != null) {
+                        val inner = raw.substring(marker.range.last + 1)
+                        quoteLines.add(inner)
+                        lazyParagraph = inner.isNotBlank() && !isBlockStart(inner.trim())
+                    } else if (lazyParagraph && raw.isNotBlank() && !isBlockStart(raw.trim())) {
+                        // CommonMark permits lazy continuation of a quote paragraph.
+                        quoteLines.add(raw)
+                    } else break
                     index++
                 }
-                blocks.add(ArticleMarkdownBlock.Quote(quoteLines.joinToString(" ")))
+                if (quoteLines.isEmpty()) {
+                    // More than three leading spaces are not a quote marker.
+                    blocks.add(ArticleMarkdownBlock.Paragraph(line))
+                    index++
+                } else {
+                    blocks.add(ArticleMarkdownBlock.Quote(quoteLines.joinToString("\n")))
+                }
             }
             taskRegex.matches(line) -> {
                 val match = taskRegex.matchEntire(line)!!
@@ -385,10 +402,16 @@ internal fun parseArticleMarkdown(markdown: String, mediaMetadata: Map<String, M
                 while (index < lines.size) {
                     val candidate = lines[index].trim()
                     if (candidate.isEmpty() || isBlockStart(candidate)) break
-                    paragraph.add(candidate)
+                    val raw = lines[index]
+                    paragraph.add(if (raw.endsWith("  ") || raw.endsWith("\\")) candidate.removeSuffix("\\") + "\n" else candidate)
                     index++
                 }
-                if (paragraph.isNotEmpty()) blocks.add(ArticleMarkdownBlock.Paragraph(paragraph.joinToString(" ")))
+                if (paragraph.isNotEmpty()) blocks.add(ArticleMarkdownBlock.Paragraph(buildString {
+                    paragraph.forEachIndexed { i, part ->
+                        if (i > 0 && !paragraph[i - 1].endsWith("\n")) append(' ')
+                        append(part)
+                    }
+                }))
                 else index++
             }
         }
@@ -476,7 +499,9 @@ internal fun ArticleMarkdownTable(block: ArticleMarkdownBlock.Table) {
 internal fun ArticleMarkdownPreview(
     markdown: String,
     modifier: Modifier = Modifier,
-    mediaMetadata: Map<String, MediaMeta> = emptyMap()
+    mediaMetadata: Map<String, MediaMeta> = emptyMap(),
+    quoteDepth: Int = 0,
+    quoteParagraph: (@Composable (String) -> Unit)? = null
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         parseArticleMarkdown(markdown, mediaMetadata).forEach { block ->
@@ -492,15 +517,14 @@ internal fun ArticleMarkdownPreview(
                     }
                     Text(buildArticleInlineMarkdown(block.text), style = style, color = MaterialTheme.colorScheme.onSurface)
                 }
-                is ArticleMarkdownBlock.Paragraph ->
-                    Text(buildArticleInlineMarkdown(block.text), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-                is ArticleMarkdownBlock.Quote -> {
-                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
-                        Box(modifier = Modifier.width(3.dp).heightIn(min = 24.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)))
-                        Spacer(Modifier.width(10.dp))
-                        Text(buildArticleInlineMarkdown(block.text), style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                is ArticleMarkdownBlock.Paragraph -> {
+                    if (quoteDepth > 0 && quoteParagraph != null) quoteParagraph(block.text)
+                    else Text(buildArticleInlineMarkdown(block.text),
+                        style = MaterialTheme.typography.bodyLarge.copy(fontStyle = if (quoteDepth > 0) FontStyle.Italic else FontStyle.Normal),
+                        color = if (quoteDepth > 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                 }
+                is ArticleMarkdownBlock.Quote -> ArticleMarkdownQuote(block.text, mediaMetadata = mediaMetadata,
+                    depth = quoteDepth, paragraph = quoteParagraph)
                 is ArticleMarkdownBlock.ListItem -> ArticleMarkdownListItem(block)
                 is ArticleMarkdownBlock.TaskItem -> ArticleMarkdownTaskItem(block)
                 is ArticleMarkdownBlock.Table -> ArticleMarkdownTable(block)
@@ -522,6 +546,25 @@ internal fun ArticleMarkdownPreview(
     }
 }
 
+
+/** One shared quote layout for the editor and the article reader, without intrinsic measurement. */
+@Composable
+internal fun ArticleMarkdownQuote(
+    text: String,
+    modifier: Modifier = Modifier,
+    mediaMetadata: Map<String, MediaMeta> = emptyMap(),
+    depth: Int = 0,
+    paragraph: (@Composable (String) -> Unit)? = null
+) {
+    val bar = MaterialTheme.colorScheme.primary
+    Column(modifier.fillMaxWidth().drawBehind {
+        val width = 3.dp.toPx()
+        drawLine(bar, Offset(width / 2, 0f), Offset(width / 2, size.height), strokeWidth = width)
+    }.padding(start = 13.dp, top = 2.dp, bottom = 2.dp)) {
+        if (depth >= 12) Text(text, style = MaterialTheme.typography.bodyLarge)
+        else ArticleMarkdownPreview(text, mediaMetadata = mediaMetadata, quoteDepth = depth + 1, quoteParagraph = paragraph)
+    }
+}
 
 @Composable
 private fun ArticleMathFormula(formula: String) {
