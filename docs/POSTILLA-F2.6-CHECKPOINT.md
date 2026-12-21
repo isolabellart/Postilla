@@ -3,3 +3,6 @@ Baseline 2.0.50/253 10bd56bb4c597becf1f9e290b7517ef1f5b6580e; backup verificato 
 
 ## F2.6.1 — connect public notification and bookmark hashtags
 Causa confermata: NotifPostCardParams e i due NoteActions di ReferencedNotePostCard non propagano onHashtagClick; inoltre anteprime prive di callback creano LinkAnnotation inattive. Collegamento a openHashtag in notifiche/bookmark, reply pubbliche, guard per note private e assenza di falsa affordance. ThreadScreen già propagava il callback; da verificare tocco UI e Markdown nel follow-up. Nessuna compilazione ancora.
+
+## F2.6.1 — continue hashtag routing across quotes and article markdown
+Completato passaggio esplicito via card e quote compatte senza introdurre azioni fittizie nei bookmark; guard contenuti privati. Articoli: testo, titoli, quote, liste e tabelle con grammatica hashtag Unicode, senza trasformare codice e link Markdown in ricerche. Validazione composable e test automatici ancora richiesti.

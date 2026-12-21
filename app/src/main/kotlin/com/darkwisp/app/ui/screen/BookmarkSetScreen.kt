@@ -253,7 +253,7 @@ fun BookmarkSetScreen(
                             onNavigateToProfile = onProfileClick,
                             onNoteClick = { onNoteClick(event) },
                             onQuotedNoteClick = onQuotedNoteClick,
-                            noteActions = com.darkwisp.app.ui.component.NoteActions(onHashtagClick = onHashtagClick, onProfileClick = onProfileClick, onNoteClick = { id -> onQuotedNoteClick?.invoke(id) }),
+                            onHashtagClick = onHashtagClick,
                             onReact = { emoji -> onReact(event, emoji) },
                             userReactionEmojis = userEmojis,
                             likeCount = likeCount,

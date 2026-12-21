@@ -170,8 +170,13 @@ fun GalleryCard(
     allowVideoAutoplay: Boolean = true,
     quoteDepth: Int = 0,
     modifier: Modifier = Modifier,
-    showDivider: Boolean = true
+    showDivider: Boolean = true,
+    onHashtagClick: ((String) -> Unit)? = null
 ) {
+    val privateHashtags = eventRepo?.isPrivate(event.id) == true
+    val contentActions = remember(noteActions, privateHashtags) {
+        if (privateHashtags) noteActions?.copy(onHashtagClick = null) else noteActions
+    }
     val title = remember(event.id) {
         Nip68.getTitle(event) ?: Nip71.getTitle(event)
     }
@@ -238,6 +243,7 @@ fun GalleryCard(
             nip05Repo = nip05Repo,
             onQuotedNoteClick = onQuotedNoteClick,
             noteActions = contentActions,
+                    onHashtagClick = onHashtagClick.takeUnless { privateHashtags },
             onAddToList = onAddToList,
             isInList = isInList,
             onPin = onPin,
@@ -252,10 +258,6 @@ fun GalleryCard(
         return
     }
 
-    val privateHashtags = eventRepo?.isPrivate(event.id) == true
-    val contentActions = remember(noteActions, privateHashtags) {
-        if (privateHashtags) noteActions?.copy(onHashtagClick = null) else noteActions
-    }
     val displayName = remember(event.pubkey, profile?.displayString) {
         profile?.displayString
             ?: event.pubkey.take(8) + "..." + event.pubkey.takeLast(4)
@@ -706,6 +708,7 @@ fun GalleryCard(
                 onProfileClick = onNavigateToProfile,
                 onNoteClick = onQuotedNoteClick,
                 noteActions = contentActions,
+                    onHashtagClick = onHashtagClick.takeUnless { privateHashtags },
                 quoteDepth = quoteDepth,
                 authorPubkey = event.pubkey,
                 modifier = Modifier,

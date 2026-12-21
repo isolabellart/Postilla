@@ -596,8 +596,8 @@ fun ArticleScreen(
                     items(blocks.size, key = { "block-$it" }) { index ->
                         val block = blocks[index]
                         when (block) {
-                            is MdBlock.Heading -> ArticleHeading(block, emojiMap)
-                            is MdBlock.Paragraph -> ArticleParagraph(block, emojiMap)
+                            is MdBlock.Heading -> ArticleHeading(block, emojiMap, onHashtagClick)
+                            is MdBlock.Paragraph -> ArticleParagraph(block, emojiMap, onHashtagClick)
                             is MdBlock.Image -> ArticleImage(block)
                             is MdBlock.Video -> BlossomMediaAvailabilityGate(
                                 meta = block.meta,
@@ -610,16 +610,16 @@ fun ArticleScreen(
                                 )
                             }
                             is MdBlock.CodeBlock -> ArticleCodeBlock(block)
-                            is MdBlock.BlockQuote -> ArticleBlockQuote(block, emojiMap)
+                            is MdBlock.BlockQuote -> ArticleBlockQuote(block, emojiMap, onHashtagClick)
                             is MdBlock.NostrEmbed -> ArticleNostrEmbed(
                                 block = block,
                                 eventRepo = eventRepo,
                                 noteActions = noteActions,
                                 onProfileClick = onProfileClick
                             )
-                            is MdBlock.ListItem -> ArticleMarkdownListItem(ArticleMarkdownBlock.ListItem(block.ordered, block.number, block.text))
-                            is MdBlock.TaskItem -> ArticleMarkdownTaskItem(ArticleMarkdownBlock.TaskItem(block.checked, block.text))
-                            is MdBlock.Table -> ArticleMarkdownTable(ArticleMarkdownBlock.Table(block.headers, block.rows))
+                            is MdBlock.ListItem -> ArticleMarkdownListItem(ArticleMarkdownBlock.ListItem(block.ordered, block.number, block.text), onHashtagClick)
+                            is MdBlock.TaskItem -> ArticleMarkdownTaskItem(ArticleMarkdownBlock.TaskItem(block.checked, block.text), onHashtagClick)
+                            is MdBlock.Table -> ArticleMarkdownTable(ArticleMarkdownBlock.Table(block.headers, block.rows), onHashtagClick)
                             is MdBlock.Footnote -> ArticleMarkdownPreview(markdown = "[^" + block.id + "]: " + block.text, modifier = Modifier.padding(horizontal = 16.dp))
                             is MdBlock.Math -> ArticleMarkdownPreview(markdown = "\$\$\n" + block.text + "\n\$\$", modifier = Modifier.padding(horizontal = 16.dp))
                             is MdBlock.HorizontalRule -> HorizontalDivider(
@@ -788,7 +788,7 @@ fun ArticleScreen(
 // -- Block renderer composables --
 
 @Composable
-private fun ArticleHeading(block: MdBlock.Heading, emojiMap: Map<String, String>) {
+private fun ArticleHeading(block: MdBlock.Heading, emojiMap: Map<String, String>, onHashtagClick: ((String) -> Unit)? = null) {
     val style = when (block.level) {
         1 -> MaterialTheme.typography.headlineLarge.copy(fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
         2 -> MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
@@ -797,7 +797,7 @@ private fun ArticleHeading(block: MdBlock.Heading, emojiMap: Map<String, String>
         5 -> MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
         else -> MaterialTheme.typography.titleSmall.copy(fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
     }
-    val formatted = formatInlineWithEmoji(block.text, emojiMap)
+    val formatted = formatInlineWithEmoji(block.text, emojiMap, onHashtagClick)
     Text(
         text = formatted.text,
         style = style,
@@ -808,8 +808,8 @@ private fun ArticleHeading(block: MdBlock.Heading, emojiMap: Map<String, String>
 }
 
 @Composable
-private fun ArticleParagraph(block: MdBlock.Paragraph, emojiMap: Map<String, String>) {
-    val formatted = formatInlineWithEmoji(block.text, emojiMap)
+private fun ArticleParagraph(block: MdBlock.Paragraph, emojiMap: Map<String, String>, onHashtagClick: ((String) -> Unit)? = null) {
+    val formatted = formatInlineWithEmoji(block.text, emojiMap, onHashtagClick)
     Text(
         text = formatted.text,
         style = MaterialTheme.typography.bodyLarge,
@@ -862,10 +862,10 @@ private fun ArticleCodeBlock(block: MdBlock.CodeBlock) {
 }
 
 @Composable
-private fun ArticleBlockQuote(block: MdBlock.BlockQuote, emojiMap: Map<String, String>) {
+private fun ArticleBlockQuote(block: MdBlock.BlockQuote, emojiMap: Map<String, String>, onHashtagClick: ((String) -> Unit)? = null) {
     ArticleMarkdownQuote(block.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
         paragraph = { text ->
-            val formatted = formatInlineWithEmoji(text, emojiMap)
+            val formatted = formatInlineWithEmoji(text, emojiMap, onHashtagClick)
             Text(text = formatted.text,
                 style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -908,7 +908,8 @@ private fun formatInline(
 @Composable
 private fun formatInlineWithEmoji(
     text: String,
-    emojiMap: Map<String, String> = emptyMap()
+    emojiMap: Map<String, String> = emptyMap(),
+    onHashtagClick: ((String) -> Unit)? = null
 ): FormattedInline {
     val linkColor = MaterialTheme.colorScheme.primary
     val codeBackground = MaterialTheme.colorScheme.surfaceVariant
@@ -921,7 +922,7 @@ private fun formatInlineWithEmoji(
     }
 
     val usedEmojis = segments.filterIsInstance<InlineSegment.EmojiSegment>().distinctBy { it.shortcode }
-    val (annotated, inlineContent) = remember(text, linkColor, codeBackground, fontSize, emojiMap) {
+    val (annotated, inlineContent) = remember(text, linkColor, codeBackground, fontSize, emojiMap, onHashtagClick) {
         val contentMap = mutableMapOf<String, InlineTextContent>()
         usedEmojis.forEach { emoji ->
             contentMap[emoji.shortcode] = InlineTextContent(
@@ -948,6 +949,7 @@ private fun formatInlineWithEmoji(
                         var i = 0
                         while (i < segmentText.length) {
                             val inlineMath = findInlineMathAt(segmentText, i)
+                            val hashtagToken = if (segmentText[i] == '#' || segmentText[i] == 'h' || segmentText[i] == 'w') articleHashtagTokens.matchAt(segmentText, i) else null
                             when {
                                 segmentText.startsWith("![", i) -> {
                                     val closeBracket = segmentText.indexOf(']', i + 2)
@@ -987,7 +989,7 @@ private fun formatInlineWithEmoji(
                                     val end = segmentText.indexOf(delim, i + 3)
                                     if (end > i) {
                                         withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)) {
-                                            append(segmentText.substring(i + 3, end))
+                                            appendArticleHashtags(segmentText.substring(i + 3, end), linkColor, onHashtagClick)
                                         }
                                         i = end + 3
                                     } else {
@@ -1000,7 +1002,7 @@ private fun formatInlineWithEmoji(
                                     val end = segmentText.indexOf(delim, i + 2)
                                     if (end > i) {
                                         withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                                            append(segmentText.substring(i + 2, end))
+                                            appendArticleHashtags(segmentText.substring(i + 2, end), linkColor, onHashtagClick)
                                         }
                                         i = end + 2
                                     } else {
@@ -1013,7 +1015,7 @@ private fun formatInlineWithEmoji(
                                     val end = segmentText.indexOf(delim, i + 1)
                                     if (end > i && end > i + 1) {
                                         withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-                                            append(segmentText.substring(i + 1, end))
+                                            appendArticleHashtags(segmentText.substring(i + 1, end), linkColor, onHashtagClick)
                                         }
                                         i = end + 1
                                     } else {
@@ -1064,6 +1066,10 @@ private fun formatInlineWithEmoji(
                                         append(segmentText[i])
                                         i++
                                     }
+                                }
+                                hashtagToken != null -> {
+                                    appendArticleHashtags(hashtagToken.value, linkColor, onHashtagClick)
+                                    i = hashtagToken.range.last + 1
                                 }
                                 else -> {
                                     append(segmentText[i])
