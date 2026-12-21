@@ -888,7 +888,7 @@
     <string name="wallet_connect_lightning">satsを送受信するにはLightningウォレットを接続してください。ウォレットプロバイダーのNWC接続文字列を貼り付けます。</string>
     <string name="wallet_recommended">おすすめのウォレット</string>
     <string name="wallet_lightning_address_setup">Lightningアドレスを設定</string>
-    <string name="wallet_get_username">username@breez.tips アドレスを取得</string>
+    <string name="wallet_get_username">username@breez.cash アドレスを取得</string>
     <string name="wallet_spark_subtitle">内蔵の自己管理型ウォレット。デフォルトのウォレットを使うか、シードまたはリレーから復元できます。</string>
     <string name="wallet_nwc_restore_subtitle">別のデバイスからの暗号化されたNWCバックアップ</string>
     <string name="wallet_receive_invoice_tab">請求書</string>
@@ -1650,4 +1650,6 @@
     <string name="safe_start_test_message">復旧画面のテストです。クラッシュは発生しておらず、データも消去されていません。通常起動を選んでテストを終了してください。</string>
     <string name="marketplace_hide_hidden">非表示の出品を隠す</string>
     <string name="marketplace_publish_partial">リレーに保存されましたが、共有マーケットプレイスリレーへの配信は未確認です。他のアカウントには古い版が表示される場合があります。</string>
+    <string name="wallet_spark_address_pending">Sparkアドレスはまだ確認されていません。再試行するか、オンラインでアプリを開き直してください。新しいアドレスは登録しないでください。</string>
+    <string name="wallet_profile_update_unconfirmed">プロフィールの更新は未確認です。接続を確認するか、閉じて再試行してください。</string>
 </resources>

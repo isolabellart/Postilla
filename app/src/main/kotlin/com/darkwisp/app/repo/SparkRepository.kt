@@ -301,6 +301,9 @@ class SparkRepository(
 
                 val config = defaultConfig(Network.MAINNET)
                 config.apiKey = BREEZ_API_KEY
+                // SDK 0.23.1 recovers the address for this wallet identity at startup.
+                // Do not change the mnemonic, storage directory or cached balance.
+                config.lnurlDomain = BreezLightningAddress.CURRENT_DOMAIN
 
                 val seed = Seed.Mnemonic(mnemonic, null)
                 val request = ConnectRequest(
@@ -914,8 +917,10 @@ class SparkRepository(
             val instance = sdk ?: return@withContext Result.failure(Exception("Not connected"))
             val info = instance.getLightningAddress()
             Result.success(info?.lightningAddress)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Result.success(null)
+            Result.failure(e)
         }
     }
 

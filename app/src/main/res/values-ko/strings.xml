@@ -889,7 +889,7 @@
     <string name="wallet_connect_lightning">sats를 보내고 받으려면 Lightning 지갑을 연결하세요. 지갑 제공업체의 NWC 연결 문자열을 붙여넣으세요.</string>
     <string name="wallet_recommended">추천 지갑</string>
     <string name="wallet_lightning_address_setup">Lightning 주소 설정</string>
-    <string name="wallet_get_username">username@breez.tips 주소 받기</string>
+    <string name="wallet_get_username">username@breez.cash 주소 받기</string>
     <string name="wallet_spark_subtitle">내장된 자기 보관형 지갑입니다. 기본 지갑을 사용하거나 시드 문구/릴레이에서 복원하세요.</string>
     <string name="wallet_nwc_restore_subtitle">다른 기기의 암호화된 NWC 백업</string>
     <string name="wallet_receive_invoice_tab">인보이스</string>
@@ -1580,4 +1580,6 @@
     <string name="safe_start_test_message">복구 화면 테스트입니다. 충돌을 일으키지 않았으며 사용자 데이터도 삭제되지 않았습니다. 일반 시작을 선택하여 테스트를 종료하세요.</string>
     <string name="marketplace_hide_hidden">숨긴 상품 숨기기</string>
     <string name="marketplace_publish_partial">릴레이에 저장되었지만 공유 마켓플레이스 릴레이 전파는 확인되지 않았습니다. 다른 계정에는 이전 버전이 표시될 수 있습니다.</string>
+    <string name="wallet_spark_address_pending">Spark 주소가 아직 확인되지 않았습니다. 다시 시도하거나 온라인 상태에서 앱을 다시 여세요. 새 주소를 등록하지 마세요.</string>
+    <string name="wallet_profile_update_unconfirmed">프로필 업데이트가 확인되지 않았습니다. 연결을 확인하거나 닫고 다시 시도하세요.</string>
 </resources>
