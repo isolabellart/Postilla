@@ -177,17 +177,21 @@ fun WispDrawerContent(
     isWatchOnly: Boolean = false,
     settingsExpanded: Boolean = false,
     onSettingsExpandedChange: (Boolean) -> Unit = {},
+    onMediaCenter: () -> Unit = {},
+    onLivingMark: () -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     val uriHandler = LocalUriHandler.current
-    ModalDrawerSheet(
-        drawerContainerColor = MaterialTheme.colorScheme.surface,
-        windowInsets = androidx.compose.foundation.layout.WindowInsets(0)
+    Surface(
+        modifier = modifier,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.FloatingSurfaceAlpha),
+        shape = RoundedCornerShape(24.dp),
+        shadowElevation = 10.dp
     ) {
         val scrollState = rememberScrollState()
         val scope = rememberCoroutineScope()
         Column(modifier = Modifier
             .fillMaxHeight()
-            .statusBarsPadding()
             .verticalScroll(scrollState)
         ) {
         var showProfileQr by remember { mutableStateOf(false) }
@@ -579,6 +583,20 @@ fun WispDrawerContent(
             label = { Text(stringResource(R.string.drawer_drafts)) },
             selected = false,
             onClick = onDrafts,
+            modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)
+        )
+        NavigationDrawerItem(
+            icon = { PostillaDrawerIcon(Icons.Outlined.Cloud) },
+            label = { Text(stringResource(R.string.blossom_media_center_title)) },
+            selected = false,
+            onClick = onMediaCenter,
+            modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)
+        )
+        NavigationDrawerItem(
+            icon = { PostillaDrawerIcon(Icons.Outlined.TrackChanges) },
+            label = { Text(stringResource(R.string.living_mark_title)) },
+            selected = false,
+            onClick = onLivingMark,
             modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)
         )
         NavigationDrawerItem(

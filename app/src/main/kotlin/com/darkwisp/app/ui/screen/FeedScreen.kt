@@ -271,8 +271,6 @@ fun FeedScreen(
     onSendStoryDm: (suspend (String, String) -> Result<Unit>)? = null,
     startupHandoff: Boolean = false,
     onStartupFrameReady: () -> Unit = {},
-    drawerRequest: Int = 0,
-    onDrawerRequestConsumed: () -> Unit = {},
 ) {
     val feed by viewModel.feed.collectAsState()
     val feedType by viewModel.feedType.collectAsState()
@@ -527,15 +525,7 @@ fun FeedScreen(
     var showFeedTypeDropdown by remember { mutableStateOf(false) }
     var showContentFilterDropdown by remember { mutableStateOf(false) }
     var showSocialGraphDialog by remember { mutableStateOf(false) }
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    LaunchedEffect(drawerRequest) {
-        if (drawerRequest != 0) {
-            drawerState.open()
-            onDrawerRequestConsumed()
-        }
-    }
     val scope = rememberCoroutineScope()
-    var settingsExpanded by rememberSaveable { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
     // A restored destination can resume with an empty repository after a relay
     // transition. Do not reset the selected tab or display another account's cache.
@@ -553,12 +543,6 @@ fun FeedScreen(
             viewModel.recoverEmptyFeed()
         }
     }
-    // Drawer destinations are real navigation destinations: close the drawer
-    // and keep it closed while the user visits settings and their sub-pages.
-    val closeSettingsDrawerForNavigation = {
-        settingsExpanded = false
-        scope.launch { drawerState.close() }
-    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -574,24 +558,6 @@ fun FeedScreen(
     }.collectAsState(initial = 0)
     val userProfile = remember(viewModel, myProfileVersion, userPubkey) {
         userPubkey?.let { viewModel.eventRepo.getProfileData(it) }
-    }
-
-    // Watch-only accounts can't run a wallet — hide the mini-wallet widget
-    // and skip its refresh, mirroring wisp-ios #474.
-    val isWatchOnly = remember(userPubkey) { viewModel.keyRepo.isReadOnly() }
-
-    // Bring the configured wallet up (and refresh its balance) when the
-    // drawer opens, so the mini-wallet's figure is live rather than only
-    // as fresh as the last wallet-tab visit. Keyed off targetValue, which
-    // flips as soon as the drawer starts opening. refreshState() is
-    // idempotent — an already-connected wallet just gets a balance refresh,
-    // and a wallet the user never opens never spins up its connection at
-    // app launch.
-    val drawerOpening by remember {
-        derivedStateOf { drawerState.targetValue == DrawerValue.Open }
-    }
-    LaunchedEffect(drawerOpening) {
-        if (drawerOpening && !isWatchOnly) onWalletRefresh()
     }
 
     val newNoteCount by viewModel.newNoteCount.collectAsState()
@@ -913,215 +879,6 @@ fun FeedScreen(
         )
     }
 
-    var showAnonTorDialog by remember { mutableStateOf(false) }
-
-    if (showAnonTorDialog) {
-        val torState by TorManager.state.collectAsState()
-        AlertDialog(
-            onDismissRequest = { showAnonTorDialog = false },
-            title = { Text(stringResource(R.string.postilla_tor_enable_title)) },
-            text = {
-                Text(stringResource(R.string.postilla_tor_enable_message))
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showAnonTorDialog = false
-                    if (torState is TorManager.State.Off || torState is TorManager.State.Error) {
-                        viewModel.setTorEnabled(true)
-                    }
-                    scope.launch { drawerState.close() }
-                    onEnterAnonMode()
-                }) {
-                    Text(stringResource(R.string.postilla_tor_enable_action))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showAnonTorDialog = false
-                    scope.launch { drawerState.close() }
-                    onEnterAnonMode()
-                }) {
-                    Text(stringResource(R.string.postilla_tor_enable_decline))
-                }
-            }
-        )
-    }
-
-    val handleEnterAnonMode: () -> Unit = {
-        val currentTorState = TorManager.state.value
-        if (currentTorState is TorManager.State.Off || currentTorState is TorManager.State.Error) {
-            showAnonTorDialog = true
-        } else {
-            scope.launch { drawerState.close() }
-            onEnterAnonMode()
-        }
-    }
-
-    val handleExitAnonMode: () -> Unit = {
-        scope.launch { drawerState.close() }
-        onExitAnonMode()
-    }
-
-    CompositionLocalProvider(
-        LocalLayoutDirection provides if (drawerOnRight) LayoutDirection.Rtl else LayoutDirection.Ltr
-    ) {
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        gesturesEnabled = true,
-        drawerContent = {
-            val torState by TorManager.state.collectAsState()
-            val torContext = LocalContext.current
-            // The Tor foreground service runs without this permission; requesting it
-            // just makes the status notification visible on API 33+.
-            val notifPermLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.RequestPermission()
-            ) {}
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            WispDrawerContent(
-                onSettings = {
-                    settingsExpanded = false
-                    scope.launch { drawerState.close() }
-                    onSettings()
-                },
-                settingsExpanded = settingsExpanded,
-                onSettingsExpandedChange = { settingsExpanded = it },
-                profile = userProfile,
-                pubkey = userPubkey,
-                isDarkTheme = isDarkTheme,
-                onToggleTheme = onToggleTheme,
-                accounts = accounts,
-                anonModeActive = anonMode != null,
-                anonName = anonMode?.name,
-                onEnterAnonMode = handleEnterAnonMode,
-                onExitAnonMode = handleExitAnonMode,
-                onSwitchAccount = { pubkeyHex ->
-                    scope.launch { drawerState.close() }
-                    onSwitchAccount(pubkeyHex)
-                },
-                onAddAccount = {
-                    scope.launch { drawerState.close() }
-                    onAddAccount()
-                },
-                onMoveAccount = onMoveAccount,
-                onProfile = {
-                    scope.launch { drawerState.close() }
-                    onProfileEdit()
-                },
-                onFeed = {
-                    scope.launch { drawerState.close() }
-                },
-                onMyStorefront = {
-                    scope.launch { drawerState.close() }
-                    onMyStorefront()
-                },
-                onMarketplaceWatchlist = {
-                    scope.launch { drawerState.close() }
-                    onMarketplaceWatchlist()
-                },
-                onCommunities = {
-                    scope.launch { drawerState.close() }
-                    onCommunities()
-                },
-                marketplaceWatchlistExists = marketplaceWatchlist != null,
-                marketplaceWatchlistCount = marketplaceWatchlistCount,
-                marketplaceWatchlistAlertCount = marketplaceWatchlistPriceChanges.size,
-                onSearch = {
-                    scope.launch { drawerState.close() }
-                    onSearch()
-                },
-                onMessages = {
-                    scope.launch { drawerState.close() }
-                    onDms()
-                },
-                onWallet = {
-                    scope.launch { drawerState.close() }
-                    onWallet()
-                },
-                onLists = {
-                    scope.launch { drawerState.close() }
-                    onLists()
-                },
-                onDrafts = {
-                    scope.launch { drawerState.close() }
-                    onDrafts()
-                },
-                onMediaServers = {
-                    closeSettingsDrawerForNavigation()
-                    onMediaServers()
-                },
-                onSocialGraph = {
-                    closeSettingsDrawerForNavigation()
-                    onSocialGraph()
-                },
-                onSafety = {
-                    closeSettingsDrawerForNavigation()
-                    onSafety()
-                },
-                onCustomEmojis = {
-                    closeSettingsDrawerForNavigation()
-                    onCustomEmojis()
-                },
-                onPaymentTargets = {
-                    closeSettingsDrawerForNavigation()
-                    onPaymentTargets()
-                },
-                onKeys = {
-                    closeSettingsDrawerForNavigation()
-                    onKeys()
-                },
-                onPowSettings = {
-                    closeSettingsDrawerForNavigation()
-                    onPowSettings()
-                },
-                onConsole = {
-                    closeSettingsDrawerForNavigation()
-                    onConsole()
-                },
-                onRelayHealth = {
-                    closeSettingsDrawerForNavigation()
-                    onRelayHealth()
-                },
-                onRelaySettings = {
-                    closeSettingsDrawerForNavigation()
-                    onRelays()
-                },
-                onInterfaceSettings = {
-                    closeSettingsDrawerForNavigation()
-                    onInterfaceSettings()
-                },
-                onLogout = {
-                    scope.launch { drawerState.close() }
-                    onLogout()
-                },
-                torState = torState,
-                onToggleTor = {
-                    val enable = torState is TorManager.State.Off || torState is TorManager.State.Error
-                    if (enable && android.os.Build.VERSION.SDK_INT >= 33 &&
-                        androidx.core.content.ContextCompat.checkSelfPermission(
-                            torContext, android.Manifest.permission.POST_NOTIFICATIONS
-                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                    ) {
-                        notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                    viewModel.setTorEnabled(enable)
-                },
-                hasEmbeddedWallet = hasEmbeddedWallet,
-                walletConfigured = walletConfigured,
-                walletBalanceMsats = walletBalanceMsats,
-                isWatchOnly = isWatchOnly,
-                userStatus = statusVersion.let { userPubkey?.let { viewModel.eventRepo.getUserStatus(it) } },
-                onUpdateStatus = { status ->
-                    viewModel.publishUserStatus(status)
-                },
-                onScanResult = { route ->
-                    scope.launch { drawerState.close() }
-                    onScanResult(route)
-                }
-            )
-            }
-        }
-    ) {
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
@@ -1812,9 +1569,6 @@ fun FeedScreen(
             }
             } // Column
         }
-        } // Scaffold layout-direction provider
-    }
-    } // Drawer layout-direction provider
 
     val storyAuthor = viewingStoryAuthorPubkey
     if (storyAuthor != null) {

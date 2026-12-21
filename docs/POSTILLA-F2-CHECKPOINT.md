@@ -17,3 +17,6 @@ Stories & Live nello stesso LazyRow prima delle quattro sezioni. Tile 48dp con a
 
 ## F2.4 — chrome (checkpoint intermedio)
 Stories/Live e sezioni nello stesso AnimatedVisibility, barra inferiore con lo stesso stato esistente; auto-hide default true soltanto se preferenza non presente. Gating su scroll e startup per non nascondere le barre a ripristino iniziale, header fisso. Tab 48dp icon-only, semantica ed indicatore dot; sparkle senza persona. Da collaudare flicker, offset e safe area su dispositivo. Non compilato.
+
+## F2.5 — Atelier Drawer (checkpoint intermedio)
+Drawer globale da avatar, non cambia destinazione alla apertura, pop-up focusable ancorato sopra barra, rispetta preferenza lato accessibile, chiusura back/route/account. Riutilizza contenuto e percorsi originali, callback logout estratta senza alterare operazioni, wallet refresh solo apertura, Anon/Tor preservati. Nuove voci Media Center e Living Mark; Communities conservate perché distinte da Rooms. Nessun cambiamento a protocolli o storage. Da verificare compilazione, layout e navigazione reale; F2.0–F2.5 implementazione sorgente intermedia, non gate superati.
