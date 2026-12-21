@@ -122,13 +122,20 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
 
     private var extendedNetworkRepoRef: ExtendedNetworkRepository? = null
     private var isLoadingMoreNotes = false
+    private var profileEventsJob: Job? = null
+    private var initialHistoryJob: Job? = null
+    private var historyJob: Job? = null
+    private var historyGeneration = 0
+    private var historySequence = 0
+    private var relayListRepoRef: RelayListRepository? = null
+    private val noteHistory = mutableMapOf<String, ProfileHistoryCursor>()
+    private val articleHistory = mutableMapOf<String, ProfileHistoryCursor>()
     private var isLoadingMoreReplies = false
     private var profileFollowersGen = 0
     private var profileFollowersJob: Job? = null
     // Track oldest event timestamps from the target user (kind 1/6) for pagination.
     // rootNotes contains repost inner events with different authors/timestamps,
     // so we track the user's own event timestamps separately.
-    private var oldestNoteTimestamp: Long = Long.MAX_VALUE
     private var oldestReplyTimestamp: Long = Long.MAX_VALUE
     private var latestProfileTimestamp: Long = 0
     private var latestFollowListTimestamp: Long = 0
@@ -136,7 +143,7 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
     private val pinListRevisionTracker = PinListRevisionTracker()
 
     companion object {
-        private val SUB_IDS = setOf("userprofile", "userposts", "usergallery", "userfollows", "userrelays", "userpins", "usergroups", "userpaytargets", "followprofiles")
+        private val SUB_IDS = setOf("userprofile", "userposts", "userarticles", "usergallery", "userfollows", "userrelays", "userpins", "usergroups", "userpaytargets", "followprofiles")
         private val PROFILE_CACHE_KINDS = setOf(
             1, 6, 20, 21, 22, Nip71.KIND_VIDEO_ADDRESSABLE_HORIZONTAL,
             Nip71.KIND_VIDEO_ADDRESSABLE_VERTICAL, 1068, 6969, Nip22.KIND_COMMENT, 30023
@@ -168,6 +175,15 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
         extendedNetworkRepo: ExtendedNetworkRepository? = null,
         paymentTargetRepo: PaymentTargetRepository? = null
     ) {
+        profileEventsJob?.cancel()
+        initialHistoryJob?.cancel()
+        historyJob?.cancel()
+        historyGeneration++
+        noteHistory.clear()
+        articleHistory.clear()
+        isLoadingMoreNotes = false
+        isLoadingMoreReplies = false
+        relayListRepoRef = relayListRepo
         targetPubkey = pubkey
         _repostAuthors.clear()
         _repostSortTime.clear()
@@ -181,7 +197,6 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
         subManagerRef = subManager
         relayHintStoreRef = relayHintStore
         this.topRelayUrls = topRelayUrls
-        oldestNoteTimestamp = Long.MAX_VALUE
         oldestReplyTimestamp = Long.MAX_VALUE
         latestProfileTimestamp = 0
         latestFollowListTimestamp = 0
@@ -203,9 +218,9 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val cachedEvents = eventRepo.getCachedEventsByAuthorAndKinds(
                 pubkey = pubkey,
-                kinds = PROFILE_CACHE_KINDS,
+                kinds = PROFILE_CACHE_KINDS - 30023,
                 limit = 200
-            )
+            ) + eventRepo.getCachedEventsByAuthorAndKinds(pubkey, setOf(30023), 100)
             withContext(Dispatchers.Main.immediate) {
                 if (targetPubkey == pubkey && cachedEvents.isNotEmpty()) {
                     seedProfileFromCache(cachedEvents, eventRepo)
@@ -236,12 +251,13 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
         val profileFilter = Filter(kinds = listOf(0), authors = listOf(pubkey), limit = 1)
         val postsFilter = Filter(
             kinds = listOf(
-                1, Nip22.KIND_COMMENT, 5, 6, 1068, 6969, 30023, 20, 21, 22,
+                1, Nip22.KIND_COMMENT, 5, 6, 1068, 6969, 20, 21, 22,
                 Nip71.KIND_VIDEO_ADDRESSABLE_HORIZONTAL, Nip71.KIND_VIDEO_ADDRESSABLE_VERTICAL
             ),
             authors = listOf(pubkey),
             limit = 50
         )
+        val articlesFilter = Filter(kinds = listOf(30023), authors = listOf(pubkey), limit = 50)
         // Gallery posts can be old and curated — fetch separately with no since filter, higher limit
         val galleryFilter = Filter(
             kinds = listOf(
@@ -256,41 +272,9 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
         val groupsFilter = Filter(kinds = listOf(Nip51.KIND_SIMPLE_GROUPS), authors = listOf(pubkey), limit = 1)
         val payTargetsFilter = Filter(kinds = listOf(NipA3.KIND), authors = listOf(pubkey), limit = 1)
 
-        if (outboxRouter != null) {
-            outboxRouter.subscribeToUserWriteRelays("userprofile", pubkey, profileFilter)
-            outboxRouter.subscribeToUserWriteRelays("userposts", pubkey, postsFilter)
-            outboxRouter.subscribeToUserWriteRelays("usergallery", pubkey, galleryFilter)
-            outboxRouter.subscribeToUserWriteRelays("userfollows", pubkey, followFilter)
-            outboxRouter.subscribeToUserWriteRelays("userrelays", pubkey, relayFilter)
-            outboxRouter.subscribeToUserWriteRelays("userpins", pubkey, pinFilter)
-            outboxRouter.subscribeToUserWriteRelays("usergroups", pubkey, groupsFilter)
-            outboxRouter.subscribeToUserWriteRelays("userpaytargets", pubkey, payTargetsFilter)
-        } else {
-            relayPool.sendToAll(ClientMessage.req("userprofile", profileFilter))
-            relayPool.sendToAll(ClientMessage.req("userposts", postsFilter))
-            relayPool.sendToAll(ClientMessage.req("usergallery", galleryFilter))
-            relayPool.sendToAll(ClientMessage.req("userfollows", followFilter))
-            relayPool.sendToAll(ClientMessage.req("userrelays", relayFilter))
-            relayPool.sendToAll(ClientMessage.req("userpins", pinFilter))
-            relayPool.sendToAll(ClientMessage.req("usergroups", groupsFilter))
-            relayPool.sendToAll(ClientMessage.req("userpaytargets", payTargetsFilter))
-        }
-        // Also query top scored relays as safety net
-        for (url in topRelayUrls) {
-            relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("userposts", postsFilter))
-            relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("usergallery", galleryFilter))
-            relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("userprofile", profileFilter))
-            relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("userfollows", followFilter))
-        }
-        // Query indexer relays for groups list (kind 10009)
-        _groupsLoading.value = true
-        for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
-            relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("usergroups", groupsFilter))
-        }
-
         // After posts EOSE, subscribe for engagement data
         if (subManager != null) {
-            viewModelScope.launch {
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 withTimeoutOrNull(15_000) {
                     relayPool.eoseSignals.first { it == "userposts" }
                 }
@@ -299,15 +283,33 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         // Stop groups loading after EOSE or timeout
-        viewModelScope.launch {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             withTimeoutOrNull(8_000) {
                 relayPool.eoseSignals.first { it == "usergroups" }
             }
             _groupsLoading.value = false
         }
 
-        viewModelScope.launch {
+        val initialPages = mutableMapOf<Pair<String, String>, MutableMap<String, Long>>()
+        initialHistoryJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            relayPool.relayEoseSignals.collect { signal ->
+                val cursors = when (signal.subscriptionId) {
+                    "userposts" -> noteHistory
+                    "userarticles" -> articleHistory
+                    else -> return@collect
+                }
+                val url = signal.relayUrl.trimEnd('/')
+                val page = initialPages.remove(signal.subscriptionId to url).orEmpty()
+                if (url !in cursors && page.isNotEmpty()) cursors[url] = ProfileHistoryCursor().advance(page.values)
+            }
+        }
+        profileEventsJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             relayPool.relayEvents.collect { (event, relayUrl, subscriptionId) ->
+                if (event.pubkey == pubkey && subscriptionId in setOf("userposts", "userarticles")) {
+                    val key = subscriptionId to relayUrl.trimEnd('/')
+                    val page = initialPages.getOrPut(key) { linkedMapOf() }
+                    if (page.size < 100) page[event.id] = event.created_at
+                }
                 // Track relay hints for all events we see
                 relayHintStore?.addAuthorRelay(event.pubkey, relayUrl)
                 relayHintStore?.extractHintsFromTags(event)
@@ -316,7 +318,7 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
                     _relayHints.value = relayHintStore?.getHints(pubkey) ?: emptySet()
                 }
                 // Only process events from our own subscriptions
-                if (subscriptionId !in SUB_IDS && !subscriptionId.startsWith("followprofiles") && !subscriptionId.startsWith("user-engage") && subscriptionId != "userposts-more" && subscriptionId != "userreplies-more") return@collect
+                if (subscriptionId !in SUB_IDS && !subscriptionId.startsWith("followprofiles") && !subscriptionId.startsWith("user-engage") && !subscriptionId.startsWith("userposts-more-") && !subscriptionId.startsWith("userarticles-more-") && subscriptionId != "userreplies-more") return@collect
                 if (event.id in _deletedRepostEventIds) return@collect
 
                 // Route engagement events — reactions, zaps, reply counts
@@ -348,6 +350,7 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
                         paymentTargetRepoRef?.getTargets(pubkey) ?: NipA3.parse(event)
                 }
                 if (event.pubkey == pubkey) {
+                    if (!eventRepo.isEventVisibleToUser(event) && event.kind != 5) return@collect
                     when (event.kind) {
                         0 -> {
                             if (event.created_at > latestProfileTimestamp) {
@@ -367,7 +370,6 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
                                     _replies.value = current
                                 }
                             } else {
-                                if (event.created_at < oldestNoteTimestamp) oldestNoteTimestamp = event.created_at
                                 val current = _rootNotes.value.toMutableList()
                                 if (current.none { it.id == event.id }) {
                                     current.add(event)
@@ -378,14 +380,12 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         30023, 1068, 6969 -> {
                             eventRepo.cacheEvent(event)
-                            if (event.created_at < oldestNoteTimestamp) oldestNoteTimestamp = event.created_at
                             val current = _rootNotes.value.toMutableList()
                             addRootNoteToList(current, event)
                             _rootNotes.value = current
                         }
                         20, 21, 22, Nip71.KIND_VIDEO_ADDRESSABLE_HORIZONTAL, Nip71.KIND_VIDEO_ADDRESSABLE_VERTICAL -> {
                             eventRepo.cacheEvent(event)
-                            if (event.created_at < oldestNoteTimestamp) oldestNoteTimestamp = event.created_at
                             // Add to gallery posts
                             val gallery = Nip71.onlyLatestAddressableVideoRevisions(_galleryPosts.value + event)
                             _galleryPosts.value = gallery.sortedByDescending { it.created_at }
@@ -441,7 +441,6 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
                         6 -> {
                             if (event.id in _deletedRepostEventIds) return@collect
                             eventRepo.addEvent(event)
-                            if (event.created_at < oldestNoteTimestamp) oldestNoteTimestamp = event.created_at
                             // Show the reposted event in profile's root notes and retain the
                             // wrapper IDs/timestamps so a later kind-5 deletion can undo it.
                             if (event.content.isNotBlank()) {
@@ -514,9 +513,15 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
                             outboxRouterRef?.let { router ->
                                 // Close old subs before re-subscribing
                                 relayPool.closeOnAllRelays("userposts")
+                                relayPool.closeOnAllRelays("userarticles")
                                 relayPool.closeOnAllRelays("userprofile")
                                 relayPool.closeOnAllRelays("userfollows")
                                 router.subscribeToUserWriteRelays("userposts", pubkey, postsFilter)
+                                router.subscribeToUserWriteRelays("userarticles", pubkey, articlesFilter)
+                                for (url in topRelayUrls) {
+                                    relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("userposts", postsFilter))
+                                    relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("userarticles", articlesFilter))
+                                }
                                 router.subscribeToUserWriteRelays("userprofile", pubkey, profileFilter)
                                 router.subscribeToUserWriteRelays("userfollows", pubkey, followFilter)
                             }
@@ -536,6 +541,42 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+        if (outboxRouter != null) {
+            outboxRouter.subscribeToUserWriteRelays("userprofile", pubkey, profileFilter)
+            outboxRouter.subscribeToUserWriteRelays("userposts", pubkey, postsFilter)
+            outboxRouter.subscribeToUserWriteRelays("userarticles", pubkey, articlesFilter)
+            outboxRouter.subscribeToUserWriteRelays("usergallery", pubkey, galleryFilter)
+            outboxRouter.subscribeToUserWriteRelays("userfollows", pubkey, followFilter)
+            outboxRouter.subscribeToUserWriteRelays("userrelays", pubkey, relayFilter)
+            outboxRouter.subscribeToUserWriteRelays("userpins", pubkey, pinFilter)
+            outboxRouter.subscribeToUserWriteRelays("usergroups", pubkey, groupsFilter)
+            outboxRouter.subscribeToUserWriteRelays("userpaytargets", pubkey, payTargetsFilter)
+        } else {
+            relayPool.sendToAll(ClientMessage.req("userprofile", profileFilter))
+            relayPool.sendToAll(ClientMessage.req("userposts", postsFilter))
+            relayPool.sendToAll(ClientMessage.req("userarticles", articlesFilter))
+            relayPool.sendToAll(ClientMessage.req("usergallery", galleryFilter))
+            relayPool.sendToAll(ClientMessage.req("userfollows", followFilter))
+            relayPool.sendToAll(ClientMessage.req("userrelays", relayFilter))
+            relayPool.sendToAll(ClientMessage.req("userpins", pinFilter))
+            relayPool.sendToAll(ClientMessage.req("usergroups", groupsFilter))
+            relayPool.sendToAll(ClientMessage.req("userpaytargets", payTargetsFilter))
+        }
+        // Also query top scored relays as safety net
+        for (url in topRelayUrls) {
+            relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("userposts", postsFilter))
+            relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("userarticles", articlesFilter))
+            relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("usergallery", galleryFilter))
+            relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("userprofile", profileFilter))
+            relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("userfollows", followFilter))
+        }
+        // Query indexer relays for groups list (kind 10009)
+        _groupsLoading.value = true
+        for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
+            relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("usergroups", groupsFilter))
+        }
+
+
     }
 
     private fun subscribeEngagementForProfile(relayPool: RelayPool) {
@@ -585,7 +626,6 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
         for (subId in SUB_IDS) {
             relayPool.closeOnAllRelays(subId)
         }
-        relayPool.closeOnAllRelays("userposts-more")
         relayPool.closeOnAllRelays("userreplies-more")
         for (subId in activeFollowProfileSubIds) {
             relayPool.closeOnAllRelays(subId)
@@ -600,6 +640,9 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        profileEventsJob?.cancel()
+        initialHistoryJob?.cancel()
+        historyJob?.cancel()
         super.onCleared()
         relayPoolRef?.let { closeAllSubs(it) }
     }
@@ -623,22 +666,18 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
                         if (event.created_at < oldestReplyTimestamp) oldestReplyTimestamp = event.created_at
                         if (replies.none { it.id == event.id }) replies.add(event)
                     } else {
-                        if (event.created_at < oldestNoteTimestamp) oldestNoteTimestamp = event.created_at
                         if (roots.none { it.id == event.id }) roots.add(event)
                     }
                 }
                 30023, 1068, 6969 -> {
-                    if (event.created_at < oldestNoteTimestamp) oldestNoteTimestamp = event.created_at
                     addRootNoteToList(roots, event)
                 }
                 20, 21, 22, Nip71.KIND_VIDEO_ADDRESSABLE_HORIZONTAL, Nip71.KIND_VIDEO_ADDRESSABLE_VERTICAL -> {
-                    if (event.created_at < oldestNoteTimestamp) oldestNoteTimestamp = event.created_at
                     if (gallery.none { it.id == event.id }) gallery.add(event)
                     if (roots.none { it.id == event.id }) roots.add(event)
                 }
                 6 -> {
                     if (event.id in _deletedRepostEventIds || event.content.isBlank()) continue
-                    if (event.created_at < oldestNoteTimestamp) oldestNoteTimestamp = event.created_at
                     try {
                         val inner = NostrEvent.parseVerifiedOrNull(event.content) ?: continue
                         if (!eventRepo.isEventVisibleToUser(inner)) continue
@@ -730,29 +769,67 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
             if (url !in targeted && pool.sendToRelayOrEphemeral(url, message)) targeted.add(url)
         }
     }
+    /** Page each actual relay independently; cache/gallery entries never move the network cursor. */
+    private suspend fun pageHistory(pool: RelayPool, prefix: String, kinds: List<Int>,
+                                    cursors: MutableMap<String, ProfileHistoryCursor>) = kotlinx.coroutines.coroutineScope {
+        val author = targetPubkey
+        val id = "$prefix-${++historySequence}"
+        val writeRelays = relayListRepoRef?.getWriteRelays(author).orEmpty()
+        val local = if (author == pool.localRelayUserPubkey) listOfNotNull(pool.getLocalRelayUrl()) else emptyList()
+        val urls = (writeRelays.ifEmpty { pool.getReadRelayUrls().ifEmpty { pool.getRelayUrls() } } +
+            topRelayUrls + local).distinctBy { it.trimEnd('/') }
+        val pages = mutableMapOf<String, MutableMap<String, Long>>()
+        val completed = mutableSetOf<String>()
+        val sent = mutableSetOf<String>()
+        val events = launch(start = CoroutineStart.UNDISPATCHED) {
+            pool.relayEvents.collect { received ->
+                if (received.subscriptionId != id || received.event.pubkey != author || received.event.kind !in kinds) return@collect
+                val page = pages.getOrPut(received.relayUrl.trimEnd('/')) { linkedMapOf() }
+                if (page.size < 500) page[received.event.id] = received.event.created_at
+            }
+        }
+        val eose = launch(start = CoroutineStart.UNDISPATCHED) {
+            pool.relayEoseSignals.collect { signal ->
+                if (signal.subscriptionId == id) completed.add(signal.relayUrl.trimEnd('/'))
+            }
+        }
+        try {
+            for (url in urls) {
+                val key = url.trimEnd('/')
+                val cursor = cursors[key] ?: ProfileHistoryCursor()
+                if (cursor.exhausted) continue
+                val filter = Filter(kinds = kinds, authors = listOf(author), until = cursor.until, limit = cursor.limit)
+                if (pool.sendToRelayOrEphemeral(url, ClientMessage.req(id, filter))) sent.add(key)
+            }
+            withTimeoutOrNull(12_000) {
+                while (!completed.containsAll(sent)) delay(100)
+            }
+            // Only confirmed pages advance. Timed-out relays are retried at the same boundary.
+            for (key in sent.intersect(completed)) {
+                cursors[key] = (cursors[key] ?: ProfileHistoryCursor()).advance(pages[key]?.values.orEmpty())
+            }
+        } finally {
+            pool.closeOnAllRelays(id)
+            events.cancel()
+            eose.cancel()
+        }
+    }
+
     fun loadMoreNotes() {
         if (isLoadingMoreNotes) return
+        val pool = relayPoolRef ?: return
         isLoadingMoreNotes = true
-        if (oldestNoteTimestamp == Long.MAX_VALUE) { isLoadingMoreNotes = false; return }
-
-        val pool = relayPoolRef ?: run { isLoadingMoreNotes = false; return }
-        val filter = Filter(
-            kinds = listOf(
-                1, 5, 6, 1068, 6969, 30023, 20, 21, 22,
-                Nip71.KIND_VIDEO_ADDRESSABLE_HORIZONTAL, Nip71.KIND_VIDEO_ADDRESSABLE_VERTICAL
-            ),
-            authors = listOf(targetPubkey),
-            until = oldestNoteTimestamp - 1,
-            limit = 50
-        )
-        val eoseWaiter = startProfileEoseWait(pool, "userposts-more")
-        sendProfilePaginationQuery(pool, "userposts-more", filter)
-
-        viewModelScope.launch {
-            val receivedEose = eoseWaiter.await()
-            Log.d("UserProfileVM", "loadMoreNotes: received $receivedEose EOSE signals")
-            pool.closeOnAllRelays("userposts-more")
-            isLoadingMoreNotes = false
+        val generation = historyGeneration
+        historyJob = viewModelScope.launch {
+            try {
+                kotlinx.coroutines.coroutineScope {
+                    launch { pageHistory(pool, "userposts-more", listOf(1, Nip22.KIND_COMMENT, 5, 6, 1068, 6969, 20, 21, 22,
+                        Nip71.KIND_VIDEO_ADDRESSABLE_HORIZONTAL, Nip71.KIND_VIDEO_ADDRESSABLE_VERTICAL), noteHistory) }
+                    launch { pageHistory(pool, "userarticles-more", listOf(30023), articleHistory) }
+                }
+            } finally {
+                if (generation == historyGeneration) isLoadingMoreNotes = false
+            }
         }
     }
 
