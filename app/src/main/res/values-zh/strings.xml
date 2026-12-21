@@ -1605,4 +1605,6 @@
     <string name="search_retry_request">重试</string>
     <string name="search_no_confirmed_results">没有已确认的结果</string>
     <string name="forma_filter_links">链接</string>
+    <string name="relay_status_connecting">连接中…</string>
+    <string name="relay_eose_explanation">EOSE：观察到的动态请求响应时间，并非网络 RTT。</string>
 </resources>

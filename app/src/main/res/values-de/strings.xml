@@ -1658,4 +1658,6 @@
     <string name="search_retry_request">Erneut versuchen</string>
     <string name="search_no_confirmed_results">Keine bestätigten Ergebnisse</string>
     <string name="forma_filter_links">Links</string>
+    <string name="relay_status_connecting">Verbindung wird aufgebaut…</string>
+    <string name="relay_eose_explanation">EOSE: beobachtete Antwortzeit einer Feed-Anfrage, keine Netzwerk-RTT.</string>
 </resources>

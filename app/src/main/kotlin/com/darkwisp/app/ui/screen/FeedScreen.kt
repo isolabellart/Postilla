@@ -902,30 +902,34 @@ fun FeedScreen(
                             PostillaWordmark(fontSize = 18.sp)
                         }
 
-                        IconButton(
-                            onClick = {
-                                showRelayDropdown = false
-                                showOnlineSheet = !showOnlineSheet
-                            },
-                            modifier = Modifier.size(48.dp)
+                        Row(
+                            modifier = Modifier.height(48.dp).widthIn(min = 48.dp)
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                    showRelayDropdown = false
+                                    showOnlineSheet = !showOnlineSheet
+                                }.padding(horizontal = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Icon(Icons.Outlined.Person, modifier = Modifier.size(24.dp), contentDescription = stringResource(R.string.online_in_network, onlinePubkeys.size),
-                                    tint = if (showOnlineSheet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(Icons.Outlined.Person, modifier = Modifier.size(24.dp), contentDescription = stringResource(R.string.online_in_network, onlinePubkeys.size),
+                                tint = if (showOnlineSheet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Box(Modifier.width(with(androidx.compose.ui.platform.LocalDensity.current) { 24.sp.toDp() }), contentAlignment = Alignment.Center) {
                                 Text(if (onlinePubkeys.size > 99) "99+" else onlinePubkeys.size.toString(), color = MaterialTheme.colorScheme.primary,
                                     fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1)
                             }
                         }
-                        IconButton(
-                            onClick = {
-                                showOnlineSheet = false
-                                showRelayDropdown = !showRelayDropdown
-                            },
-                            modifier = Modifier.size(48.dp)
+                        Row(
+                            modifier = Modifier.height(48.dp).widthIn(min = 48.dp)
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                    showOnlineSheet = false
+                                    showRelayDropdown = !showRelayDropdown
+                                }.padding(horizontal = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Icon(Icons.Outlined.Hub, modifier = Modifier.size(24.dp), contentDescription = stringResource(R.string.relay_count_format, connectedCount),
-                                    tint = if (showRelayDropdown) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(Icons.Outlined.Hub, modifier = Modifier.size(24.dp), contentDescription = stringResource(R.string.relay_count_format, connectedCount),
+                                tint = if (showRelayDropdown) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Box(Modifier.width(with(androidx.compose.ui.platform.LocalDensity.current) { 24.sp.toDp() }), contentAlignment = Alignment.Center) {
                                 Text(if (connectedCount > 99) "99+" else connectedCount.toString(), color = MaterialTheme.colorScheme.primary,
                                     fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1)
                             }
@@ -989,6 +993,8 @@ fun FeedScreen(
                                     Icon(Icons.Default.Close, stringResource(R.string.cd_close))
                                 }
                             }
+                            Text(stringResource(R.string.relay_eose_explanation), style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                             LazyColumn(Modifier.heightIn(max = maxPanelHeight)) {
                                 items(relayRows, key = { it.url }) { relay ->
                                     val url = relay.url
@@ -1003,7 +1009,7 @@ fun FeedScreen(
                                             modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.bodyMedium)
                                         Column(horizontalAlignment = Alignment.End) {
-                                            Text(stringResource(if (isConnected) R.string.tab_connected else R.string.postilla_source_disconnected),
+                                            Text(stringResource(when { isConnected -> R.string.tab_connected; relay.connecting -> R.string.relay_status_connecting; else -> R.string.postilla_source_disconnected }),
                                                 style = MaterialTheme.typography.labelSmall)
                                             if (isConnected) Text(relay.eoseMillis?.let { "EOSE $it ms" } ?: "EOSE —",
                                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

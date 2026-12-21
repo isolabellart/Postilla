@@ -1604,4 +1604,6 @@
     <string name="search_retry_request">Opnieuw proberen</string>
     <string name="search_no_confirmed_results">Geen bevestigde resultaten</string>
     <string name="forma_filter_links">Links</string>
+    <string name="relay_status_connecting">Verbinden…</string>
+    <string name="relay_eose_explanation">EOSE: gemeten responstijd van een feedverzoek, geen netwerk-RTT.</string>
 </resources>

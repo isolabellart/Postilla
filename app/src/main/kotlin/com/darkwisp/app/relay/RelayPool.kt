@@ -39,7 +39,7 @@ internal fun <T : Any> removeIfExpectedInstance(
 ): Boolean = relays.remove(url, expected)
 data class RelayEoseSignal(val subscriptionId: String, val relayUrl: String)
 
-data class RelayDisplay(val url: String, val connected: Boolean, val eoseMillis: Long?)
+data class RelayDisplay(val url: String, val connected: Boolean, val connecting: Boolean, val eoseMillis: Long?)
 data class PublishResult(val relayUrl: String, val eventId: String, val accepted: Boolean, val message: String)
 data class PublishOutcome(val sentCount: Int, val confirmed: Boolean)
 data class BroadcastState(val accepted: Int, val sent: Int)
@@ -495,6 +495,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     fun hasDmRelays(): Boolean = dmRelays.isNotEmpty()
 
     private fun wireByteTracking(relay: Relay) {
+        relay.onConnectionAttemptChanged = { updateRelayDisplay() }
         relay.onBytesReceived = { url, size ->
             if (appIsActive) healthTracker?.onBytesReceived(url, size)
         }
@@ -757,7 +758,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
         val all = relays + dmRelays + groupRelays.values + ephemeralRelays.values
         _relayDisplay.value = all.groupBy { it.config.url }.map { (url, sockets) ->
             val connected = sockets.filter { it.isConnected }
-            RelayDisplay(url, connected.isNotEmpty(), connected.firstNotNullOfOrNull { it.publicFeedTiming.millis })
+            RelayDisplay(url, connected.isNotEmpty(), connected.isEmpty() && sockets.any { it.isConnecting }, connected.firstNotNullOfOrNull { it.publicFeedTiming.millis })
         }.sortedBy { it.url }
     }
 

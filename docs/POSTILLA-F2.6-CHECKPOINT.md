@@ -15,3 +15,6 @@ Root cause: Scaffold bottom slot reported layout(0,0), content ignored padding, 
 
 ## F2.6.3–5 — measured relay snapshot, compact counters and direct chat
 Contatori da snapshot effettivi e deduplicati, stesso elenco relay, limite visivo 99+ con semantica completa. Accesso DM nel pannello presenza tramite route esistente, niente protocollo nuovo. Misura EOSE passiva per feed pubblico su singolo socket, un campione/30s, non RTT, nessun ping/REQ aggiuntivo; disconnessione nasconde valore, reconnect reset. Stato collegato/scollegato reale; fase connecting non dedotta da assenza dati. Test e UI da validare.
+
+## F2.6.4 — actual connection attempts and measured EOSE explanation
+Aggiunta fase connecting dalle reali transizioni connect, senza timeout fittizi o richieste aggiuntive; spiegazione EOSE vs RTT in 11 lingue. Header spazio numerico stabile e scalabile. Verifica UI e test a gate.

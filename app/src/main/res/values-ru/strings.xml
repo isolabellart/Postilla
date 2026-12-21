@@ -1565,4 +1565,6 @@
     <string name="search_retry_request">Повторить</string>
     <string name="search_no_confirmed_results">Нет подтверждённых результатов</string>
     <string name="forma_filter_links">Ссылки</string>
+    <string name="relay_status_connecting">Подключение…</string>
+    <string name="relay_eose_explanation">EOSE: наблюдаемое время ответа на запрос ленты, не RTT сети.</string>
 </resources>

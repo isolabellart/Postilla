@@ -1659,4 +1659,6 @@
     <string name="search_retry_request">Reintentar</string>
     <string name="search_no_confirmed_results">Sin resultados confirmados</string>
     <string name="forma_filter_links">Enlaces</string>
+    <string name="relay_status_connecting">Conectando…</string>
+    <string name="relay_eose_explanation">EOSE: tiempo de respuesta observado de una solicitud del feed, no RTT de red.</string>
 </resources>

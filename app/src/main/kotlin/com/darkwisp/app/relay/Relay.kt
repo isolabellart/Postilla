@@ -99,6 +99,8 @@ class Relay(
     /** Optional hooks for byte-level tracking (set by RelayPool). */
     var onBytesReceived: ((url: String, size: Int) -> Unit)? = null
     var onBytesSent: ((url: String, size: Int) -> Unit)? = null
+    internal var onConnectionAttemptChanged: (() -> Unit)? = null
+    internal val isConnecting: Boolean get() = !isConnected && (connectTaskPending || webSocket != null)
 
     fun connect() {
         val generation = synchronized(connectLock) {
@@ -107,6 +109,7 @@ class Relay(
             connectTaskPendingSince = System.currentTimeMillis()
             connectGeneration
         }
+        onConnectionAttemptChanged?.invoke()
         try {
             connectExecutor.execute {
                 try {
@@ -126,6 +129,7 @@ class Relay(
                             connectTaskPendingSince = 0L
                         }
                     }
+                    onConnectionAttemptChanged?.invoke()
                 }
             }
         } catch (e: Exception) {
@@ -140,6 +144,7 @@ class Relay(
             if (DiagnosticLogger.isEnabled) {
                 DiagnosticLogger.log("CONNECT_QUEUE_FAILURE", "relay=${config.url} error=${e.javaClass.simpleName}: ${e.message} current=$stillCurrent")
             }
+            onConnectionAttemptChanged?.invoke()
             if (stillCurrent) reconnect()
         }
     }
