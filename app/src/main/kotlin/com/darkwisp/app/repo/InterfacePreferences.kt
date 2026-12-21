@@ -208,7 +208,7 @@ class InterfacePreferences(context: Context) {
     fun setAutoDeleteExpiredStories(enabled: Boolean) =
         prefs.edit().putBoolean("delete_expired_stories", enabled).apply()
 
-    fun isFeedChromeAutoHideEnabled(): Boolean = prefs.getBoolean("feed_chrome_auto_hide", false)
+    fun isFeedChromeAutoHideEnabled(): Boolean = prefs.getBoolean("feed_chrome_auto_hide", true)
     fun setFeedChromeAutoHideEnabled(enabled: Boolean) = prefs.edit().putBoolean("feed_chrome_auto_hide", enabled).apply()
 
     fun isPostUndoTimerEnabled(): Boolean = prefs.getBoolean("post_undo_timer_enabled", true)

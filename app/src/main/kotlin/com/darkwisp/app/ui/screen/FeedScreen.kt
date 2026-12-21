@@ -341,7 +341,7 @@ fun FeedScreen(
     val chromeDensity = LocalDensity.current
     val hideChromeThresholdPx = with(chromeDensity) { 112.dp.toPx() }
     val showChromeThresholdPx = with(chromeDensity) { 72.dp.toPx() }
-    LaunchedEffect(listState, autoHideFeedChrome) {
+    LaunchedEffect(listState, autoHideFeedChrome, startupHandoff) {
         if (!autoHideFeedChrome) {
             feedChromeVisible = true
             return@LaunchedEffect
@@ -354,10 +354,10 @@ fun FeedScreen(
             .distinctUntilChanged()
             .collect { current ->
                 val atTop = current.first == 0 && current.second == 0
-                if (atTop) {
+                if (atTop || startupHandoff || !listState.isScrollInProgress) {
                     downDistance = 0f
                     upDistance = 0f
-                    feedChromeVisible = true
+                    if (atTop || startupHandoff) feedChromeVisible = true
                 } else {
                     val down = current.first > previousIndex ||
                         (current.first == previousIndex && current.second > previousOffset)
@@ -1283,7 +1283,7 @@ fun FeedScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(64.dp)
+                            .height(48.dp)
                             .padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(0.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -4093,6 +4093,8 @@ private fun PostillaFeedModeTab(
         label = label,
         selected = selected,
         modifier = modifier,
+        showLabel = false,
+        dotIndicator = true,
         onClick = onClick
     ) {
         Canvas(Modifier.size(24.dp)) {
@@ -4105,31 +4107,18 @@ private fun PostillaFeedModeTab(
 
             when (glyph) {
                 PostillaFeedGlyph.PERSON -> {
-                    drawCircle(
-                        color = tint,
-                        radius = 3.4f * u,
-                        center = Offset(9f * u, 8f * u),
-                        style = stroke
-                    )
-                    val shoulders = Path().apply {
-                        moveTo(2.5f * u, 23f * u)
-                        cubicTo(2.5f * u, 17.6f * u, 5.4f * u, 15f * u, 9f * u, 15f * u)
-                        cubicTo(12.8f * u, 15f * u, 15.8f * u, 17.7f * u, 15.8f * u, 23f * u)
-                    }
-                    drawPath(shoulders, tint, style = stroke)
-
                     val sparkle = Path().apply {
-                        moveTo(22f * u, 1.5f * u)
-                        lineTo(23.5f * u, 5f * u)
-                        lineTo(27f * u, 6.5f * u)
-                        lineTo(23.5f * u, 8f * u)
-                        lineTo(22f * u, 11.5f * u)
-                        lineTo(20.5f * u, 8f * u)
-                        lineTo(17f * u, 6.5f * u)
-                        lineTo(20.5f * u, 5f * u)
+                        moveTo(14f * u, 1f * u)
+                        lineTo(18f * u, 10f * u)
+                        lineTo(27f * u, 14f * u)
+                        lineTo(18f * u, 18f * u)
+                        lineTo(14f * u, 27f * u)
+                        lineTo(10f * u, 18f * u)
+                        lineTo(1f * u, 14f * u)
+                        lineTo(10f * u, 10f * u)
                         close()
                     }
-                    drawPath(sparkle, tint)
+                    drawPath(sparkle, tint, style = stroke)
                 }
 
                 PostillaFeedGlyph.FOLLOWING -> {

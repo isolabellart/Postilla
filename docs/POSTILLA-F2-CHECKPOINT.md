@@ -14,3 +14,6 @@ Header 48dp e tre azioni. Barra conserva capsule/inset, quattro destinazioni, tr
 
 ## F2.3 — Home (checkpoint intermedio)
 Stories & Live nello stesso LazyRow prima delle quattro sezioni. Tile 48dp con avatar sovrapposto, clipping vero del corner, linguetta estratta dal path originale del marchio, preview video solo se presente e nessun autoplay. Live apre dialog titolo/autore. Ordine stories stabilizzato durante scroll; archivio, gruppo proprio, composer e viewer conservati. Aggiornato headerCount per ReadingPosition e viewport. Restano controllo dot/iconografia, nuove categorie, test e sincronizzazione. Nessun test automatico eseguito.
+
+## F2.4 — chrome (checkpoint intermedio)
+Stories/Live e sezioni nello stesso AnimatedVisibility, barra inferiore con lo stesso stato esistente; auto-hide default true soltanto se preferenza non presente. Gating su scroll e startup per non nascondere le barre a ripristino iniziale, header fisso. Tab 48dp icon-only, semantica ed indicatore dot; sparkle senza persona. Da collaudare flicker, offset e safe area su dispositivo. Non compilato.
