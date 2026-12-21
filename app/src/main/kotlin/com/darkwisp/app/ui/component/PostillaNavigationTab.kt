@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,9 +44,10 @@ fun PostillaNavigationTab(
 
     Column(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clip(shape)
             .background(
-                color = if (selected) selectedColor.copy(alpha = 0.12f) else androidx.compose.ui.graphics.Color.Transparent,
+                color = if (selected) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha) else androidx.compose.ui.graphics.Color.Transparent,
                 shape = shape
             )
             .then(
@@ -60,7 +62,7 @@ fun PostillaNavigationTab(
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Box(
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(24.dp),
             contentAlignment = Alignment.Center
         ) {
             icon()

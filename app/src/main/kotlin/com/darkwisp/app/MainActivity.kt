@@ -36,6 +36,7 @@ import com.darkwisp.app.ui.component.MediaSettings
 import com.darkwisp.app.ui.component.PipController
 import com.darkwisp.app.ui.component.PostillaUpdateBanner
 import com.darkwisp.app.ui.theme.PostillaTheme
+import com.darkwisp.app.ui.theme.FormaTextSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -158,7 +159,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
             var isDarkTheme by rememberSaveable { mutableStateOf(prefs.getBoolean("dark_theme", true)) }
-            var isLargeText by remember { mutableStateOf(interfacePrefs.isLargeText()) }
+            var textSize by remember { mutableStateOf(interfacePrefs.getTextSize()) }
             var mediaSettings by remember {
                 mutableStateOf(MediaSettings(
                     autoLoadMedia = interfacePrefs.isAutoLoadMedia(),
@@ -209,7 +210,7 @@ class MainActivity : FragmentActivity() {
                 videoAutoPlay = !saveData && !limited && foreground && mediaSettings.videoAutoPlay && wifiAvailable && pipActive == null
             )
 
-            PostillaTheme(isDarkTheme = isDarkTheme, isLargeText = isLargeText) {
+            PostillaTheme(isDarkTheme = isDarkTheme, textSize = textSize) {
                 CompositionLocalProvider(LocalMediaSettings provides effectiveMediaSettings) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         if (offline) com.darkwisp.app.performance.OfflineNotice()
@@ -266,9 +267,9 @@ class MainActivity : FragmentActivity() {
                             isDarkTheme = !isDarkTheme
                             prefs.edit().putBoolean("dark_theme", isDarkTheme).apply()
                         },
-                        isLargeText = isLargeText,
+                        isLargeText = textSize == FormaTextSize.LARGE,
                         onInterfaceChanged = {
-                            isLargeText = interfacePrefs.isLargeText()
+                            textSize = interfacePrefs.getTextSize()
                             mediaSettings = MediaSettings(
                                 autoLoadMedia = interfacePrefs.isAutoLoadMedia(),
                                 videoAutoPlay = interfacePrefs.isVideoAutoPlay(),

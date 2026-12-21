@@ -6,6 +6,11 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.text.font.Font
+import com.darkwisp.app.R
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -17,63 +22,66 @@ import androidx.compose.ui.unit.sp
  * the application; selection, focus and important actions use orange, never a new hue.
  */
 object PostillaPalette {
-    val Ebony = Color(0xFF1B1916)
-    val EbonyRaised = Color(0xFF24211E)
-    val EbonyInset = Color(0xFF302C27)
-    val EbonyBorder = Color(0xFF454039)
-    val EbonyMuted = Color(0xFFB8AEA1)
+    val Ebony = Color(FormaTokens.Ebony)
+    val EbonyRaised = Color(0xFF30312F)
+    val EbonyInset = Color(0xFF373835)
+    val EbonyBorder = Color(0xFF65615B)
+    val EbonyMuted = Color(FormaTokens.MutedDark)
 
-    val Ivory = Color(0xFFF4EBDD)
-    val IvoryRaised = Color(0xFFFFFAF1)
-    val IvoryInset = Color(0xFFEAE1D3)
-    val IvoryBorder = Color(0xFFD6CCBD)
-    val IvoryMuted = Color(0xFF6C645A)
+    val Ivory = Color(FormaTokens.Ivory)
+    val IvoryRaised = Color(0xFFFFFBF4)
+    val IvoryInset = Color(0xFFE8E1D5)
+    val IvoryBorder = Color(0xFFA8A092)
+    val IvoryMuted = Color(FormaTokens.MutedLight)
 
-    val Orange = Color(0xFFF08A32)
-    val OrangeDark = Color(0xFFA65318)
+    val Orange = Color(FormaTokens.Dot)
+    val Pigment = Color(FormaTokens.Pigment)
+    val Stone = Color(FormaTokens.Stone)
+    val Gold = Color(FormaTokens.Gold)
+    val OrangeDark = Color(FormaTokens.AccentLight)
     val OrangeSoft = Color(0xFFFFD8B4)
 }
 
-private fun postillaTypography(isLargeText: Boolean): Typography {
-    val base = Typography()
-    val bodySize = if (isLargeText) 17.sp else 15.sp
-    val bodyLine = if (isLargeText) 25.sp else 23.sp
-    val smallSize = if (isLargeText) 14.sp else 12.sp
+/** Bundled Manrope; Android resolves absent CJK, symbols and emoji from system fallback. */
+val FormaFont = FontFamily(
+    Font(R.font.manrope_regular, FontWeight.Normal),
+    Font(R.font.manrope_medium, FontWeight.Medium),
+    Font(R.font.manrope_semibold, FontWeight.SemiBold)
+)
 
-    fun style(
-        size: androidx.compose.ui.unit.TextUnit,
-        weight: FontWeight,
-        lineHeight: androidx.compose.ui.unit.TextUnit
-    ) = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontSize = size,
-        fontWeight = weight,
-        lineHeight = lineHeight
-    )
+private val PostillaTypography: Typography = run {
+    fun style(size: Int, weight: FontWeight, line: Int, numeric: Boolean = false) =
+        TextStyle(
+            fontFamily = FormaFont,
+            fontSize = size.sp,
+            fontWeight = weight,
+            lineHeight = line.sp,
+            fontFeatureSettings = if (numeric) "tnum" else null
+        )
 
-    return base.copy(
-        displayLarge = style(36.sp, FontWeight.Normal, 44.sp),
-        displayMedium = style(32.sp, FontWeight.Normal, 40.sp),
-        displaySmall = style(28.sp, FontWeight.Normal, 36.sp),
-        headlineLarge = style(26.sp, FontWeight.Medium, 34.sp),
-        headlineMedium = style(23.sp, FontWeight.Medium, 30.sp),
-        headlineSmall = style(21.sp, FontWeight.Medium, 28.sp),
-        titleLarge = style(21.sp, FontWeight.Medium, 28.sp),
-        titleMedium = style(16.sp, FontWeight.SemiBold, 23.sp),
-        titleSmall = style(14.sp, FontWeight.Medium, 20.sp),
-        bodyLarge = style(bodySize, FontWeight.Normal, bodyLine),
-        bodyMedium = style(if (isLargeText) 16.sp else 14.sp, FontWeight.Normal, 21.sp),
-        bodySmall = style(smallSize, FontWeight.Normal, 18.sp),
-        labelLarge = style(15.sp, FontWeight.SemiBold, 21.sp),
-        labelMedium = style(12.sp, FontWeight.Medium, 16.sp),
-        labelSmall = style(if (isLargeText) 12.sp else 11.sp, FontWeight.Medium, 16.sp)
+    Typography(
+        displayLarge = style(36, FontWeight.Normal, 44),
+        displayMedium = style(32, FontWeight.SemiBold, 40, numeric = true),
+        displaySmall = style(28, FontWeight.SemiBold, 36),
+        headlineLarge = style(26, FontWeight.SemiBold, 34),
+        headlineMedium = style(22, FontWeight.SemiBold, 30),
+        headlineSmall = style(20, FontWeight.SemiBold, 28),
+        titleLarge = style(20, FontWeight.SemiBold, 28),
+        titleMedium = style(15, FontWeight.SemiBold, 22),
+        titleSmall = style(14, FontWeight.Medium, 20),
+        bodyLarge = style(16, FontWeight.Normal, 24),
+        bodyMedium = style(14, FontWeight.Normal, 21),
+        bodySmall = style(12, FontWeight.Normal, 18),
+        labelLarge = style(14, FontWeight.Medium, 21),
+        labelMedium = style(12, FontWeight.Medium, 17),
+        labelSmall = style(11, FontWeight.Medium, 16, numeric = true)
     )
 }
 
 @Composable
 fun PostillaTheme(
     isDarkTheme: Boolean,
-    isLargeText: Boolean = false,
+    textSize: FormaTextSize = FormaTextSize.MEDIUM,
     content: @Composable () -> Unit
 ) {
     val p = PostillaPalette
@@ -87,6 +95,18 @@ fun PostillaTheme(
             onSecondary = p.Ebony,
             secondaryContainer = p.EbonyInset,
             onSecondaryContainer = p.Ivory,
+            tertiary = p.Gold,
+            onTertiary = p.Ebony,
+            tertiaryContainer = p.EbonyInset,
+            onTertiaryContainer = p.Gold,
+            surfaceContainerLowest = p.Ebony,
+            surfaceContainerLow = p.EbonyRaised,
+            surfaceContainer = p.EbonyRaised,
+            surfaceContainerHigh = p.EbonyInset,
+            surfaceContainerHighest = p.EbonyInset,
+            inverseSurface = p.Ivory,
+            inverseOnSurface = p.Ebony,
+            inversePrimary = p.OrangeDark,
             background = p.Ebony,
             onBackground = p.Ivory,
             surface = p.EbonyRaised,
@@ -95,8 +115,10 @@ fun PostillaTheme(
             onSurfaceVariant = p.EbonyMuted,
             outline = p.EbonyBorder,
             outlineVariant = p.EbonyBorder,
-            error = p.Orange,
+            error = Color(FormaTokens.ErrorDark),
             onError = p.Ebony,
+            errorContainer = Color(0xFF542B28),
+            onErrorContainer = Color(FormaTokens.ErrorDark),
             surfaceTint = Color.Transparent
         )
     } else {
@@ -109,6 +131,18 @@ fun PostillaTheme(
             onSecondary = p.IvoryRaised,
             secondaryContainer = p.IvoryInset,
             onSecondaryContainer = p.Ebony,
+            tertiary = p.OrangeDark,
+            onTertiary = p.IvoryRaised,
+            tertiaryContainer = p.IvoryInset,
+            onTertiaryContainer = p.Ebony,
+            surfaceContainerLowest = p.IvoryRaised,
+            surfaceContainerLow = p.IvoryRaised,
+            surfaceContainer = p.Ivory,
+            surfaceContainerHigh = p.IvoryInset,
+            surfaceContainerHighest = p.IvoryInset,
+            inverseSurface = p.Ebony,
+            inverseOnSurface = p.Ivory,
+            inversePrimary = p.Orange,
             background = p.Ivory,
             onBackground = p.Ebony,
             surface = p.IvoryRaised,
@@ -117,8 +151,10 @@ fun PostillaTheme(
             onSurfaceVariant = p.IvoryMuted,
             outline = p.IvoryBorder,
             outlineVariant = p.IvoryBorder,
-            error = p.OrangeDark,
+            error = Color(FormaTokens.ErrorLight),
             onError = p.IvoryRaised,
+            errorContainer = Color(0xFFF9DDD6),
+            onErrorContainer = Color(FormaTokens.ErrorLight),
             surfaceTint = Color.Transparent
         )
     }
@@ -127,11 +163,18 @@ fun PostillaTheme(
     val background = if (isDarkTheme) p.Ebony else p.Ivory
     val accent = if (isDarkTheme) p.Orange else p.OrangeDark
 
+    // Only font scale changes: density, image cache, layout dp and gesture coordinates are unchanged.
+    val systemDensity = LocalDensity.current
+    val textDensity = remember(systemDensity, textSize) {
+        if (textSize == FormaTextSize.MEDIUM) systemDensity
+        else Density(systemDensity.density, systemDensity.fontScale * textSize.multiplier)
+    }
     MaterialTheme(
         colorScheme = scheme,
-        typography = postillaTypography(isLargeText),
+        typography = PostillaTypography,
         content = {
             CompositionLocalProvider(
+                LocalDensity provides textDensity,
                 LocalWispColors provides WispColors(
                     backgroundColor = background,
                     zapColor = accent,

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="forma_text_small">Pequeño</string>
+    <string name="forma_text_medium">Mediano</string>
+    <string name="forma_text_large">Grande</string>
+</resources>

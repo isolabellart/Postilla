@@ -67,8 +67,19 @@ class InterfacePreferences(context: Context) {
     fun getAccentColor(): Int = prefs.getInt("accent_color", 0xFFFF9800.toInt())
     fun setAccentColor(colorInt: Int) = prefs.edit().putInt("accent_color", colorInt).apply()
 
-    fun isLargeText(): Boolean = prefs.getBoolean("large_text", false)
-    fun setLargeText(enabled: Boolean) = prefs.edit().putBoolean("large_text", enabled).apply()
+    fun getTextSize(): com.darkwisp.app.ui.theme.FormaTextSize =
+        com.darkwisp.app.ui.theme.FormaTextSize.fromStored(
+            prefs.getString("forma_text_size", null), prefs.getBoolean("large_text", false)
+        )
+    fun setTextSize(size: com.darkwisp.app.ui.theme.FormaTextSize) =
+        prefs.edit().putString("forma_text_size", size.key)
+            .putBoolean("large_text", size == com.darkwisp.app.ui.theme.FormaTextSize.LARGE).apply()
+
+    fun isLargeText(): Boolean = getTextSize() == com.darkwisp.app.ui.theme.FormaTextSize.LARGE
+    fun setLargeText(enabled: Boolean) = setTextSize(
+        if (enabled) com.darkwisp.app.ui.theme.FormaTextSize.LARGE
+        else com.darkwisp.app.ui.theme.FormaTextSize.MEDIUM
+    )
 
     fun isHapticFeedbackEnabled(): Boolean = prefs.getBoolean("haptic_feedback_enabled", true)
     fun setHapticFeedbackEnabled(enabled: Boolean) =

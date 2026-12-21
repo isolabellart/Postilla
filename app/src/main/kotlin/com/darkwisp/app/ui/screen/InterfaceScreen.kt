@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,14 +33,19 @@ import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.semantics.Role
+import com.darkwisp.app.ui.theme.FormaTextSize
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
@@ -94,7 +100,7 @@ fun InterfaceScreen(
     onLegacyDmChanged: (Boolean) -> Unit = {},
     onReplaySwipeTutorial: () -> Unit = {}
 ) {
-    var isLargeText by remember { mutableStateOf(interfacePrefs.isLargeText()) }
+    var textSize by remember { mutableStateOf(interfacePrefs.getTextSize()) }
     var newNotesHidden by remember { mutableStateOf(interfacePrefs.isNewNotesButtonHidden()) }
     var clientTagEnabled by remember { mutableStateOf(interfacePrefs.isClientTagEnabled()) }
     var autoLoadMedia by remember { mutableStateOf(interfacePrefs.isAutoLoadMedia()) }
@@ -364,27 +370,28 @@ fun InterfaceScreen(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.settings_large_text), style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        stringResource(R.string.settings_increase_text_size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            Column(Modifier.fillMaxWidth().selectableGroup()) {
+                FormaTextSize.entries.forEach { size ->
+                    val label = when (size) {
+                        FormaTextSize.SMALL -> R.string.forma_text_small
+                        FormaTextSize.MEDIUM -> R.string.forma_text_medium
+                        FormaTextSize.LARGE -> R.string.forma_text_large
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .selectable(selected = textSize == size, role = Role.RadioButton) {
+                                textSize = size
+                                interfacePrefs.setTextSize(size)
+                                onChanged()
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = textSize == size, onClick = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(label), style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
-                Switch(
-                    checked = isLargeText,
-                    onCheckedChange = {
-                        isLargeText = it
-                        interfacePrefs.setLargeText(it)
-                        onChanged()
-                    },
-                    colors = wispSwitchColors()
-                )
             }
 
             Spacer(Modifier.height(24.dp))

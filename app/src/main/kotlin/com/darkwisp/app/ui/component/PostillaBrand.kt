@@ -30,8 +30,8 @@ fun PostillaBrandMark(size: Dp = 32.dp, modifier: Modifier = Modifier) {
  */
 @Composable
 fun PostillaWordmark(fontSize: TextUnit = 22.sp, modifier: Modifier = Modifier) {
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val height = with(density) { fontSize.toDp() }
+    // The official artwork is a graphic, not editable text.
+    val height = fontSize.value.dp
     val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val wordmark = if (isDarkSurface) {
         R.drawable.postilla_wordmark_light
