@@ -2336,20 +2336,26 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
 
 
 
-    fun searchNotes(query: String, limit: Int = 50): List<NostrEvent> {
+    fun searchAddress(target: com.darkwisp.app.nostr.SearchTarget.Address): NostrEvent? {
+        val memory = findAddressableEvent(target.kind, target.author, target.d)?.takeIf { target.matches(it) }
+        val disk = eventPersistence?.searchAddress(target)?.takeIf { isVisible(it) }
+        return if (memory == null || (disk != null && Nip01EventOrder.isNewer(disk, memory))) disk else memory
+    }
+
+    fun searchNotes(query: String, limit: Int = 50, author: String? = null): List<NostrEvent> {
         if (query.isBlank()) return emptyList()
         // Search LRU cache first
         val cacheResults = eventCache.values
             .asSequence()
-            .filter { it.kind == 1 && it.content.contains(query, ignoreCase = true) }
+            .filter { (it.kind == 1 || it.kind == 30023) && (author == null || it.pubkey == author) && com.darkwisp.app.nostr.matchesSearchText(it, query) && isVisible(it) }
             .sortedByDescending { it.created_at }
             .take(limit)
             .toList()
         // Merge with ObjectBox results for cross-session search
-        val dbResults = eventPersistence?.searchNotes(query, limit) ?: emptyList()
+        val dbResults = eventPersistence?.searchNotes(query, limit, author) ?: emptyList()
         val seenIds = cacheResults.mapTo(HashSet()) { it.id }
         val merged = cacheResults + dbResults.filter { it.id !in seenIds }
-        return merged.sortedByDescending { it.created_at }.take(limit)
+        return merged.filter { isVisible(it) }.sortedByDescending { it.created_at }.take(limit)
     }
 
     /**

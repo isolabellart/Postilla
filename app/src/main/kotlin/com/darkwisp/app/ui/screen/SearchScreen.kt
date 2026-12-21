@@ -70,6 +70,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.darkwisp.app.nostr.Nip02
+import com.darkwisp.app.nostr.Nip23
 import com.darkwisp.app.nostr.Nip69
 import com.darkwisp.app.nostr.NostrEvent
 import com.darkwisp.app.nostr.ProfileData
@@ -287,9 +288,13 @@ fun SearchScreen(
                 }
             }
 
+            // Keep cached/partial results visible while network requests are active.
+            if (isSearching && (users.isNotEmpty() || notes.isNotEmpty())) {
+                androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
             // Results
             when {
-                isSearching -> {
+                isSearching && users.isEmpty() && notes.isEmpty() -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -356,7 +361,16 @@ fun SearchScreen(
                                 )
                             }
                         } else {
-                            items(notes, key = { it.id }, contentType = { "post" }) { event ->
+                            items(notes, key = { it.id }, contentType = { if (it.kind == Nip23.KIND_LONG_FORM) "article" else "post" }) { event ->
+                                if (event.kind == Nip23.KIND_LONG_FORM) {
+                                    Column(Modifier.fillMaxWidth().clickable { onNoteClick(event) }.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(Nip23.title(event).ifBlank { event.content.lineSequence().firstOrNull().orEmpty() }, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                        Text(Nip23.summary(event).ifBlank { event.content }, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                        Text(event.pubkey.take(12), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    HorizontalDivider()
+                                    return@items
+                                }
                                 val translationState = remember(translationVersion, event.id) {
                                     translationRepo?.getState(event.id) ?: TranslationState()
                                 }

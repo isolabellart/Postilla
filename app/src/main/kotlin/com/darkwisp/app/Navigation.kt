@@ -2352,7 +2352,11 @@ fun WispNavHost(
                     navController.navigate("profile/$pubkey")
                 },
                 onNoteClick = { event ->
-                    navController.navigate("thread/${event.id}")
+                    when {
+                        Nip99.isMarketplaceKind(event.kind) -> navController.navigate(marketplaceAddressRoute(event))
+                        event.kind in 30000..39999 -> navController.navigate(addressableContentRoute(event.kind, event.pubkey, com.darkwisp.app.nostr.Nip23.dTag(event)))
+                        else -> navController.navigate("thread/${event.id}")
+                    }
                 },
                 onQuotedNoteClick = { eventId ->
                     val referencedEvent = feedViewModel.eventRepo.getEvent(eventId)
