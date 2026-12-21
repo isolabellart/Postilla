@@ -88,6 +88,7 @@ import com.darkwisp.app.ui.component.PostCard
 import com.darkwisp.app.ui.component.ProfilePicture
 import com.darkwisp.app.viewmodel.RelayOption
 import com.darkwisp.app.viewmodel.SearchFilter
+import com.darkwisp.app.viewmodel.SearchIssue
 import com.darkwisp.app.viewmodel.SearchViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -132,6 +133,7 @@ fun SearchScreen(
     val users by viewModel.users.collectAsState()
     val notes by viewModel.notes.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
+    val searchIssue by viewModel.searchIssue.collectAsState()
     val selectedRelayOption by viewModel.selectedRelayOption.collectAsState()
     val selectedRelayUrl by viewModel.selectedRelayUrl.collectAsState()
     val searchRelays by viewModel.searchRelays.collectAsState()
@@ -288,6 +290,16 @@ fun SearchScreen(
                 }
             }
 
+            searchIssue?.let { issue ->
+                Text(stringResource(if (issue == SearchIssue.INVALID_REFERENCE) R.string.search_invalid_reference else R.string.search_partial_results),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (issue == SearchIssue.INCOMPLETE && !isSearching) {
+                    TextButton(onClick = { viewModel.search(query, relayPool, eventRepo, muteRepo) }) {
+                        Text(stringResource(R.string.search_retry_request))
+                    }
+                }
+            }
             // Keep cached/partial results visible while network requests are active.
             if (isSearching && (users.isNotEmpty() || notes.isNotEmpty())) {
                 androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -317,7 +329,7 @@ fun SearchScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                stringResource(R.string.error_no_results_found),
+                                stringResource(if (searchIssue == null) R.string.error_no_results_found else R.string.search_no_confirmed_results),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(

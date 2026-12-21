@@ -34,4 +34,8 @@ class SearchTargetTest {
         assertEquals(SearchTarget.Invalid, SearchTarget.parse("NOSTR:npub1bad", true))
         assertEquals(SearchTarget.Text("oil painting"), SearchTarget.parse("oil painting", false))
     }
+
+    @Test fun nip05IsNotSentAsFullText() {
+        assertEquals(SearchTarget.Nip05("alice", "example.org"), SearchTarget.parse("Alice@example.org", false))
+    }
 }

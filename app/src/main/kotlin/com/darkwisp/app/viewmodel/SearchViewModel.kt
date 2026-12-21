@@ -9,6 +9,7 @@ import com.darkwisp.app.nostr.Filter
 import com.darkwisp.app.nostr.NostrEvent
 import com.darkwisp.app.nostr.ProfileData
 import com.darkwisp.app.nostr.SearchTarget
+import com.darkwisp.app.nostr.Nip05SearchResolver
 import com.darkwisp.app.nostr.Nip01EventOrder
 import com.darkwisp.app.nostr.Nip23
 import com.darkwisp.app.nostr.matchesSearchText
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 enum class SearchFilter { PEOPLE, NOTES }
+enum class SearchIssue { INVALID_REFERENCE, INCOMPLETE }
 
 enum class RelayOption {
     DEFAULT,
@@ -85,6 +87,9 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
     private val _notes = MutableStateFlow<List<NostrEvent>>(emptyList())
     val notes: StateFlow<List<NostrEvent>> = _notes
 
+    private val _searchIssue = MutableStateFlow<SearchIssue?>(null)
+    val searchIssue: StateFlow<SearchIssue?> = _searchIssue
+
     private val _isSearching = MutableStateFlow(false)
     val isSearching: StateFlow<Boolean> = _isSearching
 
@@ -103,7 +108,11 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
     private var metricsSubId = "engage-search-0"
 
     fun selectFilter(filter: SearchFilter) {
+        if (_filter.value == filter) return
         _filter.value = filter
+        val pool = relayPool ?: return
+        val repo = eventRepoRef ?: return
+        if (_query.value.isNotBlank()) search(_query.value, pool, repo, muteRepoRef)
     }
 
     fun selectDefaultRelay() {
@@ -148,11 +157,14 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateQuery(newQuery: String) {
         _query.value = newQuery
+        _searchIssue.value = null
         // Debounced auto-search: trigger after 500ms of no typing
         autoSearchJob?.cancel()
         searchGeneration++
         searchJob?.cancel()
         _isSearching.value = false
+        _users.value = emptyList()
+        _notes.value = emptyList()
         val pool = relayPool ?: return
         val repo = eventRepoRef ?: return
         val trimmed = newQuery.trim().removePrefix("nostr:")
@@ -286,17 +298,20 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         userSubId = "search-users-$searchCounter"
         noteSubId = "search-notes-$searchCounter"
         metricsSubId = "engage-search-$searchCounter"
-        val target = SearchTarget.parse(query, _filter.value == SearchFilter.PEOPLE)
+        val parsed = SearchTarget.parse(query, _filter.value == SearchFilter.PEOPLE)
+        var target = parsed
+        _searchIssue.value = null
         _users.value = emptyList()
         _notes.value = emptyList()
         if (target == SearchTarget.Invalid) {
+            _searchIssue.value = SearchIssue.INVALID_REFERENCE
             _isSearching.value = false
             return
         }
-        when (target) {
-            is SearchTarget.Profile -> _filter.value = SearchFilter.PEOPLE
+        when (parsed) {
+            is SearchTarget.Profile, is SearchTarget.Nip05 -> _filter.value = SearchFilter.PEOPLE
             is SearchTarget.Event -> _filter.value = SearchFilter.NOTES
-            is SearchTarget.Address -> _filter.value = if (target.kind == 0) SearchFilter.PEOPLE else SearchFilter.NOTES
+            is SearchTarget.Address -> _filter.value = if (parsed.kind == 0) SearchFilter.PEOPLE else SearchFilter.NOTES
             else -> Unit
         }
         val activeFilter = _filter.value
@@ -304,13 +319,12 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         val activeMetricsId = metricsSubId
         val trimmed = query.trim()
         val authorPubkey = _authorFilter.value?.pubkey
-        val direct = target !is SearchTarget.Text
-        val requestedFilter = target.filter() ?: if (activeFilter == SearchFilter.PEOPLE) {
+        val direct = parsed !is SearchTarget.Text
+        val textFilter = if (activeFilter == SearchFilter.PEOPLE) {
             Filter(kinds = listOf(0), search = trimmed, limit = 50)
         } else {
             Filter(kinds = listOf(1, Nip23.KIND_LONG_FORM), authors = authorPubkey?.let { listOf(it) }, search = trimmed, limit = 100)
         }
-        val request = ClientMessage.req(activeSubId, requestedFilter)
         val profiles = linkedMapOf<String, ProfileData>()
         val events = linkedMapOf<String, NostrEvent>()
         val eose = mutableSetOf<String>()
@@ -344,6 +358,18 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         searchJob = viewModelScope.launch {
+            if (parsed is SearchTarget.Nip05) {
+                val key = Nip05SearchResolver.resolve(parsed)
+                if (generation != searchGeneration) return@launch
+                if (key == null) {
+                    _searchIssue.value = SearchIssue.INCOMPLETE
+                    _isSearching.value = false
+                    return@launch
+                }
+                target = SearchTarget.Profile(key, emptyList())
+            }
+            val resolved = target
+            val request = ClientMessage.req(activeSubId, resolved.filter() ?: textFilter)
             val eventJob = launch(start = CoroutineStart.UNDISPATCHED) {
                 relayPool.relayEvents.collect { received ->
                     if (received.subscriptionId == activeSubId) accept(received.event)
@@ -356,16 +382,16 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
             }
             var engagement = false
             try {
-                val author = when (target) {
-                    is SearchTarget.Profile -> target.pubkey
-                    is SearchTarget.Event -> target.author
-                    is SearchTarget.Address -> target.author
+                val author = when (resolved) {
+                    is SearchTarget.Profile -> resolved.pubkey
+                    is SearchTarget.Event -> resolved.author
+                    is SearchTarget.Address -> resolved.author
                     else -> null
                 }
-                val hints = when (target) {
-                    is SearchTarget.Profile -> target.relays
-                    is SearchTarget.Event -> target.relays
-                    is SearchTarget.Address -> target.relays
+                val hints = when (resolved) {
+                    is SearchTarget.Profile -> resolved.relays
+                    is SearchTarget.Event -> resolved.relays
+                    is SearchTarget.Address -> resolved.relays
                     else -> emptyList()
                 }
                 val nip65 = withContext(Dispatchers.IO) {
@@ -382,21 +408,21 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 val localJob = launch {
-                    when (target) {
+                    when (resolved) {
                         is SearchTarget.Profile -> {
                             val local = withContext(Dispatchers.IO) {
-                                eventRepo.getCachedEventsByAuthorAndKinds(target.pubkey, setOf(0), 1).firstOrNull()
+                                eventRepo.getCachedEventsByAuthorAndKinds(resolved.pubkey, setOf(0), 1).firstOrNull()
                             }
                             local?.let(::accept)
-                            if (generation == searchGeneration && profiles.isEmpty() && muteRepo?.isBlocked(target.pubkey) != true) {
-                                eventRepo.getProfileData(target.pubkey)?.let {
+                            if (generation == searchGeneration && profiles.isEmpty() && muteRepo?.isBlocked(resolved.pubkey) != true) {
+                                eventRepo.getProfileData(resolved.pubkey)?.let {
                                     profiles[it.pubkey] = it
                                     _users.value = profiles.values.toList()
                                 }
                             }
                         }
-                        is SearchTarget.Event -> withContext(Dispatchers.IO) { eventRepo.getEvent(target.id) }?.let(::accept)
-                        is SearchTarget.Address -> withContext(Dispatchers.IO) { eventRepo.searchAddress(target) }?.let(::accept)
+                        is SearchTarget.Event -> withContext(Dispatchers.IO) { eventRepo.getEvent(resolved.id) }?.let(::accept)
+                        is SearchTarget.Address -> withContext(Dispatchers.IO) { eventRepo.searchAddress(resolved) }?.let(::accept)
                         is SearchTarget.Text -> if (activeFilter == SearchFilter.PEOPLE) {
                             val local = withContext(Dispatchers.IO) { eventRepo.searchProfiles(trimmed, limit = 50) }
                             if (generation == searchGeneration) {
@@ -406,7 +432,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                         } else {
                             withContext(Dispatchers.IO) { eventRepo.searchNotes(trimmed, 100, authorPubkey) }.forEach(::accept)
                         }
-                        SearchTarget.Invalid -> Unit
+                        SearchTarget.Invalid, is SearchTarget.Nip05 -> Unit
                     }
                 }
                 val apiJob = if (!direct) launch {
@@ -425,6 +451,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                 val deadline = android.os.SystemClock.elapsedRealtime() + 12000L
                 while (android.os.SystemClock.elapsedRealtime() < deadline &&
                     (!eose.containsAll(sent) || !localJob.isCompleted || apiJob?.isCompleted == false)) delay(150)
+                if (generation == searchGeneration && (sent.isEmpty() || !eose.containsAll(sent))) _searchIssue.value = SearchIssue.INCOMPLETE
                 apiJob?.cancel()
                 localJob.join()
                 if (generation == searchGeneration && activeFilter == SearchFilter.NOTES && events.isNotEmpty()) {
@@ -452,6 +479,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         authorSearchJob?.cancel()
         relayPool?.let { closeSubscriptions(it) }
         _query.value = ""
+        _searchIssue.value = null
         _users.value = emptyList()
         _notes.value = emptyList()
         _isSearching.value = false

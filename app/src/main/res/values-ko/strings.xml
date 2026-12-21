@@ -1582,4 +1582,8 @@
     <string name="marketplace_publish_partial">릴레이에 저장되었지만 공유 마켓플레이스 릴레이 전파는 확인되지 않았습니다. 다른 계정에는 이전 버전이 표시될 수 있습니다.</string>
     <string name="wallet_spark_address_pending">Spark 주소가 아직 확인되지 않았습니다. 다시 시도하거나 온라인 상태에서 앱을 다시 여세요. 새 주소를 등록하지 마세요.</string>
     <string name="wallet_profile_update_unconfirmed">프로필 업데이트가 확인되지 않았습니다. 연결을 확인하거나 닫고 다시 시도하세요.</string>
+    <string name="search_invalid_reference">잘못되었거나 지원하지 않는 Nostr 참조입니다.</string>
+    <string name="search_partial_results">검색이 완료되지 않았습니다. 일부 소스가 응답하지 않아 사용 가능한 결과를 표시합니다.</string>
+    <string name="search_retry_request">다시 시도</string>
+    <string name="search_no_confirmed_results">확인된 결과 없음</string>
 </resources>

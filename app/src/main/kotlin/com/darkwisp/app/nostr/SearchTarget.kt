@@ -3,6 +3,7 @@ package com.darkwisp.app.nostr
 /** Explicit references never reach a full-text search endpoint. */
 sealed class SearchTarget {
     data class Text(val query: String) : SearchTarget()
+    data class Nip05(val name: String, val domain: String) : SearchTarget()
     data class Profile(val pubkey: String, val relays: List<String>) : SearchTarget()
     data class Event(val id: String, val author: String?, val relays: List<String>) : SearchTarget()
     data class Address(val kind: Int, val author: String, val d: String, val relays: List<String>) : SearchTarget()
@@ -18,7 +19,14 @@ sealed class SearchTarget {
             val body = if (uri) trimmed.substring(6) else trimmed
             val lower = body.lowercase()
             if (hex.matches(body)) return if (preferProfile) Profile(lower, emptyList()) else Event(lower, null, emptyList())
-            if (!uri && prefixes.none { lower.startsWith(it) }) return Text(trimmed)
+            if (!uri && prefixes.none { lower.startsWith(it) }) {
+                val parts = trimmed.split("@")
+                if (parts.size == 2 && parts[0].matches(Regex("[a-zA-Z0-9._-]{1,64}")) &&
+                    parts[1].matches(Regex("(?i)[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\\.[a-z]{2,63}"))) {
+                    return Nip05(parts[0].lowercase(), parts[1].lowercase())
+                }
+                return Text(trimmed)
+            }
             if (body.length > 4096 || (body != lower && body != body.uppercase())) return Invalid
             return runCatching {
                 val (hrp, bytes) = Nip19.bech32Decode(lower)
@@ -67,6 +75,7 @@ sealed class SearchTarget {
         is Address -> event.kind == kind && event.pubkey == author &&
             (kind !in 30000..39999 || event.tags.firstOrNull { it.size >= 2 && it[0] == "d" }?.get(1) == d)
         is Text -> true
+        is Nip05 -> false
         Invalid -> false
     }
 
