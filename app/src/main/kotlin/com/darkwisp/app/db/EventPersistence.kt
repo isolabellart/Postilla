@@ -134,8 +134,9 @@ class EventPersistence(
     fun searchNotes(query: String, limit: Int = 50, author: String? = null): List<NostrEvent> {
         if (query.isBlank()) return emptyList()
         return try {
-            val textCondition = EventEntity_.content.contains(query, StringOrder.CASE_INSENSITIVE)
-                .or(EventEntity_.kind.equal(30023).and(EventEntity_.tags.contains(query, StringOrder.CASE_INSENSITIVE)))
+            val term = query.trim().split(Regex("\\s+")).maxByOrNull { it.length } ?: query
+            val textCondition = EventEntity_.content.contains(term, StringOrder.CASE_INSENSITIVE)
+                .or(EventEntity_.kind.equal(30023).and(EventEntity_.tags.contains(term, StringOrder.CASE_INSENSITIVE)))
             var condition = EventEntity_.kind.oneOf(intArrayOf(1, 30023)).and(textCondition)
             if (author != null) condition = condition.and(EventEntity_.pubkey.equal(author))
             val entities = box.query(condition)

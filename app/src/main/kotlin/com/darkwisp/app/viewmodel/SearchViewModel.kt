@@ -225,47 +225,58 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         authorSubId = "search-author-$searchCounter"
         val activeSubId = authorSubId
         val profilesByPubkey = linkedMapOf<String, ProfileData>()
-        eventRepo.searchProfiles(trimmed, limit = 30).forEach { profilesByPubkey[it.pubkey] = it }
+        val target = SearchTarget.parse(query, true)
+        if (target !is SearchTarget.Text && target !is SearchTarget.Profile && target !is SearchTarget.Nip05) {
+            _authorSearchResults.value = emptyList()
+            _isAuthorSearching.value = false
+            return
+        }
         _isAuthorSearching.value = true
         _authorSearchResults.value = rankProfileSearchResults(profilesByPubkey.values, trimmed)
 
-        val authorRequest = ClientMessage.req(
-            activeSubId,
-            Filter(kinds = listOf(0), search = trimmed, limit = 30)
-        )
-
         authorSearchJob = viewModelScope.launch {
+            val resolved = if (target is SearchTarget.Nip05) {
+                val key = Nip05SearchResolver.resolve(target)
+                if (key == null) {
+                    if (authorSubId == activeSubId) _isAuthorSearching.value = false
+                    return@launch
+                }
+                SearchTarget.Profile(key, emptyList())
+            } else target
+            val authorRequest = ClientMessage.req(activeSubId,
+                resolved.filter() ?: Filter(kinds = listOf(0), search = trimmed, limit = 30))
+            val local = withContext(Dispatchers.IO) {
+                if (resolved is SearchTarget.Profile) listOfNotNull(eventRepo.getProfileData(resolved.pubkey))
+                else eventRepo.searchProfiles(trimmed, limit = 30)
+            }
+            if (authorSubId != activeSubId) return@launch
+            local.filter { muteRepoRef?.isBlocked(it.pubkey) != true }.forEach { profilesByPubkey[it.pubkey] = it }
+            _authorSearchResults.value = if (resolved is SearchTarget.Profile) profilesByPubkey.values.toList() else rankProfileSearchResults(profilesByPubkey.values, trimmed)
             val eventJob = launch(start = CoroutineStart.UNDISPATCHED) {
                 relayPool.relayEvents.collect { relayEvent ->
                     if (relayEvent.subscriptionId != activeSubId) return@collect
                     val event = relayEvent.event
-                    if (event.kind != 0) return@collect
+                    if (event.kind != 0 || !resolved.matches(event) || muteRepoRef?.isBlocked(event.pubkey) == true || authorSubId != activeSubId) return@collect
                     val profile = ProfileData.fromEvent(event) ?: return@collect
                     eventRepo.cacheEvent(event)
                     val previous = profilesByPubkey[event.pubkey]
                     if (previous == null || profile.updatedAt > previous.updatedAt) {
                         profilesByPubkey[event.pubkey] = profile
-                        _authorSearchResults.value = rankProfileSearchResults(profilesByPubkey.values, trimmed)
+                        _authorSearchResults.value = if (resolved is SearchTarget.Profile) profilesByPubkey.values.toList() else rankProfileSearchResults(profilesByPubkey.values, trimmed)
                     }
                 }
             }
 
-            val eoseJob = launch(start = CoroutineStart.UNDISPATCHED) {
-                relayPool.eoseSignals.collect { subId ->
-                    if (subId == activeSubId) _isAuthorSearching.value = false
-                }
-            }
-
             try {
-                selectedSearchRelays().forEach { url ->
+                val relays = if (resolved is SearchTarget.Profile) resolved.relays.mapNotNull(::safeHint).take(6) + relayPool.getReadRelayUrls().take(8) + selectedSearchRelays() else selectedSearchRelays()
+                relays.distinct().forEach { url ->
                     runCatching { relayPool.sendToRelayOrEphemeral(url, authorRequest) }
                 }
                 delay(6000L)
             } finally {
-                _isAuthorSearching.value = false
+                if (authorSubId == activeSubId) _isAuthorSearching.value = false
                 relayPool.closeOnAllRelays(activeSubId)
                 eventJob.cancel()
-                eoseJob.cancel()
             }
         }
     }
@@ -329,6 +340,9 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         val events = linkedMapOf<String, NostrEvent>()
         val eose = mutableSetOf<String>()
         val sent = mutableSetOf<String>()
+        val discoverySent = mutableSetOf<String>()
+        val discoveryEose = mutableSetOf<String>()
+        val discoveryId = "search-discovery-$searchCounter"
         _isSearching.value = true
 
         fun accept(event: NostrEvent) {
@@ -344,6 +358,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                 profiles[event.pubkey] = profile
                 _users.value = if (direct) profiles.values.toList() else rankProfileSearchResults(profiles.values, trimmed)
             } else {
+                if (event.kind in listOf(4, 13, 14, 1059, 1060)) return
                 if (!direct && (event.kind !in listOf(1, Nip23.KIND_LONG_FORM) ||
                     (authorPubkey != null && authorPubkey != event.pubkey) || !matchesSearchText(event, trimmed))) return
                 val key = if (event.kind in 30000..39999) "${event.kind}:${event.pubkey}:${Nip23.dTag(event)}"
@@ -370,24 +385,40 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
             }
             val resolved = target
             val request = ClientMessage.req(activeSubId, resolved.filter() ?: textFilter)
+            val author = when (resolved) {
+                is SearchTarget.Profile -> resolved.pubkey
+                is SearchTarget.Event -> resolved.author
+                is SearchTarget.Address -> resolved.author
+                else -> null
+            }
+            var discoveredRevision: NostrEvent? = null
             val eventJob = launch(start = CoroutineStart.UNDISPATCHED) {
                 relayPool.relayEvents.collect { received ->
                     if (received.subscriptionId == activeSubId) accept(received.event)
+                    else if (received.subscriptionId == discoveryId && generation == searchGeneration &&
+                        received.event.kind == 10002 && received.event.pubkey == author) {
+                        val previous = discoveredRevision
+                        if (previous == null || Nip01EventOrder.isNewer(received.event, previous)) {
+                            discoveredRevision = received.event
+                            eventRepo.cacheEvent(received.event)
+                            val newRelays = received.event.tags.filter { it.size >= 2 && it[0] == "r" && (it.size == 2 || it[2] == "write") }
+                                .mapNotNull { safeHint(it[1]) }.distinct().take(6)
+                            for (url in newRelays) {
+                                if (sent.size >= 24) break
+                                if (url !in sent && relayPool.sendToRelayOrEphemeral(url, request)) sent.add(url)
+                            }
+                        }
+                    }
                 }
             }
             val eoseJob = launch(start = CoroutineStart.UNDISPATCHED) {
                 relayPool.relayEoseSignals.collect { signal ->
                     if (signal.subscriptionId == activeSubId) eose.add(signal.relayUrl.trimEnd('/'))
+                    if (signal.subscriptionId == discoveryId) discoveryEose.add(signal.relayUrl.trimEnd('/'))
                 }
             }
             var engagement = false
             try {
-                val author = when (resolved) {
-                    is SearchTarget.Profile -> resolved.pubkey
-                    is SearchTarget.Event -> resolved.author
-                    is SearchTarget.Address -> resolved.author
-                    else -> null
-                }
                 val hints = when (resolved) {
                     is SearchTarget.Profile -> resolved.relays
                     is SearchTarget.Event -> resolved.relays
@@ -407,6 +438,12 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                     if (relayPool.sendToRelayOrEphemeral(url, request)) sent.add(url.trimEnd('/'))
                 }
 
+                if (direct && author != null && nip65.isEmpty()) {
+                    val discovery = ClientMessage.req(discoveryId, Filter(kinds = listOf(10002), authors = listOf(author), limit = 1))
+                    (RelayConfig.DEFAULT_INDEXER_RELAYS.take(3) + relayPool.getReadRelayUrls().take(3)).distinctBy { it.trimEnd('/') }.forEach { url ->
+                        if (relayPool.sendToRelayOrEphemeral(url, discovery)) discoverySent.add(url.trimEnd('/'))
+                    }
+                }
                 val localJob = launch {
                     when (resolved) {
                         is SearchTarget.Profile -> {
@@ -450,8 +487,8 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                 } else null
                 val deadline = android.os.SystemClock.elapsedRealtime() + 12000L
                 while (android.os.SystemClock.elapsedRealtime() < deadline &&
-                    (!eose.containsAll(sent) || !localJob.isCompleted || apiJob?.isCompleted == false)) delay(150)
-                if (generation == searchGeneration && (sent.isEmpty() || !eose.containsAll(sent))) _searchIssue.value = SearchIssue.INCOMPLETE
+                    (!eose.containsAll(sent) || !discoveryEose.containsAll(discoverySent) || !localJob.isCompleted || apiJob?.isCompleted == false)) delay(150)
+                if (generation == searchGeneration && (sent.isEmpty() || !eose.containsAll(sent) || !discoveryEose.containsAll(discoverySent) || apiJob?.isCompleted == false)) _searchIssue.value = SearchIssue.INCOMPLETE
                 apiJob?.cancel()
                 localJob.join()
                 if (generation == searchGeneration && activeFilter == SearchFilter.NOTES && events.isNotEmpty()) {
@@ -464,6 +501,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 if (generation == searchGeneration) _isSearching.value = false
                 relayPool.closeOnAllRelays(activeSubId)
+                if (discoverySent.isNotEmpty()) relayPool.closeOnAllRelays(discoveryId)
                 if (engagement) relayPool.closeOnAllRelays(activeMetricsId)
                 eventJob.cancel()
                 eoseJob.cancel()

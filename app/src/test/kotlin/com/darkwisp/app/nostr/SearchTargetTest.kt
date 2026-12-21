@@ -38,4 +38,22 @@ class SearchTargetTest {
     @Test fun nip05IsNotSentAsFullText() {
         assertEquals(SearchTarget.Nip05("alice", "example.org"), SearchTarget.parse("Alice@example.org", false))
     }
+
+    @Test fun exactNoteAndOrdinaryReplaceableFilters() {
+        val id = ByteArray(32) { 5 }
+        val key = ByteArray(32) { 3 }
+        val note = Nip19.bech32Encode("note", id)
+        val event = Nip19.neventEncode(id, listOf("wss://relay.example.org"), key)
+        val plain = SearchTarget.parse(note, true) as SearchTarget.Event
+        val withAuthor = SearchTarget.parse(event, true) as SearchTarget.Event
+        assertEquals(plain.id, withAuthor.id)
+        assertEquals(listOf(plain.id), withAuthor.filter()?.ids)
+        assertEquals(listOf("wss://relay.example.org"), withAuthor.relays)
+        val profile = SearchTarget.parse(Nip19.npubEncode(key).uppercase(), false) as SearchTarget.Profile
+        assertEquals(withAuthor.author, profile.pubkey)
+        val ordinary = SearchTarget.parse(Nip19.naddrEncode("", author, 10002), false) as SearchTarget.Address
+        assertNull(ordinary.filter()?.dTags)
+        val parameterized = SearchTarget.parse(Nip19.naddrEncode("", author, 30023), false) as SearchTarget.Address
+        assertEquals(listOf(""), parameterized.filter()?.dTags)
+    }
 }

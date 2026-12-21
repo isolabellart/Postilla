@@ -43,8 +43,9 @@ internal object Nip05SearchResolver {
                 .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
                 .followRedirects(false).followSslRedirects(false)
                 .callTimeout(5, TimeUnit.SECONDS)
-                .dns(Dns { hostname ->
-                    Dns.SYSTEM.lookup(hostname).filter(::publicAddress).ifEmpty { throw UnknownHostException(hostname) }
+                .dns(object : Dns {
+                    override fun lookup(hostname: String): List<InetAddress> =
+                        Dns.SYSTEM.lookup(hostname).filter(::publicAddress).ifEmpty { throw UnknownHostException(hostname) }
                 }).build()
             val url = HttpUrl.Builder().scheme("https").host(target.domain)
                 .addPathSegment(".well-known").addPathSegment("nostr.json").addQueryParameter("name", target.name).build()

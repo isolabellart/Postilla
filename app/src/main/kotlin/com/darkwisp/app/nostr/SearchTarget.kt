@@ -87,7 +87,8 @@ sealed class SearchTarget {
     }
 }
 
-internal fun matchesSearchText(event: NostrEvent, query: String): Boolean =
-    event.content.contains(query, ignoreCase = true) ||
-        (event.kind == Nip23.KIND_LONG_FORM &&
-            (Nip23.title(event).contains(query, ignoreCase = true) || Nip23.summary(event).contains(query, ignoreCase = true)))
+internal fun matchesSearchText(event: NostrEvent, query: String): Boolean {
+    val fields = if (event.kind == Nip23.KIND_LONG_FORM) listOf(event.content, Nip23.title(event), Nip23.summary(event))
+        else listOf(event.content)
+    return query.trim().split(Regex("\\s+")).all { term -> fields.any { field -> field.contains(term, ignoreCase = true) } }
+}
