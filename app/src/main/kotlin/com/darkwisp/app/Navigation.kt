@@ -321,7 +321,7 @@ fun WispNavHost(
             val tag = normalizeHashtag(raw)
             if (tag != null) {
                 val entry = navController.currentBackStackEntry
-                if (entry?.destination?.route != Routes.HASHTAG_FEED || entry.arguments?.getString("tag") != tag) {
+                if (entry?.destination?.route != Routes.HASHTAG_FEED || entry?.arguments?.getString("tag") != tag) {
                     navController.navigate(hashtagRoute(tag))
                 }
             }

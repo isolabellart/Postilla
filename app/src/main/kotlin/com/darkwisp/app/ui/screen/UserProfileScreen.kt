@@ -980,8 +980,7 @@ fun UserProfileScreen(
                                     profile = profile,
                                     eventRepo = eventRepo,
                                     onArticleClick = onArticleClick,
-                                    onProfileClick = onNavigateToProfile,
-                                    onHashtagClick = onHashtagClick
+                                    onProfileClick = onNavigateToProfile
                                 )
                                 return@items
                             }
