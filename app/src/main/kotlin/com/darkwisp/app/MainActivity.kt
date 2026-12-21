@@ -22,7 +22,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -37,6 +36,9 @@ import com.darkwisp.app.ui.component.PipController
 import com.darkwisp.app.ui.component.PostillaUpdateBanner
 import com.darkwisp.app.ui.theme.PostillaTheme
 import com.darkwisp.app.ui.theme.FormaTextSize
+import com.darkwisp.app.ui.theme.FormaAppearance
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -80,6 +82,21 @@ class MainActivity : FragmentActivity() {
         super.attachBaseContext(LocaleRepository.wrapContext(newBase, language))
     }
 
+    private fun applyAppearanceBars(isDarkTheme: Boolean) {
+        enableEdgeToEdge(
+            statusBarStyle = if (isDarkTheme) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            },
+            navigationBarStyle = if (isDarkTheme) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            }
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         recoveryMode = SafeStartupGuard.shouldRecover(this)
@@ -91,7 +108,7 @@ class MainActivity : FragmentActivity() {
             return
         }
         com.darkwisp.app.ui.component.NsecPasteGuard.setActivity(this)
-        enableEdgeToEdge()
+        applyAppearanceBars(InterfacePreferences(this).getAppearance().isDark)
         deepLinkUri.value = intent?.getStringExtra(EXTRA_NOTIFICATION_TARGET_URI)
             ?: intent?.data?.toString()
         deepLinkFocusEventId.value = intent?.getStringExtra(EXTRA_NOTIFICATION_FOCUS_EVENT_ID)
@@ -147,7 +164,7 @@ class MainActivity : FragmentActivity() {
                 )
                 onDispose { unregisterReceiver(monitor) }
             }
-            var cellularAvailable by remember { mutableStateOf(false) }
+            var cellularAvailable by remember { mutableStateOf(ConnectivityFlow.isCellularConnected(this@MainActivity)) }
             LaunchedEffect(Unit) {
                 ConnectivityFlow.observe(this@MainActivity).collect {
                     // Inspect Android's active default network, not merely any available
@@ -158,7 +175,9 @@ class MainActivity : FragmentActivity() {
                     cellularAvailable = ConnectivityFlow.isCellularConnected(this@MainActivity)
                 }
             }
-            var isDarkTheme by rememberSaveable { mutableStateOf(prefs.getBoolean("dark_theme", true)) }
+            var appearanceKey by remember { mutableStateOf(interfacePrefs.getAppearance().key) }
+            val appearance = FormaAppearance.fromStored(appearanceKey, true)
+            val isDarkTheme = appearance.isDark
             var textSize by remember { mutableStateOf(interfacePrefs.getTextSize()) }
             var mediaSettings by remember {
                 mutableStateOf(MediaSettings(
@@ -186,20 +205,7 @@ class MainActivity : FragmentActivity() {
                 onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
             }
 
-            LaunchedEffect(isDarkTheme) {
-                enableEdgeToEdge(
-                    statusBarStyle = if (isDarkTheme) {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                    },
-                    navigationBarStyle = if (isDarkTheme) {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                    }
-                )
-            }
+            LaunchedEffect(isDarkTheme) { applyAppearanceBars(isDarkTheme) }
 
             val pipActive by PipController.pipState.collectAsState()
             val imageSettings by com.darkwisp.app.images.PublicImages.settings.collectAsState()
@@ -210,9 +216,9 @@ class MainActivity : FragmentActivity() {
                 videoAutoPlay = !saveData && !limited && foreground && mediaSettings.videoAutoPlay && wifiAvailable && pipActive == null
             )
 
-            PostillaTheme(isDarkTheme = isDarkTheme, textSize = textSize) {
+            PostillaTheme(appearance = appearance, textSize = textSize) {
                 CompositionLocalProvider(LocalMediaSettings provides effectiveMediaSettings) {
-                    Column(modifier = Modifier.fillMaxSize()) {
+                    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                         if (offline) com.darkwisp.app.performance.OfflineNotice()
                         updateOffer?.let { offer ->
                             PostillaUpdateBanner(
@@ -262,13 +268,14 @@ class MainActivity : FragmentActivity() {
                             deepLinkDmPeerPubkey.value = null
                             deepLinkDmConversationKey.value = null
                         },
-                        isDarkTheme = isDarkTheme,
-                        onToggleTheme = {
-                            isDarkTheme = !isDarkTheme
-                            prefs.edit().putBoolean("dark_theme", isDarkTheme).apply()
+                        appearance = appearance,
+                        onSelectAppearance = { selected ->
+                            interfacePrefs.setAppearance(selected)
+                            appearanceKey = selected.key
                         },
                         isLargeText = textSize == FormaTextSize.LARGE,
                         onInterfaceChanged = {
+                            appearanceKey = interfacePrefs.getAppearance().key
                             textSize = interfacePrefs.getTextSize()
                             mediaSettings = MediaSettings(
                                 autoLoadMedia = interfacePrefs.isAutoLoadMedia(),

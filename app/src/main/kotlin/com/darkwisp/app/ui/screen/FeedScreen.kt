@@ -77,6 +77,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -264,6 +266,8 @@ fun FeedScreen(
     onWalletRefresh: () -> Unit = {},
     onCurationClick: ((String, String, List<String>) -> Unit)? = null,
     onSendStoryDm: (suspend (String, String) -> Result<Unit>)? = null,
+    startupHandoff: Boolean = false,
+    onStartupFrameReady: () -> Unit = {},
 ) {
     val feed by viewModel.feed.collectAsState()
     val feedType by viewModel.feedType.collectAsState()
@@ -327,6 +331,8 @@ fun FeedScreen(
     var autoHideFeedChrome by remember { mutableStateOf(interfacePrefs.isFeedChromeAutoHideEnabled()) }
     var feedChromeVisible by rememberSaveable { mutableStateOf(true) }
     val listState = rememberLazyListState()
+    var feedPlaced by remember { mutableStateOf(false) }
+    var readingRestored by remember(feedType, contentFilter) { mutableStateOf(false) }
     val chromeDensity = LocalDensity.current
     val hideChromeThresholdPx = with(chromeDensity) { 112.dp.toPx() }
     val showChromeThresholdPx = with(chromeDensity) { 72.dp.toPx() }
@@ -386,6 +392,30 @@ fun FeedScreen(
         }
     }
     val userPubkey = viewModel.getUserPubkey()
+    val switchingStartup by viewModel.accountSwitching.collectAsState()
+    val startupGeneration by viewModel.accountGeneration.collectAsState()
+    val latestFeed by rememberUpdatedState(visibleFeed)
+    val latestSectionOnly by rememberUpdatedState(sectionOnlyFilter)
+    val latestStartupReady by rememberUpdatedState(onStartupFrameReady)
+    LaunchedEffect(startupHandoff, startupGeneration, switchingStartup) {
+        if (!startupHandoff || switchingStartup) return@LaunchedEffect
+        // The splash remains over the actual laid-out destination until the first
+        // usable frame, including an already-saved reading position when present.
+        withTimeoutOrNull(com.darkwisp.app.performance.StartupReadiness.LAYOUT_LIMIT_MS) {
+            snapshotFlow {
+                feedPlaced && (latestFeed.isEmpty() || latestSectionOnly ||
+                    (listState.layoutInfo.visibleItemsInfo.isNotEmpty() &&
+                        (readingRestored || userPubkey == null || anonMode != null)))
+            }.first { it }
+        }
+        // Two frame boundaries; never await media downloads or relay completion.
+        withFrameNanos { }
+        withFrameNanos { }
+        if (!viewModel.accountSwitching.value && startupGeneration == viewModel.accountGeneration.value) {
+            latestStartupReady()
+        }
+    }
+
     val selectedList by viewModel.selectedList.collectAsState()
     val trendingMetric by viewModel.trendingMetric.collectAsState()
     val trendingTimeframe by viewModel.trendingTimeframe.collectAsState()
@@ -1237,7 +1267,12 @@ fun FeedScreen(
                                 onClick = { showContentFilterDropdown = true },
                                 modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(
+                                Box(
+                                    Modifier.size(34.dp).background(
+                                        MaterialTheme.colorScheme.surface.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.HeaderControlBackingAlpha),
+                                        CircleShape
+                                    ), contentAlignment = Alignment.Center
+                                ) { Icon(
                                     imageVector = Icons.Outlined.FilterList,
                                     contentDescription = stringResource(R.string.tab_all),
                                     modifier = Modifier.size(24.dp),
@@ -1246,7 +1281,7 @@ fun FeedScreen(
                                     } else {
                                         MaterialTheme.colorScheme.primary
                                     }
-                                )
+                                ) }
                             }
                             DropdownMenu(
                                 expanded = showContentFilterDropdown,
@@ -1554,7 +1589,7 @@ fun FeedScreen(
                 )
             }
             Box(
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().onGloballyPositioned { feedPlaced = it.size.width > 0 && it.size.height > 0 }
             ) {
                 if (feedType == FeedType.TRENDING && trendingMode == TrendingMode.USERS && contentFilter == FeedContentFilter.ALL) {
                     TrendingUsersContent(
@@ -1858,7 +1893,8 @@ fun FeedScreen(
                             com.darkwisp.app.performance.ReadingPosition(
                                 listState, userPubkey, listOf(feedType.name, contentFilter.name, selectedList?.dTag,
                                     selectedRelay, selectedRelaySet?.name, trendingMetric.name, trendingTimeframe.name,
-                                    trendingMode.name), visibleFeed, headerCount
+                                    trendingMode.name), visibleFeed, headerCount,
+                                onInitialRestoreComplete = { readingRestored = true }
                             )
                         }
                         val imagePrefs by com.darkwisp.app.images.PublicImages.settings.collectAsState()

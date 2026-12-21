@@ -43,6 +43,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.RadioButton
 import androidx.compose.ui.semantics.Role
 import com.darkwisp.app.ui.theme.FormaTextSize
+import com.darkwisp.app.ui.theme.FormaAppearance
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
@@ -95,8 +96,8 @@ fun InterfaceScreen(
     interfacePrefs: InterfacePreferences,
     onBack: () -> Unit,
     onChanged: () -> Unit,
-    isDarkTheme: Boolean,
-    onToggleTheme: () -> Unit,
+    appearance: FormaAppearance,
+    onSelectAppearance: (FormaAppearance) -> Unit,
     onLegacyDmChanged: (Boolean) -> Unit = {},
     onReplaySwipeTutorial: () -> Unit = {}
 ) {
@@ -173,30 +174,30 @@ fun InterfaceScreen(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = stringResource(R.string.postilla_appearance_body),
+                            text = stringResource(R.string.forma_appearance_body),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(
-                        onClick = { if (!isDarkTheme) onToggleTheme() }
-                    ) {
-                        Icon(
-                            Icons.Outlined.LightMode,
-                            contentDescription = stringResource(R.string.postilla_theme_light),
-                            tint = if (!isDarkTheme) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(
-                        onClick = { if (isDarkTheme) onToggleTheme() }
-                    ) {
-                        Icon(
-                            Icons.Outlined.DarkMode,
-                            contentDescription = stringResource(R.string.postilla_theme_dark),
-                            tint = if (isDarkTheme) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                }
+                Column(Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    FormaAppearance.entries.forEach { option ->
+                        val label = when (option) {
+                            FormaAppearance.LIGHT -> R.string.postilla_theme_light
+                            FormaAppearance.SEMI_DARK -> R.string.forma_theme_semi_dark
+                            FormaAppearance.DARK -> R.string.postilla_theme_dark
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .selectable(selected = appearance == option, role = Role.RadioButton,
+                                    onClick = { onSelectAppearance(option) }),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = appearance == option, onClick = null)
+                            Spacer(Modifier.width(10.dp))
+                            Text(stringResource(label), style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
             }

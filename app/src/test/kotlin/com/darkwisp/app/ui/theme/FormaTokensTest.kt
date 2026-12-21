@@ -49,6 +49,19 @@ class FormaTokensTest {
         assertTrue(contrast(FormaTokens.AccentDark, 0xFF30312F) >= 4.5)
     }
 
+    @Test fun threeAppearancesPersistAndCycleWithoutLosingLegacyChoice() {
+        assertEquals(FormaAppearance.DARK, FormaAppearance.fromStored(null, true))
+        assertEquals(FormaAppearance.LIGHT, FormaAppearance.fromStored(null, false))
+        for (appearance in FormaAppearance.entries) {
+            assertEquals(appearance, FormaAppearance.fromStored(appearance.key, !appearance.isDark))
+            assertEquals(appearance, appearance.next().next().next())
+        }
+        assertEquals(FormaAppearance.SEMI_DARK, FormaAppearance.LIGHT.next())
+        assertEquals(FormaAppearance.DARK, FormaAppearance.SEMI_DARK.next())
+        assertEquals(FormaAppearance.LIGHT, FormaAppearance.DARK.next())
+        assertTrue(FormaAppearance.SEMI_DARK.isDark)
+    }
+
     @Test fun bodyTextSizesAndPriorPreferenceMigrateWithoutReset() {
         assertEquals(14f, 16f * FormaTextSize.SMALL.multiplier, 0.001f)
         assertEquals(16f, 16f * FormaTextSize.MEDIUM.multiplier, 0.001f)

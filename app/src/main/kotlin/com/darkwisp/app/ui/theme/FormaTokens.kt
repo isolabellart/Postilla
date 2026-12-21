@@ -22,8 +22,9 @@ object FormaTokens {
     const val FloatingSurfaceAlpha = 0.88f
     const val MenuSurfaceAlpha = 0.94f
     const val SelectionAlpha = 0.15f
-    const val HeaderPigmentAlpha = 0.32f
-    const val HeaderActionPigmentAlpha = 0.20f
+    const val HeaderPigmentAlpha = 0.68f
+    const val HeaderActionPigmentAlpha = 0.62f
+    const val HeaderControlBackingAlpha = 0.78f
 }
 
 enum class FormaTextSize(val key: String, val multiplier: Float) {
@@ -35,5 +36,19 @@ enum class FormaTextSize(val key: String, val multiplier: Float) {
         /** Legacy boolean remains readable, so an upgrade does not reset accessibility preferences. */
         fun fromStored(key: String?, legacyLarge: Boolean): FormaTextSize =
             entries.firstOrNull { it.key == key } ?: if (legacyLarge) LARGE else MEDIUM
+    }
+}
+
+/** Three appearances. The legacy Boolean maps to the original Dark or Light. */
+enum class FormaAppearance(val key: String, val isDark: Boolean) {
+    LIGHT("light", false),
+    SEMI_DARK("semi_dark", true),
+    DARK("dark", true);
+
+    fun next(): FormaAppearance = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun fromStored(key: String?, legacyDark: Boolean): FormaAppearance =
+            entries.firstOrNull { it.key == key } ?: if (legacyDark) DARK else LIGHT
     }
 }

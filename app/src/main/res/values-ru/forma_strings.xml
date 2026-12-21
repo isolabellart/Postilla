@@ -3,4 +3,6 @@
     <string name="forma_text_small">Мелкий</string>
     <string name="forma_text_medium">Средний</string>
     <string name="forma_text_large">Крупный</string>
+    <string name="forma_theme_semi_dark">Полутёмная</string>
+    <string name="forma_appearance_body">Выберите оформление Postilla.</string>
 </resources>

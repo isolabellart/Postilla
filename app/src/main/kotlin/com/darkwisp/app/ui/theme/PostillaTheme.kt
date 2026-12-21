@@ -18,7 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * Postilla has exactly two appearances. The same small palette is used throughout
+ * Postilla has three appearances. The same small palette is used throughout
  * the application; selection, focus and important actions use orange, never a new hue.
  */
 object PostillaPalette {
@@ -80,43 +80,51 @@ private val PostillaTypography: Typography = run {
 
 @Composable
 fun PostillaTheme(
-    isDarkTheme: Boolean,
+    appearance: FormaAppearance,
     textSize: FormaTextSize = FormaTextSize.MEDIUM,
     content: @Composable () -> Unit
 ) {
     val p = PostillaPalette
-    val scheme = if (isDarkTheme) {
+    val historical = appearance == FormaAppearance.DARK
+    val backgroundDark = if (historical) Color(0xFF1B1916) else p.Ebony
+    val surface = if (historical) Color(0xFF24211E) else p.EbonyRaised
+    val inset = if (historical) Color(0xFF302C27) else p.EbonyInset
+    val border = if (historical) Color(0xFF454039) else p.EbonyBorder
+    val mutedDark = if (historical) Color(0xFFB8AEA1) else p.EbonyMuted
+    val foregroundDark = if (historical) Color(0xFFF4EBDD) else p.Ivory
+    val accentDark = if (historical) Color(0xFFF08A32) else p.Orange
+    val scheme = if (appearance.isDark) {
         darkColorScheme(
-            primary = p.Orange,
-            onPrimary = p.Ebony,
-            primaryContainer = p.EbonyInset,
+            primary = accentDark,
+            onPrimary = backgroundDark,
+            primaryContainer = inset,
             onPrimaryContainer = p.OrangeSoft,
-            secondary = p.Orange,
-            onSecondary = p.Ebony,
-            secondaryContainer = p.EbonyInset,
-            onSecondaryContainer = p.Ivory,
+            secondary = accentDark,
+            onSecondary = backgroundDark,
+            secondaryContainer = inset,
+            onSecondaryContainer = foregroundDark,
             tertiary = p.Gold,
-            onTertiary = p.Ebony,
-            tertiaryContainer = p.EbonyInset,
+            onTertiary = backgroundDark,
+            tertiaryContainer = inset,
             onTertiaryContainer = p.Gold,
-            surfaceContainerLowest = p.Ebony,
-            surfaceContainerLow = p.EbonyRaised,
-            surfaceContainer = p.EbonyRaised,
-            surfaceContainerHigh = p.EbonyInset,
-            surfaceContainerHighest = p.EbonyInset,
-            inverseSurface = p.Ivory,
-            inverseOnSurface = p.Ebony,
+            surfaceContainerLowest = backgroundDark,
+            surfaceContainerLow = surface,
+            surfaceContainer = surface,
+            surfaceContainerHigh = inset,
+            surfaceContainerHighest = inset,
+            inverseSurface = foregroundDark,
+            inverseOnSurface = backgroundDark,
             inversePrimary = p.OrangeDark,
-            background = p.Ebony,
-            onBackground = p.Ivory,
-            surface = p.EbonyRaised,
-            onSurface = p.Ivory,
-            surfaceVariant = p.EbonyInset,
-            onSurfaceVariant = p.EbonyMuted,
-            outline = p.EbonyBorder,
-            outlineVariant = p.EbonyBorder,
+            background = backgroundDark,
+            onBackground = foregroundDark,
+            surface = surface,
+            onSurface = foregroundDark,
+            surfaceVariant = inset,
+            onSurfaceVariant = mutedDark,
+            outline = border,
+            outlineVariant = border,
             error = Color(FormaTokens.ErrorDark),
-            onError = p.Ebony,
+            onError = backgroundDark,
             errorContainer = Color(0xFF542B28),
             onErrorContainer = Color(FormaTokens.ErrorDark),
             surfaceTint = Color.Transparent
@@ -159,9 +167,9 @@ fun PostillaTheme(
         )
     }
 
-    val muted = if (isDarkTheme) p.EbonyMuted else p.IvoryMuted
-    val background = if (isDarkTheme) p.Ebony else p.Ivory
-    val accent = if (isDarkTheme) p.Orange else p.OrangeDark
+    val muted = scheme.onSurfaceVariant
+    val background = scheme.background
+    val accent = scheme.primary
 
     // Only font scale changes: density, image cache, layout dp and gesture coordinates are unchanged.
     val systemDensity = LocalDensity.current

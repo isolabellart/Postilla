@@ -3,4 +3,6 @@
     <string name="forma_text_small">작게</string>
     <string name="forma_text_medium">보통</string>
     <string name="forma_text_large">크게</string>
+    <string name="forma_theme_semi_dark">세미 다크</string>
+    <string name="forma_appearance_body">Postilla의 화면 테마를 선택하세요.</string>
 </resources>

@@ -67,6 +67,16 @@ class InterfacePreferences(context: Context) {
     fun getAccentColor(): Int = prefs.getInt("accent_color", 0xFFFF9800.toInt())
     fun setAccentColor(colorInt: Int) = prefs.edit().putInt("accent_color", colorInt).apply()
 
+    fun getAppearance(): com.darkwisp.app.ui.theme.FormaAppearance =
+        com.darkwisp.app.ui.theme.FormaAppearance.fromStored(
+            prefs.getString("forma_appearance", null), prefs.getBoolean("dark_theme", true)
+        )
+
+    fun setAppearance(appearance: com.darkwisp.app.ui.theme.FormaAppearance) {
+        prefs.edit().putString("forma_appearance", appearance.key)
+            .putBoolean("dark_theme", appearance.isDark).apply()
+    }
+
     fun getTextSize(): com.darkwisp.app.ui.theme.FormaTextSize =
         com.darkwisp.app.ui.theme.FormaTextSize.fromStored(
             prefs.getString("forma_text_size", null), prefs.getBoolean("large_text", false)
@@ -309,6 +319,7 @@ class InterfacePreferences(context: Context) {
             .remove("new_notes_button_hidden")
             .remove("zap_bolt_icon")
             .remove("dark_theme")
+            .remove("forma_appearance")
             .remove("balance_hidden")
             .remove("live_streams_hidden")
             .remove("stories_hidden")

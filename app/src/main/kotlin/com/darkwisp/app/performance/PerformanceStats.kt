@@ -17,6 +17,7 @@ internal object PerformanceStats {
     private var start = 0L
     @Volatile private var firstDraw = -1L
     @Volatile private var firstFeed = -1L
+    @Volatile private var firstReady = -1L
     @Volatile var compiled: Boolean? = null
     @Volatile var connections = 0
     @Volatile var offline = false
@@ -26,6 +27,7 @@ internal object PerformanceStats {
     fun started() { if (preview) start = SystemClock.elapsedRealtime() }
     fun drawn() { if (preview && firstDraw < 0) firstDraw = SystemClock.elapsedRealtime() - start }
     fun paint() { if (preview && firstFeed < 0) firstFeed = SystemClock.elapsedRealtime() - start }
+    fun ready() { if (preview && firstReady < 0) firstReady = SystemClock.elapsedRealtime() - start }
     fun seed(n: Int) = add(Metric.SEED, n.toLong())
     fun skipped() = add(Metric.SKIP)
     fun request() = add(Metric.REQ)
@@ -64,6 +66,7 @@ internal object PerformanceStats {
         return listOf(
             "Postilla ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${PerformanceMode.mode.value}",
             "APP → DRAW / FEED ms   ${firstDraw.takeIf { it >= 0 } ?: "–"} / ${firstFeed.takeIf { it >= 0 } ?: "–"}",
+            "APP → READY ms   ${firstReady.takeIf { it >= 0 } ?: "–"}",
             "PSS KiB   ${Debug.getPss()} · JVM KiB   ${(runtime.totalMemory() - runtime.freeMemory()) / 1024}",
             "AOT   ${compiled ?: "–"} · WS   $connections · OFF   $offline",
             "IMG RAM / DISK / MISS / B   ${image.joinToString(" / ")}",
