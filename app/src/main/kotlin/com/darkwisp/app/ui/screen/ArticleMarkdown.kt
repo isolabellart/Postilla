@@ -420,17 +420,17 @@ internal fun parseArticleMarkdown(markdown: String, mediaMetadata: Map<String, M
 }
 
 @Composable
-internal fun buildArticleInlineMarkdown(text: String): androidx.compose.ui.text.AnnotatedString {
+internal fun buildArticleInlineMarkdown(text: String, onHashtagClick: ((String) -> Unit)? = null): androidx.compose.ui.text.AnnotatedString {
     val codeBackground = MaterialTheme.colorScheme.surfaceVariant
     val linkColor = MaterialTheme.colorScheme.primary
     return buildAnnotatedString {
         var cursor = 0
         inlineRegex.findAll(text).forEach { match ->
-            append(text.substring(cursor, match.range.first))
+            appendArticleHashtags(text.substring(cursor, match.range.first), linkColor, onHashtagClick)
             val token = match.value
             when {
                 token.startsWith("**") && token.endsWith("**") ->
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(token.substring(2, token.length - 2)) }
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { appendArticleHashtags(token.substring(2, token.length - 2), linkColor, onHashtagClick) }
                 token.startsWith("~~") && token.endsWith("~~") ->
                     withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(token.substring(2, token.length - 2)) }
                 token.startsWith(96.toChar()) && token.endsWith(96.toChar()) ->
@@ -444,16 +444,16 @@ internal fun buildArticleInlineMarkdown(text: String): androidx.compose.ui.text.
                     }
                 }
                 token.startsWith("*") && token.endsWith("*") ->
-                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(token.substring(1, token.length - 1)) }
+                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendArticleHashtags(token.substring(1, token.length - 1), linkColor, onHashtagClick) }
             }
             cursor = match.range.last + 1
         }
-        append(text.substring(cursor))
+        appendArticleHashtags(text.substring(cursor), linkColor, onHashtagClick)
     }
 }
 
 @Composable
-internal fun ArticleMarkdownListItem(block: ArticleMarkdownBlock.ListItem) {
+internal fun ArticleMarkdownListItem(block: ArticleMarkdownBlock.ListItem, onHashtagClick: ((String) -> Unit)? = null) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Text(
             text = if (block.ordered) (block.number ?: 1).toString() + "." else "•",
@@ -461,34 +461,34 @@ internal fun ArticleMarkdownListItem(block: ArticleMarkdownBlock.ListItem) {
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.primary
         )
-        Text(buildArticleInlineMarkdown(block.text), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+        Text(buildArticleInlineMarkdown(block.text, onHashtagClick), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
 @Composable
-internal fun ArticleMarkdownTaskItem(block: ArticleMarkdownBlock.TaskItem) {
+internal fun ArticleMarkdownTaskItem(block: ArticleMarkdownBlock.TaskItem, onHashtagClick: ((String) -> Unit)? = null) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Text(if (block.checked) "☑" else "☐", modifier = Modifier.padding(end = 8.dp), color = MaterialTheme.colorScheme.primary)
-        Text(buildArticleInlineMarkdown(block.text), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+        Text(buildArticleInlineMarkdown(block.text, onHashtagClick), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
 @Composable
-internal fun ArticleMarkdownTable(block: ArticleMarkdownBlock.Table) {
+internal fun ArticleMarkdownTable(block: ArticleMarkdownBlock.Table, onHashtagClick: ((String) -> Unit)? = null) {
     Column(
         modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)).padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             block.headers.forEach { cell ->
-                Text(buildArticleInlineMarkdown(cell), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
+                Text(buildArticleInlineMarkdown(cell, onHashtagClick), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
             }
         }
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
         block.rows.forEach { row ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { cell ->
-                    Text(buildArticleInlineMarkdown(cell), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    Text(buildArticleInlineMarkdown(cell, onHashtagClick), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -501,7 +501,8 @@ internal fun ArticleMarkdownPreview(
     modifier: Modifier = Modifier,
     mediaMetadata: Map<String, MediaMeta> = emptyMap(),
     quoteDepth: Int = 0,
-    quoteParagraph: (@Composable (String) -> Unit)? = null
+    quoteParagraph: (@Composable (String) -> Unit)? = null,
+    onHashtagClick: ((String) -> Unit)? = null
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         parseArticleMarkdown(markdown, mediaMetadata).forEach { block ->
@@ -515,19 +516,19 @@ internal fun ArticleMarkdownPreview(
                         5 -> MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
                         else -> MaterialTheme.typography.titleSmall.copy(fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    Text(buildArticleInlineMarkdown(block.text), style = style, color = MaterialTheme.colorScheme.onSurface)
+                    Text(buildArticleInlineMarkdown(block.text, onHashtagClick), style = style, color = MaterialTheme.colorScheme.onSurface)
                 }
                 is ArticleMarkdownBlock.Paragraph -> {
                     if (quoteDepth > 0 && quoteParagraph != null) quoteParagraph(block.text)
-                    else Text(buildArticleInlineMarkdown(block.text),
+                    else Text(buildArticleInlineMarkdown(block.text, onHashtagClick),
                         style = MaterialTheme.typography.bodyLarge.copy(fontStyle = if (quoteDepth > 0) FontStyle.Italic else FontStyle.Normal),
                         color = if (quoteDepth > 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                 }
                 is ArticleMarkdownBlock.Quote -> ArticleMarkdownQuote(block.text, mediaMetadata = mediaMetadata,
-                    depth = quoteDepth, paragraph = quoteParagraph)
-                is ArticleMarkdownBlock.ListItem -> ArticleMarkdownListItem(block)
-                is ArticleMarkdownBlock.TaskItem -> ArticleMarkdownTaskItem(block)
-                is ArticleMarkdownBlock.Table -> ArticleMarkdownTable(block)
+                    depth = quoteDepth, paragraph = quoteParagraph, onHashtagClick = onHashtagClick)
+                is ArticleMarkdownBlock.ListItem -> ArticleMarkdownListItem(block, onHashtagClick)
+                is ArticleMarkdownBlock.TaskItem -> ArticleMarkdownTaskItem(block, onHashtagClick)
+                is ArticleMarkdownBlock.Table -> ArticleMarkdownTable(block, onHashtagClick)
                 is ArticleMarkdownBlock.Image -> AsyncImage(model = block.url, contentDescription = block.alt, contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth())
                 is ArticleMarkdownBlock.Video -> InlineVideoPlayerWithFullscreen(
                     meta = block.meta,
@@ -537,7 +538,7 @@ internal fun ArticleMarkdownPreview(
                     val link = "https://njump.me/" + block.address.removePrefix("nostr:")
                     Text(buildAnnotatedString { withLink(LinkAnnotation.Url(link)) { append(block.address) } }, color = MaterialTheme.colorScheme.primary)
                 }
-                is ArticleMarkdownBlock.Footnote -> Text("[" + block.id + "] " + block.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                is ArticleMarkdownBlock.Footnote -> Text(buildArticleInlineMarkdown("[" + block.id + "] " + block.text, onHashtagClick), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 is ArticleMarkdownBlock.Math -> ArticleMathFormula(block.text)
                 is ArticleMarkdownBlock.Code -> Text(block.text, modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)).padding(12.dp), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 ArticleMarkdownBlock.Divider -> Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
@@ -554,7 +555,8 @@ internal fun ArticleMarkdownQuote(
     modifier: Modifier = Modifier,
     mediaMetadata: Map<String, MediaMeta> = emptyMap(),
     depth: Int = 0,
-    paragraph: (@Composable (String) -> Unit)? = null
+    paragraph: (@Composable (String) -> Unit)? = null,
+    onHashtagClick: ((String) -> Unit)? = null
 ) {
     val bar = MaterialTheme.colorScheme.primary
     Column(modifier.fillMaxWidth().drawBehind {
@@ -562,7 +564,7 @@ internal fun ArticleMarkdownQuote(
         drawLine(bar, Offset(width / 2, 0f), Offset(width / 2, size.height), strokeWidth = width)
     }.padding(start = 13.dp, top = 2.dp, bottom = 2.dp)) {
         if (depth >= 12) Text(text, style = MaterialTheme.typography.bodyLarge)
-        else ArticleMarkdownPreview(text, mediaMetadata = mediaMetadata, quoteDepth = depth + 1, quoteParagraph = paragraph)
+        else ArticleMarkdownPreview(text, mediaMetadata = mediaMetadata, quoteDepth = depth + 1, quoteParagraph = paragraph, onHashtagClick = onHashtagClick)
     }
 }
 

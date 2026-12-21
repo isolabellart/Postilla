@@ -38,6 +38,8 @@ internal fun <T : Any> removeIfExpectedInstance(
     expected: T
 ): Boolean = relays.remove(url, expected)
 data class RelayEoseSignal(val subscriptionId: String, val relayUrl: String)
+
+data class RelayDisplay(val url: String, val connected: Boolean, val connecting: Boolean, val eoseMillis: Long?, val canBrowse: Boolean)
 data class PublishResult(val relayUrl: String, val eventId: String, val accepted: Boolean, val message: String)
 data class PublishOutcome(val sentCount: Int, val confirmed: Boolean)
 data class BroadcastState(val accepted: Int, val sent: Int)
@@ -342,6 +344,8 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
 
     private val _connectedCount = MutableStateFlow(0)
     val connectedCount: StateFlow<Int> = _connectedCount
+    private val _relayDisplay = MutableStateFlow<List<RelayDisplay>>(emptyList())
+    val relayDisplay: StateFlow<List<RelayDisplay>> = _relayDisplay
 
     private val _authCompleted = MutableSharedFlow<String>(extraBufferCapacity = 16)
     /** Emits the relay URL after successful NIP-42 AUTH. */
@@ -491,6 +495,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     fun hasDmRelays(): Boolean = dmRelays.isNotEmpty()
 
     private fun wireByteTracking(relay: Relay) {
+        relay.onConnectionAttemptChanged = { updateRelayDisplay() }
         relay.onBytesReceived = { url, size ->
             if (appIsActive) healthTracker?.onBytesReceived(url, size)
         }
@@ -578,6 +583,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
                         val count   = subEventCounts[msg.subscriptionId]?.get() ?: 0
                         val elapsed = subStartTimes[msg.subscriptionId]?.let { android.os.SystemClock.elapsedRealtime() - it } ?: -1L
                         PerformanceStats.eose(elapsed)
+                        if (relay.publicFeedTiming.completed(msg.subscriptionId, android.os.SystemClock.elapsedRealtime())) updateRelayDisplay()
                         Log.d("SUBLOG", "EOSE sub=${msg.subscriptionId} relay=${relay.config.url}: $count events in ${elapsed}ms")
                         _eoseSignals.tryEmit(msg.subscriptionId)
                         _relayEoseSignals.tryEmit(RelayEoseSignal(msg.subscriptionId, relay.config.url))
@@ -739,10 +745,23 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
         val total = permanent + dm + group + ephemeral
         val prev = _connectedCount.value
         _connectedCount.value = total
+        updateRelayDisplay()
         if (PerformanceStats.preview) PerformanceStats.connections = total
         if (total != prev) {
             Log.d("RLC", "[Pool] connectedCount $prev → $total (persistent=$permanent/${relays.size} dm=$dm/${dmRelays.size} group=$group/${groupRelays.size} ephemeral=$ephemeral/${ephemeralRelays.size}) appIsActive=$appIsActive")
         }
+    }
+
+    // Header and panel derive from one immutable URL-deduplicated snapshot. Do not
+    // change the historical socket count used by reconnect policy or other callers.
+    private fun updateRelayDisplay() {
+        val all = relays + dmRelays + groupRelays.values + ephemeralRelays.values
+        // Never start public feed subscriptions on a private-only DM or group relay.
+        val browsable = relays.filter { it.config.read }.mapTo(HashSet()) { it.config.url }
+        _relayDisplay.value = all.groupBy { it.config.url }.map { (url, sockets) ->
+            val connected = sockets.filter { it.isConnected }
+            RelayDisplay(url, connected.isNotEmpty(), connected.isEmpty() && sockets.any { it.isConnecting }, connected.firstNotNullOfOrNull { it.publicFeedTiming.millis }, url in browsable)
+        }.sortedBy { it.url }
     }
 
     fun getAllConnectedUrls(): List<String> {

@@ -1657,4 +1657,6 @@
     <string name="search_retry_request">再試行</string>
     <string name="search_no_confirmed_results">確認済みの結果なし</string>
     <string name="forma_filter_links">リンク</string>
+    <string name="relay_status_connecting">接続中…</string>
+    <string name="relay_eose_explanation">EOSE：フィード要求の観測応答時間。ネットワークRTTではありません。</string>
 </resources>

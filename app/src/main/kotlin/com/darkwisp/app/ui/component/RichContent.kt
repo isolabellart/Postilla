@@ -942,7 +942,8 @@ fun RichContent(
 
                 // Retain link annotations while dispatching to the latest handlers.
                 val annotated = remember(
-                    inlineSegments, profileNames, color, effectiveLinkColor, linkDecoration, uriHandler
+                    inlineSegments, profileNames, color, effectiveLinkColor, linkDecoration, uriHandler,
+                    curHashtagClick.value != null
                 ) {
                     buildAnnotatedString {
                     var inlineMathIndex = 0
@@ -967,14 +968,16 @@ fun RichContent(
                             }
                             is ContentSegment.HashtagSegment -> {
                                 val tag = seg.tag
-                                withLink(
-                                    LinkAnnotation.Clickable("hashtag") {
+                                if (curHashtagClick.value != null) {
+                                    withLink(LinkAnnotation.Clickable("hashtag:$tag") {
                                         curHashtagClick.value?.invoke(tag)
+                                    }) {
+                                        withStyle(SpanStyle(color = effectiveLinkColor, textDecoration = linkDecoration)) {
+                                            append("#$tag")
+                                        }
                                     }
-                                ) {
-                                    withStyle(SpanStyle(color = effectiveLinkColor, textDecoration = linkDecoration)) {
-                                        append("#${seg.tag}")
-                                    }
+                                } else {
+                                    withStyle(SpanStyle(color = color)) { append("#$tag") }
                                 }
                             }
                             is ContentSegment.NostrProfileSegment -> {
@@ -1101,6 +1104,7 @@ fun RichContent(
                                 relayHints = segment.relayHints,
                                 onNoteClick = onNoteClick,
                                 noteActions = noteActions,
+                                onHashtagClick = onHashtagClick ?: noteActions?.onHashtagClick,
                                 quoteDepth = quoteDepth
                             )
                         } else {
@@ -1138,6 +1142,7 @@ fun RichContent(
                                         onNoteClick = onNoteClick,
                                         onProfileClick = onProfileClick,
                                         noteActions = noteActions,
+                                        onHashtagClick = onHashtagClick ?: noteActions?.onHashtagClick,
                                         quoteDepth = quoteDepth,
                                         style = style
                                     )
@@ -1283,7 +1288,8 @@ fun QuotedNote(
     relayHints: List<String> = emptyList(),
     onNoteClick: ((String) -> Unit)? = null,
     noteActions: NoteActions? = null,
-    quoteDepth: Int = 0
+    quoteDepth: Int = 0,
+    onHashtagClick: ((String) -> Unit)? = null
 ) {
     val event = rememberObservedEvent(eventRepo, eventId)
     val profile = rememberProfile(eventRepo, event?.pubkey)
@@ -1299,6 +1305,7 @@ fun QuotedNote(
     // Cap nesting: depth >= 1 means we're already inside a quoted note,
     // so force compact preview to avoid squashed action bars
     val effectiveActions = if (quoteDepth >= 1) null else noteActions
+    val publicHashtagClick = (onHashtagClick ?: noteActions?.onHashtagClick).takeUnless { eventRepo.isPrivate(eventId) }
     // The explicit parameter wins. `NoteActions.onNoteClick` is non-nullable with
     // a no-op default, so "nobody wired it" and "wired to do nothing" look
     // identical to `?:` — putting it first let the default swallow the tap and
@@ -1468,6 +1475,7 @@ fun QuotedNote(
                     onPin = { effectiveActions.onPin(eventId) },
                     onQuotedNoteClick = effectiveNoteClick,
                     noteActions = effectiveActions,
+                    onHashtagClick = publicHashtagClick,
                     reactionEmojiUrls = reactionEmojiUrls,
                     resolvedEmojis = effectiveActions.resolvedEmojisProvider(),
                     unicodeEmojis = effectiveActions.unicodeEmojisProvider(),
@@ -1509,6 +1517,7 @@ fun QuotedNote(
                     onPin = { effectiveActions.onPin(eventId) },
                     onQuotedNoteClick = effectiveNoteClick,
                     noteActions = effectiveActions,
+                    onHashtagClick = publicHashtagClick,
                     pollVoteCounts = pollVoteCounts,
                     pollTotalVotes = pollTotalVotes,
                     userPollVotes = userPollVotes,
@@ -1598,7 +1607,7 @@ fun QuotedNote(
                     color = MaterialTheme.colorScheme.onSurface,
                     eventRepo = eventRepo,
                     imetaMap = parseImetaTags(event.tags),
-                    onHashtagClick = noteActions?.onHashtagClick
+                    onHashtagClick = publicHashtagClick
                 )
             }
         }
@@ -1645,7 +1654,8 @@ private fun QuotedAddressableNote(
     onProfileClick: ((String) -> Unit)?,
     noteActions: NoteActions?,
     quoteDepth: Int = 0,
-    style: TextStyle
+    style: TextStyle,
+    onHashtagClick: ((String) -> Unit)? = null
 ) {
     val event = rememberAddressableEvent(eventRepo, kind, author, dTag)
 
@@ -1661,6 +1671,7 @@ private fun QuotedAddressableNote(
             eventRepo = eventRepo,
             onNoteClick = onNoteClick,
             noteActions = noteActions,
+            onHashtagClick = onHashtagClick,
             quoteDepth = quoteDepth
         )
     } else {

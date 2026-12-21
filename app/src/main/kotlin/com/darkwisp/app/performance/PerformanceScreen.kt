@@ -80,7 +80,7 @@ internal fun PerformanceScreen(back: () -> Unit, images: () -> Unit, relayHealth
         })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp).padding(bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            .padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.selectableGroup()) {
                 listOf(R.string.image_smart, R.string.perf_save, R.string.perf_fast).forEachIndexed { i, label ->
                     val value = Mode.entries[i]

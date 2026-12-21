@@ -12,11 +12,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -36,7 +43,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -982,22 +988,23 @@ fun WispNavHost(
         atelierDrawerOpen = false
     }
     BackHandler(enabled = atelierDrawerOpen) { atelierDrawerOpen = false }
+    val imeVisible = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+    var measuredChromeHeight by remember { mutableStateOf(0) }
+    LaunchedEffect(imeVisible) { if (imeVisible) atelierDrawerOpen = false }
     Box(Modifier.fillMaxSize()) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            // Zero-height Scaffold slot: the real bottom chrome is placed over the
-            // destination so scrolling content remains visible through its translucent surface.
+            // Reserve the measured chrome height, including the real Android navigation inset.
+            // Children consume it once; no destination can be behind the floating capsule.
             Column(
-                modifier = Modifier.layout { measurable, constraints ->
-                    val placeable = measurable.measure(constraints)
-                    layout(0, 0) {
-                        placeable.place(0, -placeable.height)
-                    }
-                }
+                modifier = Modifier.onSizeChanged { measuredChromeHeight = it.height }.then(
+                    if (isAppRoute) Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                    else Modifier
+                )
             ) {
-                FloatingAudioPlayer()
-                AnimatedVisibility(visible = showBottomBar && (currentRoute != Routes.FEED || feedChromeVisible)) {
+                if (!imeVisible) FloatingAudioPlayer()
+                AnimatedVisibility(visible = shouldShowFloatingNavigation(showBottomBar, currentRoute == Routes.FEED, feedChromeVisible, imeVisible)) {
                     WispBottomBar(
                         currentRoute = currentRoute,
                         hasUnreadHome = newNoteCount > 0,
@@ -1032,9 +1039,9 @@ fun WispNavHost(
                 }
             }
         }
-    ) { _ ->
+    ) { chromePadding ->
 
-    // Destinations now occupy the full viewport beneath the floating bottom chrome.
+    // The destination receives the actual measured bottom slot, animated with its visibility.
     val broadcastState by feedViewModel.relayPool.broadcastState.collectAsState()
     val powStatus by feedViewModel.powManager.status.collectAsState()
     var pipFullScreenVideoUrl by remember { mutableStateOf<String?>(null) }
@@ -1042,9 +1049,9 @@ fun WispNavHost(
     var pipFullScreenPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
     var pipFullScreenAspectRatio by remember { mutableStateOf(16f / 9f) }
 
-    // Every destination draws edge-to-edge beneath the same floating translucent bar.
-    // Screen-level scroll and composer insets remain responsible for keeping controls reachable.
-    Box(modifier = Modifier.fillMaxSize()) {
+    // Consume the already reserved inset so nested Scaffold/IME padding cannot double it.
+    val bottomSpace = PaddingValues(bottom = chromePadding.calculateBottomPadding())
+    Box(modifier = Modifier.fillMaxSize().padding(bottomSpace).consumeWindowInsets(bottomSpace)) {
     NavHost(
         navController = navController,
         startDestination = startDestination,
@@ -1165,6 +1172,7 @@ fun WispNavHost(
         }) {
             val storyShareDmViewModel: DmConversationViewModel = viewModel()
             FeedScreen(
+                onPresenceMessage = { pubkey -> navController.navigate("dm/$pubkey") },
                 viewModel = feedViewModel,
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
@@ -4472,6 +4480,7 @@ fun WispNavHost(
             }
 
             BookmarksScreen(
+                onHashtagClick = openHashtag,
                 bookmarkedIds = bookmarkedIds,
                 eventRepo = feedViewModel.eventRepo,
                 userPubkey = feedViewModel.getUserPubkey(),
@@ -4522,6 +4531,7 @@ fun WispNavHost(
             }
 
             BookmarkSetScreen(
+                onHashtagClick = openHashtag,
                 bookmarkSet = bookmarkSet,
                 eventRepo = feedViewModel.eventRepo,
                 userPubkey = feedViewModel.getUserPubkey(),
@@ -4798,6 +4808,7 @@ fun WispNavHost(
 
             NotificationsScreen(
                 viewModel = notificationsViewModel,
+                onHashtagClick = openHashtag,
                 scrollToTopTrigger = scrollToTopTrigger,
                 userPubkey = feedViewModel.getUserPubkey(),
                 notifSoundEnabled = notifSoundEnabled,
@@ -5024,7 +5035,7 @@ fun WispNavHost(
         },
         modifier = Modifier
             .align(Alignment.BottomEnd)
-            .padding(end = 12.dp, bottom = 72.dp)
+            .padding(end = 12.dp, bottom = 12.dp)
     )
 
     if (pipFullScreenVideoUrl != null) {
@@ -5088,11 +5099,11 @@ fun WispNavHost(
         val navInset = androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(density)
         val topInset = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(density)
         val drawerHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp -
-            with(density) { (navInset + topInset).toDp() } - 100.dp).coerceAtLeast(160.dp)
+            with(density) { (maxOf(navInset, measuredChromeHeight) + topInset).toDp() } - 24.dp).coerceAtLeast(160.dp)
         androidx.compose.ui.window.Popup(
             alignment = if (drawerOnRight) Alignment.BottomEnd else Alignment.BottomStart,
             offset = androidx.compose.ui.unit.IntOffset(with(density) { (if (drawerOnRight) -12.dp else 12.dp).roundToPx() },
-                -navInset - with(density) { 76.dp.roundToPx() }),
+                -maxOf(navInset, measuredChromeHeight)),
             onDismissRequest = { atelierDrawerOpen = false },
             properties = androidx.compose.ui.window.PopupProperties(focusable = true)
         ) {

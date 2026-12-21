@@ -162,6 +162,7 @@ fun NotificationsScreen(
     onToggleNotifSound: () -> Unit = {},
     onBack: () -> Unit = {},
     onNoteClick: (String) -> Unit,
+    onHashtagClick: ((String) -> Unit)? = null,
     onProfileClick: (String) -> Unit,
     onRefresh: () -> Unit = {},
     onSendReply: (NostrEvent, String) -> Unit = { _, _ -> },
@@ -289,6 +290,7 @@ fun NotificationsScreen(
             onMarketplaceListingClick = onMarketplaceListingClick,
             isFollowing = { viewModel.isFollowing(it) },
             onNoteClick = onNoteClick,
+            onHashtagClick = onHashtagClick,
             onProfileClick = onProfileClick,
             onReply = onReply,
             onReact = onReact,
@@ -449,7 +451,7 @@ fun NotificationsScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 112.dp)
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)
             ) {
                 item(key = "summary_24h", contentType = "summary") {
                     DailySummaryBar(
@@ -1618,6 +1620,7 @@ private fun ReplyExpansion(
                 eventRepo = postCardParams?.eventRepo,
                 onProfileClick = onProfileClick,
                 onNoteClick = postCardParams?.onNoteClick ?: {},
+                onHashtagClick = postCardParams?.onHashtagClick.takeUnless { item.isPrivateReply || replyEvent?.let { eventRepo?.isPrivate(it.id) } == true },
                 resolvedEmojis = resolvedEmojis
             )
         }
@@ -1800,9 +1803,10 @@ private fun ReferencedNotePostCard(
             onQuotedNoteClick = params.onNoteClick,
             noteActions = run {
                 val p = params
-                if (p.onPayInvoice != null || p.onGroupRoom != null || p.fetchGroupPreview != null || p.onAddEmojiSet != null || p.onOpenEmojiLibrary != null || p.onMarketplaceListingClick != null) {
+                if (p.onHashtagClick != null || p.onPayInvoice != null || p.onGroupRoom != null || p.fetchGroupPreview != null || p.onAddEmojiSet != null || p.onOpenEmojiLibrary != null || p.onMarketplaceListingClick != null) {
                     com.darkwisp.app.ui.component.NoteActions(
                         onMarketplaceListingClick = p.onMarketplaceListingClick,
+                        onHashtagClick = p.onHashtagClick.takeUnless { eventRepo.isPrivate(event.id) },
                         onPayInvoice = p.onPayInvoice,
                         onGroupRoom = p.onGroupRoom,
                         fetchGroupPreview = p.fetchGroupPreview,
@@ -1893,9 +1897,10 @@ private fun ReferencedNotePostCard(
             onZapPollVote = { idx -> params.onZapPollVote(event.id, idx) },
             noteActions = run {
                 val p = params
-                if (p.onPayInvoice != null || p.onGroupRoom != null || p.fetchGroupPreview != null || p.onAddEmojiSet != null || p.onOpenEmojiLibrary != null || p.onMarketplaceListingClick != null) {
+                if (p.onHashtagClick != null || p.onPayInvoice != null || p.onGroupRoom != null || p.fetchGroupPreview != null || p.onAddEmojiSet != null || p.onOpenEmojiLibrary != null || p.onMarketplaceListingClick != null) {
                     com.darkwisp.app.ui.component.NoteActions(
                         onMarketplaceListingClick = p.onMarketplaceListingClick,
+                        onHashtagClick = p.onHashtagClick.takeUnless { eventRepo.isPrivate(event.id) },
                         onPayInvoice = p.onPayInvoice,
                         onGroupRoom = p.onGroupRoom,
                         fetchGroupPreview = p.fetchGroupPreview,
@@ -1931,6 +1936,7 @@ private data class NotifPostCardParams(
     val onOpenEmojiLibrary: (() -> Unit)? = null,
     val isFollowing: (String) -> Boolean,
     val onNoteClick: (String) -> Unit,
+    val onHashtagClick: ((String) -> Unit)? = null,
     val onProfileClick: (String) -> Unit,
     val onReply: (NostrEvent) -> Unit,
     val onReact: (NostrEvent, String) -> Unit,
@@ -2002,6 +2008,7 @@ private fun SentNoteCard(
     eventRepo: EventRepository? = null,
     onProfileClick: (String) -> Unit = {},
     onNoteClick: (String) -> Unit = {},
+    onHashtagClick: ((String) -> Unit)? = null,
     resolvedEmojis: Map<String, String> = emptyMap()
 ) {
     val displayName = profile?.displayString ?: "You"
@@ -2037,7 +2044,8 @@ private fun SentNoteCard(
             emojiMap = resolvedEmojis,
             eventRepo = eventRepo,
             onProfileClick = onProfileClick,
-            onNoteClick = onNoteClick
+            onNoteClick = onNoteClick,
+            onHashtagClick = onHashtagClick
         )
     }
 }

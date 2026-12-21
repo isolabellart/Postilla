@@ -456,7 +456,7 @@ fun MarketplaceScreen(
             )
         },
         floatingActionButton = {
-            if (canCreateListing) FloatingActionButton(onClick = onCreateListing, modifier = Modifier.padding(bottom = 88.dp)) {
+            if (canCreateListing) FloatingActionButton(onClick = onCreateListing, modifier = Modifier.padding(bottom = 0.dp)) {
                 Icon(Icons.Default.Add, contentDescription = stringResource(R.string.marketplace_new))
             }
         }
@@ -477,7 +477,7 @@ fun MarketplaceScreen(
                         )
                     } else Modifier
                 ),
-            contentPadding = PaddingValues(bottom = 112.dp)
+            contentPadding = PaddingValues(bottom = 16.dp)
         ) {
             if (sellerPubkey != null) {
                 item(key = "storefront-header") {
@@ -1715,7 +1715,7 @@ fun MarketplaceDetailScreen(
             modifier = Modifier.fillMaxSize().padding(padding).clip(RoundedCornerShape(0.dp))
         ) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp).imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(bottom = 112.dp),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp).imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (event.pubkey != userPubkey) {

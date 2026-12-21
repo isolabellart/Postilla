@@ -171,27 +171,21 @@ class InterfacePreferences(context: Context) {
     fun setZapBoltIcon(enabled: Boolean) = prefs.edit().putBoolean("zap_bolt_icon", enabled).apply()
 
     /** Preserve the previous home-strip selection when upgrading older installs. */
-    fun isStoriesHidden(): Boolean = prefs.getBoolean(
-        KEY_STORIES_HIDDEN,
-        getHomeMediaStripMode() != HomeMediaStripMode.STORIES
+    fun isStoriesHidden(): Boolean = homeMediaVisibility().storiesHidden
+
+    fun setStoriesHidden(hidden: Boolean) =
+        prefs.edit().putBoolean(KEY_STORIES_HIDDEN, hidden).apply()
+
+    fun isLiveStreamsHidden(): Boolean = homeMediaVisibility().liveHidden
+
+    private fun homeMediaVisibility() = resolveHomeMediaVisibility(
+        getHomeMediaStripMode(),
+        prefs.getBoolean(KEY_STORIES_HIDDEN, false).takeIf { prefs.contains(KEY_STORIES_HIDDEN) },
+        prefs.getBoolean(KEY_LIVE_STREAMS_HIDDEN, false).takeIf { prefs.contains(KEY_LIVE_STREAMS_HIDDEN) }
     )
 
-    fun setStoriesHidden(hidden: Boolean) {
-        val edit = prefs.edit().putBoolean(KEY_STORIES_HIDDEN, hidden)
-        if (!hidden) edit.putBoolean(KEY_LIVE_STREAMS_HIDDEN, true)
-        edit.apply()
-    }
-
-    fun isLiveStreamsHidden(): Boolean = prefs.getBoolean(
-        KEY_LIVE_STREAMS_HIDDEN,
-        getHomeMediaStripMode() != HomeMediaStripMode.LIVE_STREAMS
-    )
-
-    fun setLiveStreamsHidden(hidden: Boolean) {
-        val edit = prefs.edit().putBoolean(KEY_LIVE_STREAMS_HIDDEN, hidden)
-        if (!hidden) edit.putBoolean(KEY_STORIES_HIDDEN, true)
-        edit.apply()
-    }
+    fun setLiveStreamsHidden(hidden: Boolean) =
+        prefs.edit().putBoolean(KEY_LIVE_STREAMS_HIDDEN, hidden).apply()
 
     /** Missing preference means Stories: show the feature on first upgrade. */
     fun getHomeMediaStripMode(): HomeMediaStripMode =
@@ -336,3 +330,9 @@ class InterfacePreferences(context: Context) {
         _legacyDmEnabled.value = true
     }
 }
+
+internal data class HomeMediaVisibility(val storiesHidden: Boolean, val liveHidden: Boolean)
+
+internal fun resolveHomeMediaVisibility(legacy: InterfacePreferences.HomeMediaStripMode, storiesHidden: Boolean?, liveHidden: Boolean?) =
+    HomeMediaVisibility(storiesHidden ?: (legacy != InterfacePreferences.HomeMediaStripMode.STORIES),
+        liveHidden ?: (legacy != InterfacePreferences.HomeMediaStripMode.LIVE_STREAMS))

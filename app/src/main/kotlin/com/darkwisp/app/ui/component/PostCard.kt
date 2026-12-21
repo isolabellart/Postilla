@@ -193,8 +193,13 @@ fun PostCard(
     onTranslate: () -> Unit = {},
     quoteDepth: Int = 0,
     modifier: Modifier = Modifier,
-    showDivider: Boolean = true
+    showDivider: Boolean = true,
+    onHashtagClick: ((String) -> Unit)? = null
 ) {
+    val privateHashtags = isPrivate || eventRepo?.isPrivate(event.id) == true
+    val contentActions = remember(noteActions, privateHashtags) {
+        if (privateHashtags) noteActions?.copy(onHashtagClick = null) else noteActions
+    }
     val displayName = remember(event.pubkey, profile?.displayString) {
         profile?.displayString
             ?: event.pubkey.take(8) + "..." + event.pubkey.takeLast(4)
@@ -839,7 +844,8 @@ fun PostCard(
                     eventRepo = eventRepo,
                     onProfileClick = onNavigateToProfile,
                     onNoteClick = onQuotedNoteClick,
-                    noteActions = noteActions,
+                    noteActions = contentActions,
+                    onHashtagClick = onHashtagClick.takeUnless { privateHashtags },
                     authorPubkey = event.pubkey,
                     quoteDepth = quoteDepth
                 )
@@ -874,7 +880,8 @@ fun PostCard(
                             eventRepo = eventRepo,
                             onProfileClick = onNavigateToProfile,
                             onNoteClick = onQuotedNoteClick,
-                            noteActions = noteActions,
+                            noteActions = contentActions,
+                    onHashtagClick = onHashtagClick.takeUnless { privateHashtags },
                             quoteDepth = quoteDepth
                         )
                     }

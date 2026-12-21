@@ -1658,4 +1658,6 @@
     <string name="search_retry_request">Réessayer</string>
     <string name="search_no_confirmed_results">Aucun résultat confirmé</string>
     <string name="forma_filter_links">Liens</string>
+    <string name="relay_status_connecting">Connexion…</string>
+    <string name="relay_eose_explanation">EOSE : temps de réponse observé pour une requête du fil, pas le RTT réseau.</string>
 </resources>

@@ -149,7 +149,7 @@ fun BlossomServersScreen(
                 .padding(padding)
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 112.dp)
+                .padding(bottom = 16.dp)
         ) {
             Spacer(Modifier.height(16.dp))
 

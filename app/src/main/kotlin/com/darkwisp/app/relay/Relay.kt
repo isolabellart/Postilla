@@ -72,6 +72,7 @@ class Relay(
         fun createClient(): OkHttpClient = HttpClientFactory.createRelayClient()
     }
 
+    internal val publicFeedTiming = PassiveRelayTiming()
     private val sendLock = Any()
     private val opening = com.darkwisp.app.performance.OpeningRequests()
     private val reconnects = java.util.concurrent.atomic.AtomicInteger()
@@ -98,6 +99,8 @@ class Relay(
     /** Optional hooks for byte-level tracking (set by RelayPool). */
     var onBytesReceived: ((url: String, size: Int) -> Unit)? = null
     var onBytesSent: ((url: String, size: Int) -> Unit)? = null
+    internal var onConnectionAttemptChanged: (() -> Unit)? = null
+    internal val isConnecting: Boolean get() = !isConnected && (connectTaskPending || webSocket != null)
 
     fun connect() {
         val generation = synchronized(connectLock) {
@@ -106,6 +109,7 @@ class Relay(
             connectTaskPendingSince = System.currentTimeMillis()
             connectGeneration
         }
+        onConnectionAttemptChanged?.invoke()
         try {
             connectExecutor.execute {
                 try {
@@ -125,6 +129,7 @@ class Relay(
                             connectTaskPendingSince = 0L
                         }
                     }
+                    onConnectionAttemptChanged?.invoke()
                 }
             }
         } catch (e: Exception) {
@@ -139,6 +144,7 @@ class Relay(
             if (DiagnosticLogger.isEnabled) {
                 DiagnosticLogger.log("CONNECT_QUEUE_FAILURE", "relay=${config.url} error=${e.javaClass.simpleName}: ${e.message} current=$stillCurrent")
             }
+            onConnectionAttemptChanged?.invoke()
             if (stillCurrent) reconnect()
         }
     }
@@ -210,7 +216,7 @@ class Relay(
                         if (generation != connectGeneration || this@Relay.webSocket !== webSocket) {
                             false
                         } else {
-                            synchronized(sendLock) { opening.opened() }
+                            synchronized(sendLock) { opening.opened(); publicFeedTiming.reset() }
                             reconnects.set(0)
                             isConnected = true
                             true
@@ -317,7 +323,9 @@ class Relay(
         synchronized(sendLock) {
             register()
             if (!isConnected) return@synchronized false
+            publicFeedTiming.begin(id, android.os.SystemClock.elapsedRealtime())
             val ok = webSocket?.send(message) == true
+            if (!ok) publicFeedTiming.failed(id)
             if (ok) {
                 onBytesSent?.invoke(config.url, message.length)
                 opening.recorded(id, message)
@@ -333,9 +341,12 @@ class Relay(
             if (requests[id] != frame) continue
             if (!opening.needsReplay(id, frame)) {
                 PerformanceStats.coalesced()
-            } else if (socket.send(frame)) {
-                onBytesSent?.invoke(config.url, frame.length)
-                PerformanceStats.request()
+            } else {
+                publicFeedTiming.begin(id, android.os.SystemClock.elapsedRealtime())
+                if (socket.send(frame)) {
+                    onBytesSent?.invoke(config.url, frame.length)
+                    PerformanceStats.request()
+                } else publicFeedTiming.failed(id)
             }
         }
         opening.finished()

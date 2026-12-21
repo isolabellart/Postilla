@@ -141,7 +141,7 @@ fun ListsHubScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showCreateDialog = true },
-                modifier = Modifier.padding(bottom = 88.dp),
+                modifier = Modifier.padding(bottom = 0.dp),
                 containerColor = MaterialTheme.colorScheme.primary
             ) {
                 Icon(Icons.Default.Add, contentDescription = stringResource(R.string.btn_create))
@@ -152,7 +152,7 @@ fun ListsHubScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 112.dp)
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)
         ) {
             // People Lists section
             item {
