@@ -27,3 +27,6 @@ Propria Story e creazione allineate alla tile 48dp con avatar/plus, profili aggi
 
 ## F2.6.8–9 — regression tests and quality gate safeguards
 Aggiunti 13 test mirati: preferenze quattro combinazioni e compatibilità legacy, IME/auto-hide, policy prestazioni, misure EOSE, token hashtag Unicode/URL. Quote/footnote e URL maiuscole propagano correttamente ricerca. Pannello non avvia feed su relay privati non configurati per lettura pubblica. Nessun test eseguito localmente; gate GitHub Actions e collaudo fisico da eseguire.
+
+## Preview 2.0.51 (254) — signed candidate for F2.6 gate
+Numerazione riverificata: nessuna ref staging/2.0.51 o tag v2.0.51 esistente; ultima release pubblica v2.0.42. Solo incremento versione/build, package e firma invariati. Avviare staging CI e CodeQL; bloccante collaudo UI fisico gesture e 3 pulsanti, senza merge/pubblicazione.
