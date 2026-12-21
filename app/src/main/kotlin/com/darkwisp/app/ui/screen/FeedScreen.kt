@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
@@ -216,6 +217,7 @@ fun FeedScreen(
     onRelays: () -> Unit,
     onProfileEdit: () -> Unit = {},
     onProfileClick: (String) -> Unit = {},
+    onPresenceMessage: ((String) -> Unit)? = null,
     onMyStorefront: () -> Unit = {},
     onMarketplaceWatchlist: () -> Unit = {},
     onCommunities: () -> Unit = {},
@@ -309,7 +311,8 @@ fun FeedScreen(
     // specific event/author), NOT here — collecting global counters at screen level
     // recomposes every visible card on every reaction, zap, or profile event.
     val followList by viewModel.contactRepo.followList.collectAsState()
-    val connectedCount by viewModel.relayPool.connectedCount.collectAsState()
+    val relayDisplay by viewModel.relayPool.relayDisplay.collectAsState()
+    val connectedCount = remember(relayDisplay) { relayDisplay.count { it.connected } }
     val liveNowStreams by viewModel.liveNowStreams.collectAsState()
     val storyGroups by viewModel.storyGroups.collectAsState()
     val latestStoryEventIds by rememberUpdatedState(
@@ -906,8 +909,12 @@ fun FeedScreen(
                             },
                             modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(Icons.Outlined.Person, contentDescription = stringResource(R.string.online_in_network, onlinePubkeys.size),
-                                tint = if (showOnlineSheet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Icon(Icons.Outlined.Person, modifier = Modifier.size(24.dp), contentDescription = stringResource(R.string.online_in_network, onlinePubkeys.size),
+                                    tint = if (showOnlineSheet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(if (onlinePubkeys.size > 99) "99+" else onlinePubkeys.size.toString(), color = MaterialTheme.colorScheme.primary,
+                                    fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1)
+                            }
                         }
                         IconButton(
                             onClick = {
@@ -916,8 +923,12 @@ fun FeedScreen(
                             },
                             modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(Icons.Outlined.Hub, contentDescription = stringResource(R.string.relay_count_format, connectedCount),
-                                tint = if (showRelayDropdown) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Icon(Icons.Outlined.Hub, modifier = Modifier.size(24.dp), contentDescription = stringResource(R.string.relay_count_format, connectedCount),
+                                    tint = if (showRelayDropdown) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(if (connectedCount > 99) "99+" else connectedCount.toString(), color = MaterialTheme.colorScheme.primary,
+                                    fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1)
+                            }
                         }
                         FormaIconButton(
                             onClick = { showOnlineSheet = false; showRelayDropdown = false; onSearch() },
@@ -945,14 +956,20 @@ fun FeedScreen(
                                         pubkeys.forEach { pubkey ->
                                             val version by remember(pubkey) { viewModel.eventRepo.profileVersionFor(pubkey) }.collectAsState(initial = 0)
                                             val person = remember(pubkey, version) { viewModel.eventRepo.getProfileData(pubkey) }
-                                            Column(
-                                                Modifier.width(72.dp).clickable { showOnlineSheet = false; onProfileClick(pubkey) }
-                                                    .padding(3.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally
-                                            ) {
-                                                ProfilePicture(url = person?.picture, size = 42)
-                                                Text(person?.displayString ?: pubkey.take(8), maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                                            Row(Modifier.width(116.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Column(
+                                                    Modifier.weight(1f).clickable { showOnlineSheet = false; onProfileClick(pubkey) }.padding(3.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                ) {
+                                                    ProfilePicture(url = person?.picture, size = 42)
+                                                    Text(person?.displayString ?: pubkey.take(8), maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                                                }
+                                                if (onPresenceMessage != null && pubkey != viewModel.getUserPubkey()) {
+                                                    IconButton(onClick = { showOnlineSheet = false; onPresenceMessage(pubkey) }, modifier = Modifier.size(48.dp)) {
+                                                        Icon(Icons.Outlined.Forum, contentDescription = stringResource(R.string.nav_messages), modifier = Modifier.size(24.dp))
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -964,8 +981,7 @@ fun FeedScreen(
                         val context = LocalContext.current
                         val maxPanelHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp / 2 - 48).coerceAtLeast(96).dp
                         var expandedRelay by remember { mutableStateOf<String?>(null) }
-                        val connected = remember(connectedCount) { viewModel.relayPool.getAllConnectedUrls().toSet() }
-                        val relayUrls = remember(connectedCount, connected) { (viewModel.relayPool.getRelayUrls() + connected).distinct().sorted() }
+                        val relayRows = relayDisplay
                         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(stringResource(R.string.drawer_relays), modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
@@ -974,8 +990,9 @@ fun FeedScreen(
                                 }
                             }
                             LazyColumn(Modifier.heightIn(max = maxPanelHeight)) {
-                                items(relayUrls, key = { it }) { url ->
-                                    val isConnected = url in connected
+                                items(relayRows, key = { it.url }) { relay ->
+                                    val url = relay.url
+                                    val isConnected = relay.connected
                                     Row(Modifier.fillMaxWidth().clickable { expandedRelay = if (expandedRelay == url) null else url }
                                         .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Box(Modifier.size(8.dp).background(
@@ -985,8 +1002,12 @@ fun FeedScreen(
                                         Text(url.removePrefix("wss://").removePrefix("ws://").removeSuffix("/"),
                                             modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.bodyMedium)
-                                        Text(stringResource(if (isConnected) R.string.tab_connected else R.string.postilla_source_disconnected),
-                                            style = MaterialTheme.typography.labelSmall)
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(stringResource(if (isConnected) R.string.tab_connected else R.string.postilla_source_disconnected),
+                                                style = MaterialTheme.typography.labelSmall)
+                                            if (isConnected) Text(relay.eoseMillis?.let { "EOSE $it ms" } ?: "EOSE —",
+                                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                     if (expandedRelay == url) {
                                         Text(url, style = MaterialTheme.typography.bodySmall)

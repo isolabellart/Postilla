@@ -1168,6 +1168,7 @@ fun WispNavHost(
         }) {
             val storyShareDmViewModel: DmConversationViewModel = viewModel()
             FeedScreen(
+                onPresenceMessage = { pubkey -> navController.navigate("dm/$pubkey") },
                 viewModel = feedViewModel,
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,

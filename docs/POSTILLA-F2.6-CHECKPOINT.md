@@ -12,3 +12,6 @@ Rimosso accoppiamento dai due setter e dai due toggle. Le preferenze esplicite e
 
 ## F2.6.9 — reserve measured floating chrome and system insets
 Root cause: Scaffold bottom slot reported layout(0,0), content ignored padding, editor relied on 88dp. Replaced with measured slot, actual system bottom WindowInsets, consumeWindowInsets for destinations; capsule hidden with IME; fixed offsets removed/reduced across 16 audited public app screens. Fullscreen video/status remain within safe viewport. Gesture/3-button, font scale, keyboard, scrolling, modal, and real-device interaction must still be verified; no claim of manual gate passed.
+
+## F2.6.3–5 — measured relay snapshot, compact counters and direct chat
+Contatori da snapshot effettivi e deduplicati, stesso elenco relay, limite visivo 99+ con semantica completa. Accesso DM nel pannello presenza tramite route esistente, niente protocollo nuovo. Misura EOSE passiva per feed pubblico su singolo socket, un campione/30s, non RTT, nessun ping/REQ aggiuntivo; disconnessione nasconde valore, reconnect reset. Stato collegato/scollegato reale; fase connecting non dedotta da assenza dati. Test e UI da validare.
