@@ -177,17 +177,21 @@ fun WispDrawerContent(
     isWatchOnly: Boolean = false,
     settingsExpanded: Boolean = false,
     onSettingsExpandedChange: (Boolean) -> Unit = {},
+    onMediaCenter: () -> Unit = {},
+    onLivingMark: () -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     val uriHandler = LocalUriHandler.current
-    ModalDrawerSheet(
-        drawerContainerColor = MaterialTheme.colorScheme.surface,
-        windowInsets = androidx.compose.foundation.layout.WindowInsets(0)
+    Surface(
+        modifier = modifier,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.FloatingSurfaceAlpha),
+        shape = RoundedCornerShape(24.dp),
+        shadowElevation = 10.dp
     ) {
         val scrollState = rememberScrollState()
         val scope = rememberCoroutineScope()
         Column(modifier = Modifier
             .fillMaxHeight()
-            .statusBarsPadding()
             .verticalScroll(scrollState)
         ) {
         var showProfileQr by remember { mutableStateOf(false) }
@@ -244,60 +248,6 @@ fun WispDrawerContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
-                if (onlineCount > 0) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                    onClick = onOnlineClick,
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Outlined.Person,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = WispThemeColors.repostColor
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            onlineCount.toString(),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                }
-                Box {
-                    Surface(
-                        onClick = onConnectedRelaysClick,
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Outlined.Hub,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = if (connectedRelayCount > 0) WispThemeColors.repostColor
-                                    else Color(0xFFF08A32)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                connectedRelayCount.toString(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    connectedRelayMenu()
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 IconButton(onClick = onToggleTheme) {
@@ -633,6 +583,20 @@ fun WispDrawerContent(
             label = { Text(stringResource(R.string.drawer_drafts)) },
             selected = false,
             onClick = onDrafts,
+            modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)
+        )
+        NavigationDrawerItem(
+            icon = { PostillaDrawerIcon(Icons.Outlined.Cloud) },
+            label = { Text(stringResource(R.string.blossom_media_center_title)) },
+            selected = false,
+            onClick = onMediaCenter,
+            modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)
+        )
+        NavigationDrawerItem(
+            icon = { PostillaDrawerIcon(Icons.Outlined.TrackChanges) },
+            label = { Text(stringResource(R.string.living_mark_title)) },
+            selected = false,
+            onClick = onLivingMark,
             modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)
         )
         NavigationDrawerItem(

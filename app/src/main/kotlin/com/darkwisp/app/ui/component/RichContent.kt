@@ -1597,7 +1597,8 @@ fun QuotedNote(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     eventRepo = eventRepo,
-                    imetaMap = parseImetaTags(event.tags)
+                    imetaMap = parseImetaTags(event.tags),
+                    onHashtagClick = noteActions?.onHashtagClick
                 )
             }
         }

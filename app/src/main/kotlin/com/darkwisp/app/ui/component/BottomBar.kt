@@ -1,6 +1,12 @@
 package com.darkwisp.app.ui.component
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -15,6 +21,14 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.CurrencyBitcoin
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.filled.ArrowDropUp
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import com.darkwisp.app.viewmodel.FeedContentFilter
 import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.padding
@@ -64,7 +78,12 @@ fun WispBottomBar(
     isReplyAnimating: Boolean = false,
     notifSoundEnabled: Boolean = true,
     hiddenTabs: Set<BottomTab> = emptySet(),
-    onTabSelected: (BottomTab) -> Unit
+    onTabSelected: (BottomTab) -> Unit,
+    avatarUrl: String? = null,
+    selectedFilter: FeedContentFilter = FeedContentFilter.ALL,
+    allowSectionFilters: Boolean = true,
+    onFilterSelected: (FeedContentFilter) -> Unit = {},
+    onAvatarClick: () -> Unit = {}
 ) {
     val capsuleShape = RoundedCornerShape(50)
     NavigationBar(
@@ -88,10 +107,10 @@ fun WispBottomBar(
         windowInsets = WindowInsets(0)
     ) {
         BottomTab.entries.forEach { tab ->
-            if (tab in hiddenTabs) return@forEach
+            if (tab == BottomTab.WALLET || tab in hiddenTabs) return@forEach
             val selected = currentRoute == tab.route
             val hasUnread = when (tab) {
-                BottomTab.HOME -> hasUnreadHome
+                BottomTab.HOME -> hasUnreadHome && currentRoute != Routes.FEED
                 BottomTab.WALLET -> false
                 BottomTab.MARKETPLACE -> false
                 BottomTab.MESSAGES -> hasUnreadMessages
@@ -102,13 +121,8 @@ fun WispBottomBar(
                 selected = selected,
                 // Reuse the bar's capsule geometry for the selected destination surface.
                 modifier = Modifier
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                    .clip(capsuleShape)
-                    .background(
-                        color = if (selected) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha)
-                        else Color.Transparent,
-                        shape = capsuleShape
-                    ),
+                    .padding(horizontal = 1.dp, vertical = 2.dp)
+                    .clip(capsuleShape),
                 onClick = { HapticHelper.blip(); onTabSelected(tab) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.primary,
@@ -117,14 +131,15 @@ fun WispBottomBar(
                     indicatorColor = Color.Transparent
                 ),
                 icon = {
-                    val useBolt = com.darkwisp.app.ui.util.useBoltIcon()
                     Box(
-                        modifier = Modifier.requiredSize(24.dp),
+                        modifier = Modifier.requiredSize(40.dp).background(
+                            if (selected) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha) else Color.Transparent,
+                            CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         val zapTint = if (selected) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant
-                        if (tab == BottomTab.NOTIFICATIONS && isZapAnimating && useBolt) {
+                        if (tab == BottomTab.NOTIFICATIONS && isZapAnimating) {
                             Icon(
                                 painter = painterResource(R.drawable.forma_lightning),
                                 contentDescription = stringResource(tab.labelResId),
@@ -157,10 +172,18 @@ fun WispBottomBar(
                             }
                         }
                         if (hasUnread) {
+                            val pulse = remember { Animatable(1f) }
+                            LaunchedEffect(tab) {
+                                if (tab == BottomTab.NOTIFICATIONS) repeat(3) {
+                                    pulse.animateTo(0.45f, tween(180))
+                                    pulse.animateTo(1f, tween(180))
+                                }
+                            }
                             // Unread state is a small orange punctuation mark in Postilla.
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
+                                    .alpha(pulse.value)
                                     .align(Alignment.TopEnd)
                                     .offset(x = 2.dp, y = (-2).dp)
                                     .background(
@@ -203,5 +226,51 @@ fun WispBottomBar(
                 alwaysShowLabel = false
             )
         }
+
+        var filterOpen by remember { mutableStateOf(false) }
+        NavigationBarItem(
+            selected = selectedFilter != FeedContentFilter.ALL,
+            onClick = { HapticHelper.blip(); filterOpen = true },
+            colors = NavigationBarItemDefaults.colors(indicatorColor = Color.Transparent),
+            icon = {
+                Box {
+                    Icon(Icons.Default.ArrowDropUp, contentDescription = stringResource(R.string.tab_filters),
+                        modifier = Modifier.size(24.dp))
+                    PostillaDropdownMenu(expanded = filterOpen, onDismissRequest = { filterOpen = false }) {
+                        val filters = listOf(
+                            FeedContentFilter.ALL to R.string.tab_all,
+                            FeedContentFilter.ARTICLES_ONLY to R.string.tab_articles,
+                            FeedContentFilter.TEXT_ONLY to R.string.tab_text,
+                            FeedContentFilter.PHOTOS_ONLY to R.string.profile_gallery_photos,
+                            FeedContentFilter.VIDEOS_ONLY to R.string.media_category_videos,
+                            FeedContentFilter.AUDIO_ONLY to R.string.media_category_audio,
+                            FeedContentFilter.LINKS_ONLY to R.string.forma_filter_links,
+                            FeedContentFilter.GALLERY_ONLY to R.string.tab_gallery,
+                            FeedContentFilter.POLLS_ONLY to R.string.tab_polls,
+                            FeedContentFilter.MARKETPLACE_ONLY to R.string.tab_marketplace,
+                            FeedContentFilter.STORIES_ONLY to R.string.tab_stories,
+                            FeedContentFilter.LIVE_STREAMS_ONLY to R.string.tab_live
+                        )
+                        filters.filter { allowSectionFilters || it.first in setOf(FeedContentFilter.ALL, FeedContentFilter.TEXT_ONLY) }
+                            .forEach { (filter, label) ->
+                                DropdownMenuItem(text = { Text(stringResource(label), color =
+                                    if (selectedFilter == filter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) },
+                                    onClick = { filterOpen = false; onFilterSelected(filter) })
+                            }
+                    }
+                }
+            },
+            label = null, alwaysShowLabel = false
+        )
+        NavigationBarItem(
+            selected = false,
+            onClick = { HapticHelper.blip(); onAvatarClick() },
+            colors = NavigationBarItemDefaults.colors(indicatorColor = Color.Transparent),
+            icon = {
+                val description = stringResource(R.string.drawer_settings)
+                ProfilePicture(url = avatarUrl, size = 32, modifier = Modifier.semantics { contentDescription = description })
+            },
+            label = null, alwaysShowLabel = false
+        )
     }
 }

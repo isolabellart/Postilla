@@ -1657,4 +1657,5 @@
     <string name="search_partial_results">Suche unvollständig. Einige Quellen antworteten nicht; verfügbare Ergebnisse werden angezeigt.</string>
     <string name="search_retry_request">Erneut versuchen</string>
     <string name="search_no_confirmed_results">Keine bestätigten Ergebnisse</string>
+    <string name="forma_filter_links">Links</string>
 </resources>

@@ -1564,4 +1564,5 @@
     <string name="search_partial_results">Поиск не завершён. Некоторые источники не ответили; показаны доступные результаты.</string>
     <string name="search_retry_request">Повторить</string>
     <string name="search_no_confirmed_results">Нет подтверждённых результатов</string>
+    <string name="forma_filter_links">Ссылки</string>
 </resources>

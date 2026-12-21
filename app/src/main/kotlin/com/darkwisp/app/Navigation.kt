@@ -14,6 +14,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -316,6 +320,17 @@ fun WispNavHost(
     val isDarkTheme = appearance.isDark
     val onToggleTheme = { onSelectAppearance(appearance.next()) }
     val navController = rememberNavController()
+    val openHashtag: (String) -> Unit = remember(navController) {
+        { raw ->
+            val tag = normalizeHashtag(raw)
+            if (tag != null) {
+                val entry = navController.currentBackStackEntry
+                if (entry?.destination?.route != Routes.HASHTAG_FEED || entry?.arguments?.getString("tag") != tag) {
+                    navController.navigate(hashtagRoute(tag))
+                }
+            }
+        }
+    }
     val storyReferenceScope = rememberCoroutineScope()
     val authViewModel: AuthViewModel = viewModel()
     val feedViewModel: FeedViewModel = viewModel()
@@ -726,6 +741,16 @@ fun WispNavHost(
         navController.navigate(route) { launchSingleTop = true }
     }
 
+    var atelierDrawerOpen by remember { mutableStateOf(false) }
+    val bottomProfileKey = feedViewModel.getUserPubkey()
+    val bottomProfileVersion by remember(bottomProfileKey) {
+        bottomProfileKey?.let { feedViewModel.eventRepo.profileVersionFor(it) } ?: kotlinx.coroutines.flow.MutableStateFlow(0)
+    }.collectAsState(initial = 0)
+    val bottomAvatar = remember(bottomProfileKey, bottomProfileVersion) {
+        bottomProfileKey?.let { feedViewModel.eventRepo.getProfileData(it)?.picture }
+    }
+    val bottomFeedFilter by feedViewModel.feedContentFilter.collectAsState()
+    val bottomFeedType by feedViewModel.feedType.collectAsState()
     val newNoteCount by feedViewModel.newNoteCount.collectAsState()
     val hasUnreadDms by dmListViewModel.hasUnreadDms.collectAsState()
     val hasUnreadNotifications by notificationsViewModel.hasUnread.collectAsState()
@@ -734,7 +759,7 @@ fun WispNavHost(
     LaunchedEffect(Unit) {
         notificationsViewModel.zapReceived.collect {
             isZapAnimating = true
-            kotlinx.coroutines.delay(900)
+            kotlinx.coroutines.delay(1000)
             isZapAnimating = false
         }
     }
@@ -904,6 +929,42 @@ fun WispNavHost(
         )
     }
 
+    val performLogout: () -> Unit = {
+                    var hasRemaining = false
+                    feedViewModel.beginAccountSwitch(
+                        beforeKeySwap = {
+                            groupListViewModel.reset()
+                            walletViewModel.suspendForAccountSwitch()
+                            walletViewModel.nwcRepo.clearConnection()
+                            walletViewModel.sparkRepo.clearMnemonic()
+                            walletViewModel.walletModeRepo.setMode(com.darkwisp.app.repo.WalletMode.NONE)
+                        },
+                        swapKey = { hasRemaining = authViewModel.logOut() },
+                        clearPersisted = true
+                    ) {
+                    groupListInitKey++
+                    if (hasRemaining) {
+                        // logOut() already switched to the first remaining account
+                        feedViewModel.reloadForNewAccount()
+                        relayViewModel.reload()
+                        blossomServersViewModel.reload()
+                        composeViewModel.reloadBlossomRepo()
+                        walletViewModel.refreshState()
+                        // initRelays() triggered by LOADING composable LaunchedEffect
+                        navController.navigate(Routes.LOADING) {
+                            popUpTo(0) { inclusive = true }
+                        }
+                    } else {
+                        // Full logout — reset UI preferences and refresh in-memory theme state
+                        com.darkwisp.app.repo.InterfacePreferences(context).reset()
+                        onInterfaceChanged()
+                        navController.navigate(Routes.SPLASH) {
+                            popUpTo(0) { inclusive = true }
+                        }
+                    }
+                    }
+                }
+
     // On non-FEED app screens: pop the back stack, falling back to FEED if empty.
     // On FEED: let the system handle back (minimizes the app).
     val isAppRoute = currentRoute != null && currentRoute !in nonAppRoutes
@@ -917,6 +978,10 @@ fun WispNavHost(
         }
     }
 
+    LaunchedEffect(currentRoute, bottomProfileKey, accountSwitching) {
+        atelierDrawerOpen = false
+    }
+    BackHandler(enabled = atelierDrawerOpen) { atelierDrawerOpen = false }
     Box(Modifier.fillMaxSize()) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -942,6 +1007,16 @@ fun WispNavHost(
                         isReplyAnimating = isReplyAnimating,
                         notifSoundEnabled = notifSoundEnabled,
                         hiddenTabs = if (anonMode != null) setOf(BottomTab.WALLET) else emptySet(),
+                        avatarUrl = bottomAvatar,
+                        selectedFilter = bottomFeedFilter,
+                        allowSectionFilters = bottomFeedType != FeedType.WITH_REPLIES,
+                        onFilterSelected = { filter ->
+                            feedViewModel.setFeedContentFilter(filter)
+                            if (currentRoute != Routes.FEED && !navController.popBackStack(Routes.FEED, false)) {
+                                navController.navigate(Routes.FEED) { launchSingleTop = true }
+                            }
+                        },
+                        onAvatarClick = { atelierDrawerOpen = true },
                         onTabSelected = { tab ->
                             if (currentRoute == tab.route) {
                                 scrollToTopTrigger++
@@ -1192,41 +1267,7 @@ fun WispNavHost(
                 walletConfigured = walletViewModel.walletMode.collectAsState().value != com.darkwisp.app.repo.WalletMode.NONE,
                 walletBalanceMsats = (walletViewModel.walletState.collectAsState().value as? com.darkwisp.app.viewmodel.WalletState.Connected)?.balanceMsats,
                 onWalletRefresh = { walletViewModel.refreshState() },
-                onLogout = {
-                    var hasRemaining = false
-                    feedViewModel.beginAccountSwitch(
-                        beforeKeySwap = {
-                            groupListViewModel.reset()
-                            walletViewModel.suspendForAccountSwitch()
-                            walletViewModel.nwcRepo.clearConnection()
-                            walletViewModel.sparkRepo.clearMnemonic()
-                            walletViewModel.walletModeRepo.setMode(com.darkwisp.app.repo.WalletMode.NONE)
-                        },
-                        swapKey = { hasRemaining = authViewModel.logOut() },
-                        clearPersisted = true
-                    ) {
-                    groupListInitKey++
-                    if (hasRemaining) {
-                        // logOut() already switched to the first remaining account
-                        feedViewModel.reloadForNewAccount()
-                        relayViewModel.reload()
-                        blossomServersViewModel.reload()
-                        composeViewModel.reloadBlossomRepo()
-                        walletViewModel.refreshState()
-                        // initRelays() triggered by LOADING composable LaunchedEffect
-                        navController.navigate(Routes.LOADING) {
-                            popUpTo(0) { inclusive = true }
-                        }
-                    } else {
-                        // Full logout — reset UI preferences and refresh in-memory theme state
-                        com.darkwisp.app.repo.InterfacePreferences(context).reset()
-                        onInterfaceChanged()
-                        navController.navigate(Routes.SPLASH) {
-                            popUpTo(0) { inclusive = true }
-                        }
-                    }
-                    }
-                },
+                onLogout = performLogout,
                 onMediaServers = {
                     navController.navigate(Routes.BLOSSOM_SERVERS)
                 },
@@ -1279,9 +1320,7 @@ fun WispNavHost(
                 onRelayDetail = { url ->
                     navController.navigate("relay_detail/${java.net.URLEncoder.encode(url, "UTF-8")}")
                 },
-                onHashtagClick = { tag ->
-                    navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                },
+                onHashtagClick = openHashtag,
                 onViewSetFeed = { set ->
                     val encodedName = java.net.URLEncoder.encode(set.name, "UTF-8")
                     val encodedTags = java.net.URLEncoder.encode(set.hashtags.joinToString(","), "UTF-8")
@@ -2053,6 +2092,7 @@ fun WispNavHost(
             var showProfileEmojiLibrary by remember { mutableStateOf(false) }
             UserProfileScreen(
                 viewModel = userProfileViewModel,
+                onHashtagClick = openHashtag,
                 contactRepo = feedViewModel.contactRepo,
                 relayPool = feedViewModel.relayPool,
                 onBack = { navController.popBackStack() },
@@ -2390,9 +2430,7 @@ fun WispNavHost(
                 onToggleFollow = { pubkey ->
                     feedViewModel.toggleFollow(pubkey)
                 },
-                onHashtagClick = { tag ->
-                    navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                },
+                onHashtagClick = openHashtag,
                 onBlockUser = { pubkey ->
                     feedViewModel.blockUser(pubkey)
                 },
@@ -3315,9 +3353,7 @@ fun WispNavHost(
                 onTogglePin = { eventId -> feedViewModel.togglePin(eventId) },
                 onDeleteEvent = { eventId, kind -> feedViewModel.deleteEvent(eventId, kind) },
                 onAddToList = { eventId -> addToListEventId = eventId },
-                onHashtagClick = { tag ->
-                    navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                },
+                onHashtagClick = openHashtag,
                 onRelayClick = { url ->
                     feedViewModel.setSelectedRelay(url)
                     feedViewModel.setFeedType(FeedType.RELAY)
@@ -3386,8 +3422,7 @@ fun WispNavHost(
             Routes.HASHTAG_FEED,
             arguments = listOf(navArgument("tag") { type = NavType.StringType })
         ) { backStackEntry ->
-            val encodedTag = backStackEntry.arguments?.getString("tag") ?: return@composable
-            val tag = java.net.URLDecoder.decode(encodedTag, "UTF-8")
+            val tag = backStackEntry.arguments?.getString("tag")?.let(::normalizeHashtag) ?: return@composable
             val hashtagFeedViewModel: HashtagFeedViewModel = viewModel()
             LaunchedEffect(tag) {
                 hashtagFeedViewModel.loadHashtag(
@@ -3484,9 +3519,7 @@ fun WispNavHost(
                     isFollowing = { pubkey -> feedViewModel.contactRepo.isFollowing(pubkey) },
                     userPubkey = feedViewModel.getUserPubkey(),
                     nip05Repo = feedViewModel.nip05Repo,
-                    onHashtagClick = { clickedTag ->
-                        navController.navigate("hashtag/${java.net.URLEncoder.encode(clickedTag, "UTF-8")}")
-                    },
+                    onHashtagClick = openHashtag,
                     onRelayClick = { url ->
                         feedViewModel.setSelectedRelay(url)
                         feedViewModel.setFeedType(FeedType.RELAY)
@@ -3660,9 +3693,7 @@ fun WispNavHost(
                     isFollowing = { pubkey -> feedViewModel.contactRepo.isFollowing(pubkey) },
                     userPubkey = feedViewModel.getUserPubkey(),
                     nip05Repo = feedViewModel.nip05Repo,
-                    onHashtagClick = { clickedTag ->
-                        navController.navigate("hashtag/${java.net.URLEncoder.encode(clickedTag, "UTF-8")}")
-                    },
+                    onHashtagClick = openHashtag,
                     onRelayClick = { url ->
                         feedViewModel.setSelectedRelay(url)
                         feedViewModel.setFeedType(FeedType.RELAY)
@@ -3886,9 +3917,7 @@ fun WispNavHost(
                     isFollowing = { pubkey -> feedViewModel.contactRepo.isFollowing(pubkey) },
                     userPubkey = feedViewModel.getUserPubkey(),
                     nip05Repo = feedViewModel.nip05Repo,
-                    onHashtagClick = { tag ->
-                        navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                    },
+                    onHashtagClick = openHashtag,
                     onArticleClick = { k, a, d ->
                         navController.navigate(addressableContentRoute(k, a, d))
                     },
@@ -3928,9 +3957,7 @@ fun WispNavHost(
                 },
                 onBack = { navController.popBackStack() },
                 onProfileClick = { pubkey -> navController.navigate("profile/$pubkey") },
-                onHashtagClick = { tag ->
-                    navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                },
+                onHashtagClick = openHashtag,
                 onReply = { event ->
                     replyTarget = event
                     quoteTarget = null
@@ -5036,6 +5063,117 @@ fun WispNavHost(
     } // Box
 
     } // Scaffold
+
+    if (atelierDrawerOpen && currentRoute !in nonAppRoutes && loadingComplete && !startupHandoff && !accountSwitching) {
+        val ownSets by feedViewModel.bookmarkSetRepo.ownSets.collectAsState()
+        val wishlist = remember(ownSets) { ownSets.firstOrNull { it.dTag == "dark-wisp-marketplace-watchlist" } }
+        val priceChanges by marketplaceWatchlistPriceTracker.priceChanges.collectAsState()
+        val drawerProfile = remember(bottomProfileKey, bottomProfileVersion) {
+            bottomProfileKey?.let { feedViewModel.eventRepo.getProfileData(it) }
+        }
+        val statusVersion by feedViewModel.eventRepo.statusVersion.collectAsState()
+        val torState by com.darkwisp.app.relay.TorManager.state.collectAsState()
+        val watchOnly = remember(bottomProfileKey) { feedViewModel.keyRepo.isReadOnly() }
+        val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+        val walletMode by walletViewModel.walletMode.collectAsState()
+        val walletStatus by walletViewModel.walletState.collectAsState()
+        LaunchedEffect(bottomProfileKey) { if (!watchOnly) walletViewModel.refreshState() }
+        var showAnonTorDialog by remember { mutableStateOf(false) }
+        val closeAndNavigate: (String) -> Unit = { route ->
+            atelierDrawerOpen = false
+            navController.navigate(route)
+        }
+        val drawerOnRight = feedViewModel.interfacePrefs.isDrawerOnRight()
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val navInset = androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(density)
+        val topInset = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(density)
+        val drawerHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp -
+            with(density) { (navInset + topInset).toDp() } - 100.dp).coerceAtLeast(160.dp)
+        androidx.compose.ui.window.Popup(
+            alignment = if (drawerOnRight) Alignment.BottomEnd else Alignment.BottomStart,
+            offset = androidx.compose.ui.unit.IntOffset(with(density) { (if (drawerOnRight) -12.dp else 12.dp).roundToPx() },
+                -navInset - with(density) { 76.dp.roundToPx() }),
+            onDismissRequest = { atelierDrawerOpen = false },
+            properties = androidx.compose.ui.window.PopupProperties(focusable = true)
+        ) {
+            com.darkwisp.app.ui.component.WispDrawerContent(
+                modifier = Modifier.widthIn(max = 340.dp).heightIn(max = drawerHeight),
+                profile = drawerProfile, pubkey = bottomProfileKey,
+                isDarkTheme = isDarkTheme, onToggleTheme = onToggleTheme,
+                accounts = accounts,
+                onSwitchAccount = { atelierDrawerOpen = false; onSwitchAccount(it) },
+                onAddAccount = { atelierDrawerOpen = false; onAddAccount() },
+                onMoveAccount = { pubkeyHex, offset -> authViewModel.moveAccount(pubkeyHex, offset) },
+                anonModeActive = anonMode != null, anonName = anonMode?.name,
+                onEnterAnonMode = {
+                    if (torState is com.darkwisp.app.relay.TorManager.State.Off ||
+                        torState is com.darkwisp.app.relay.TorManager.State.Error) showAnonTorDialog = true
+                    else { atelierDrawerOpen = false; onEnterAnonMode() }
+                },
+                onExitAnonMode = { atelierDrawerOpen = false; onExitAnonMode() },
+                onProfile = { bottomProfileKey?.let { closeAndNavigate("profile/$it") } },
+                onMyStorefront = { bottomProfileKey?.let { closeAndNavigate("marketplace/seller/$it") } },
+                onFeed = { atelierDrawerOpen = false; navController.popBackStack(Routes.FEED, false) },
+                onSearch = { closeAndNavigate(Routes.SEARCH) },
+                onMessages = { closeAndNavigate(Routes.DM_LIST) },
+                onMarketplaceWatchlist = { bottomProfileKey?.let { closeAndNavigate("bookmark_set/$it/dark-wisp-marketplace-watchlist") } },
+                onCommunities = { closeAndNavigate(Routes.COMMUNITIES) },
+                marketplaceWatchlistExists = wishlist != null,
+                marketplaceWatchlistCount = wishlist?.coordinates.orEmpty().filter { it.startsWith("30402:") }.toSet().size + wishlist?.eventIds.orEmpty().size,
+                marketplaceWatchlistAlertCount = priceChanges.size,
+                onWallet = { walletViewModel.navigateHome(); closeAndNavigate(Routes.WALLET) },
+                onLists = { closeAndNavigate(Routes.LISTS_HUB) },
+                onDrafts = { closeAndNavigate(Routes.DRAFTS) },
+                onMediaServers = { closeAndNavigate(Routes.BLOSSOM_SERVERS) },
+                onMediaCenter = { closeAndNavigate(Routes.MEDIA_CENTER) },
+                onLivingMark = { closeAndNavigate(Routes.LIVING_MARK) },
+                onKeys = { closeAndNavigate(Routes.KEYS) },
+                onSocialGraph = { closeAndNavigate(Routes.SOCIAL_GRAPH) },
+                onSafety = { closeAndNavigate(Routes.SAFETY) },
+                onPowSettings = { closeAndNavigate(Routes.POW_SETTINGS) },
+                onCustomEmojis = { closeAndNavigate(Routes.CUSTOM_EMOJIS) },
+                onPaymentTargets = { closeAndNavigate(Routes.PAYMENT_TARGETS) },
+                onConsole = { closeAndNavigate(Routes.CONSOLE) },
+                onRelayHealth = { closeAndNavigate(Routes.RELAY_HEALTH) },
+                onRelaySettings = { closeAndNavigate(Routes.RELAYS) },
+                onSettings = { closeAndNavigate(Routes.SETTINGS) },
+                onInterfaceSettings = { closeAndNavigate(Routes.INTERFACE_SETTINGS) },
+                onLogout = { atelierDrawerOpen = false; performLogout() },
+                torState = torState,
+                onToggleTor = {
+                    val enable = torState is com.darkwisp.app.relay.TorManager.State.Off || torState is com.darkwisp.app.relay.TorManager.State.Error
+                    if (enable && android.os.Build.VERSION.SDK_INT >= 33 &&
+                        androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    feedViewModel.setTorEnabled(enable)
+                },
+                hasEmbeddedWallet = walletMode == com.darkwisp.app.repo.WalletMode.SPARK,
+                walletConfigured = walletMode != com.darkwisp.app.repo.WalletMode.NONE,
+                walletBalanceMsats = (walletStatus as? com.darkwisp.app.viewmodel.WalletState.Connected)?.balanceMsats,
+                isWatchOnly = watchOnly,
+                userStatus = statusVersion.let { bottomProfileKey?.let(feedViewModel.eventRepo::getUserStatus) },
+                onUpdateStatus = { feedViewModel.publishUserStatus(it) },
+                onScanResult = closeAndNavigate
+            )
+        }
+        if (showAnonTorDialog) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showAnonTorDialog = false },
+                title = { Text(androidx.compose.ui.res.stringResource(R.string.postilla_tor_enable_title)) },
+                text = { Text(androidx.compose.ui.res.stringResource(R.string.postilla_tor_enable_message)) },
+                confirmButton = { TextButton(onClick = {
+                    feedViewModel.setTorEnabled(true)
+                    atelierDrawerOpen = false
+                    onEnterAnonMode()
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.postilla_tor_enable_action)) } },
+                dismissButton = { TextButton(onClick = {
+                    atelierDrawerOpen = false
+                    onEnterAnonMode()
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.postilla_tor_enable_decline)) } }
+            )
+        }
+    }
 
     // One stationary cover above the destination AND floating chrome. No briefly
     // exposed empty NavHost, crossfade, half-rendered list or animated bottom bar.

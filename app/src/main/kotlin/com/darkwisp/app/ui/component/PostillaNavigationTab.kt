@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +38,7 @@ fun PostillaNavigationTab(
     isAction: Boolean = false,
     showLabel: Boolean = true,
     forcePrimary: Boolean = false,
+    dotIndicator: Boolean = false,
     onClick: () -> Unit,
     icon: @Composable () -> Unit
 ) {
@@ -46,8 +50,9 @@ fun PostillaNavigationTab(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(shape)
+            .then(if (!showLabel) Modifier.semantics { contentDescription = label } else Modifier)
             .background(
-                color = if (selected) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha) else androidx.compose.ui.graphics.Color.Transparent,
+                color = if (selected && !dotIndicator) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha) else androidx.compose.ui.graphics.Color.Transparent,
                 shape = shape
             )
             .then(
@@ -66,6 +71,9 @@ fun PostillaNavigationTab(
             contentAlignment = Alignment.Center
         ) {
             icon()
+        }
+        if (dotIndicator) {
+            Box(Modifier.size(4.dp).background(if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent, CircleShape))
         }
         if (showLabel) {
             Text(

@@ -1656,4 +1656,5 @@
     <string name="search_partial_results">検索は未完了です。一部のソースが応答しなかったため、取得できた結果を表示しています。</string>
     <string name="search_retry_request">再試行</string>
     <string name="search_no_confirmed_results">確認済みの結果なし</string>
+    <string name="forma_filter_links">リンク</string>
 </resources>

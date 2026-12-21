@@ -56,8 +56,11 @@ class HashtagFeedViewModel(app: Application) : AndroidViewModel(app) {
     private val activeSubIds = mutableListOf<String>()
     private val allNotes = mutableListOf<NostrEvent>()
     private var loadCounter = 0
-    private var noteSub = "hashtag-notes-0"
-    private var engagePrefix = "hashtag-engage-0"
+    // A previous hashtag destination can remain on the navigation back stack.
+    // Its subscriptions must never collide with those of the new destination.
+    private val subscriptionScope = java.util.UUID.randomUUID().toString()
+    private var noteSub = "hashtag-notes-$subscriptionScope-0"
+    private var engagePrefix = "hashtag-engage-$subscriptionScope-0"
 
     fun loadHashtag(
         tag: String,
@@ -126,8 +129,8 @@ class HashtagFeedViewModel(app: Application) : AndroidViewModel(app) {
         }.launchIn(viewModelScope)
 
         loadCounter++
-        noteSub = "hashtag-notes-$loadCounter"
-        engagePrefix = "hashtag-engage-$loadCounter"
+        noteSub = "hashtag-notes-$subscriptionScope-$loadCounter"
+        engagePrefix = "hashtag-engage-$subscriptionScope-$loadCounter"
 
         val currentNoteSub = noteSub
 
