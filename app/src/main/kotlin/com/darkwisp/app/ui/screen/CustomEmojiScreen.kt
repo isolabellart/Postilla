@@ -357,7 +357,7 @@ fun CustomEmojiScreen(
                 )
             }
 
-            item { Spacer(Modifier.height(112.dp)) }
+            item { Spacer(Modifier.height(16.dp)) }
         }
     }
 

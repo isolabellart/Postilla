@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.widthIn
@@ -988,6 +989,8 @@ fun WispNavHost(
     }
     BackHandler(enabled = atelierDrawerOpen) { atelierDrawerOpen = false }
     val imeVisible = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+    var measuredChromeHeight by remember { mutableStateOf(0) }
+    LaunchedEffect(imeVisible) { if (imeVisible) atelierDrawerOpen = false }
     Box(Modifier.fillMaxSize()) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -995,9 +998,10 @@ fun WispNavHost(
             // Reserve the measured chrome height, including the real Android navigation inset.
             // Children consume it once; no destination can be behind the floating capsule.
             Column(
-                modifier = if (isAppRoute) Modifier.windowInsetsPadding(
-                    WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
-                ) else Modifier
+                modifier = Modifier.onSizeChanged { measuredChromeHeight = it.height }.then(
+                    if (isAppRoute) Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                    else Modifier
+                )
             ) {
                 if (!imeVisible) FloatingAudioPlayer()
                 AnimatedVisibility(visible = showBottomBar && !imeVisible && (currentRoute != Routes.FEED || feedChromeVisible)) {
@@ -5095,11 +5099,11 @@ fun WispNavHost(
         val navInset = androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(density)
         val topInset = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(density)
         val drawerHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp -
-            with(density) { (navInset + topInset).toDp() } - 100.dp).coerceAtLeast(160.dp)
+            with(density) { (maxOf(navInset, measuredChromeHeight) + topInset).toDp() } - 24.dp).coerceAtLeast(160.dp)
         androidx.compose.ui.window.Popup(
             alignment = if (drawerOnRight) Alignment.BottomEnd else Alignment.BottomStart,
             offset = androidx.compose.ui.unit.IntOffset(with(density) { (if (drawerOnRight) -12.dp else 12.dp).roundToPx() },
-                -navInset - with(density) { 76.dp.roundToPx() }),
+                -maxOf(navInset, measuredChromeHeight)),
             onDismissRequest = { atelierDrawerOpen = false },
             properties = androidx.compose.ui.window.PopupProperties(focusable = true)
         ) {

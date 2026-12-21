@@ -21,3 +21,6 @@ Aggiunta fase connecting dalle reali transizioni connect, senza timeout fittizi 
 
 ## F2.6.6 — adaptive speculative media policy and documented modes
 Audit delle tre modalità effettive: differenze prefetch 180/90ms, SAVE senza autoplay/prefetch e buffer ridotto; safety flags comuni. SMART evita trasferimenti speculativi su rete a consumo, FAST mantiene permessi espliciti, cambio profilo invalida effetto viewport. Nessun cambio a protocolli, connessione o cache persistente. Documento tecnico per il futuro lancio, nessuna metrica inventata.
+
+## F2.6.7 — polish story tiles and measured Atelier anchor
+Propria Story e creazione allineate alla tile 48dp con avatar/plus, profili aggiornati via Flow per tile, niente riordino durante scroll. Con Stories nascoste niente gruppi elaborati nella rail; discovery condivisa per profili/live/deep-link/notifiche preservata. Drawer ancorato all'altezza reale del chrome, chiuso all'IME; ulteriori compensazioni fisse eliminate. Nessun redesign First Impression.

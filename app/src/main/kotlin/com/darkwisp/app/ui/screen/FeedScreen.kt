@@ -1041,8 +1041,8 @@ fun FeedScreen(
                     Column {
                     if (showStoriesStrip || (showLiveStreamsStrip && liveNowStreams.isNotEmpty() && onLiveStreamClick != null)) {
                         com.darkwisp.app.ui.component.StoryRail(
-                            storyGroups = storyGroups,
-                            trackedOwnStories = trackedOwnStories,
+                            storyGroups = if (showStoriesStrip) storyGroups else emptyList(),
+                            trackedOwnStories = if (showStoriesStrip) trackedOwnStories else emptyList(),
                             currentUserPubkey = userPubkey,
                             eventRepo = viewModel.eventRepo,
                             onOpenGroup = { group -> viewingStoryAuthorPubkey = group.pubkey },
@@ -3367,7 +3367,7 @@ private fun TrendingUsersContent(
         }
 
         item {
-            Spacer(Modifier.height(80.dp).navigationBarsPadding())
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

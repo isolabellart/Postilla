@@ -366,7 +366,7 @@ private fun GraphContent(
                 // Top accounts list
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 144.dp)
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)
                 ) {
                     itemsIndexed(topAccounts) { index, account ->
                         TopAccountRow(

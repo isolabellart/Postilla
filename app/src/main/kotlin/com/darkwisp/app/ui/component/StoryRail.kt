@@ -177,8 +177,13 @@ fun StoryRail(
     onStreamClick: ((String, String, String?) -> Unit)? = null
 ) {
     val myGroup = currentUserPubkey?.let { pk -> storyGroups.firstOrNull { it.pubkey == pk } }
-    val otherGroups = storyGroups.filter { it.pubkey != currentUserPubkey }
-    val myProfile = remember(currentUserPubkey) {
+    val otherGroups = remember(storyGroups, currentUserPubkey, showStories) {
+        if (showStories) storyGroups.filter { it.pubkey != currentUserPubkey } else emptyList()
+    }
+    val myVersion = currentUserPubkey?.let { pk ->
+        remember(pk) { eventRepo.profileVersionFor(pk) }.collectAsState(initial = 0).value
+    } ?: 0
+    val myProfile = remember(currentUserPubkey, myVersion) {
         currentUserPubkey?.let { eventRepo.getProfileData(it) }
     }
 
@@ -217,14 +222,8 @@ fun StoryRail(
             if (showStories && currentUserPubkey != null) {
                 item(key = "new-story") {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
-                        StoryRingAvatar(
-                            imageUrl = myProfile?.picture,
-                            size = 38.dp,
-                            hasStories = false,
-                            hasUnseen = false,
-                            showAddBadge = true,
-                            onClick = onAddStory
-                        )
+                        AtelierStoryTile(null, myProfile?.picture, unseen = false, live = false,
+                            onClick = onAddStory, add = true, description = stringResource(R.string.story_new))
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = stringResource(R.string.story_new),
@@ -238,14 +237,9 @@ fun StoryRail(
                 if (myGroup != null) {
                     item(key = "my-story") {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
-                            StoryRingAvatar(
-                                imageUrl = myProfile?.picture,
-                                size = 38.dp,
-                                hasStories = true,
-                                hasUnseen = myGroup.hasUnseen,
-                                showAddBadge = false,
-                                onClick = { onOpenGroup(myGroup) }
-                            )
+                            val media = myGroup.stories.lastOrNull()?.media
+                            AtelierStoryTile(media?.let { if (it.isVideo) it.previewUrl else it.url }, myProfile?.picture,
+                                myGroup.hasUnseen, false, { onOpenGroup(myGroup) }, description = stringResource(R.string.story_rail_yours))
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = stringResource(R.string.story_rail_yours),
@@ -271,11 +265,10 @@ fun StoryRail(
                 }
             }
             items(if (showStories) orderedGroups else emptyList(), key = { it.pubkey }) { group ->
-                val profile = remember(group.pubkey) { eventRepo.getProfileData(group.pubkey) }
+                val version by remember(group.pubkey) { eventRepo.profileVersionFor(group.pubkey) }.collectAsState(initial = 0)
+                val profile = remember(group.pubkey, version) { eventRepo.getProfileData(group.pubkey) }
                 val label = profile?.displayString ?: group.pubkey.take(8)
-                val latestIsVideo = group.stories.lastOrNull()?.media?.isVideo == true
-
-                Column(
+                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.width(64.dp)
                 ) {
@@ -514,10 +507,11 @@ private val AtelierCutCorner = GenericShape { size, _ ->
 }
 
 @Composable
-private fun AtelierStoryTile(imageUrl: String?, avatarUrl: String?, unseen: Boolean, live: Boolean, onClick: () -> Unit) {
+private fun AtelierStoryTile(imageUrl: String?, avatarUrl: String?, unseen: Boolean, live: Boolean, onClick: () -> Unit,
+    add: Boolean = false, description: String? = null) {
     val surface = MaterialTheme.colorScheme.surface
     val orange = com.darkwisp.app.ui.theme.PostillaPalette.Orange
-    Box(Modifier.size(54.dp).clickable(onClick = onClick)) {
+    Box(Modifier.size(54.dp).clickable(onClick = onClick, onClickLabel = description)) {
         Box(Modifier.align(Alignment.TopEnd).size(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .then(if (unseen) Modifier.clip(AtelierCutCorner) else Modifier)
@@ -527,7 +521,11 @@ private fun AtelierStoryTile(imageUrl: String?, avatarUrl: String?, unseen: Bool
                     contentDescription = null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
             }
         }
-        if (unseen) {
+        if (add) {
+            Box(Modifier.align(Alignment.TopEnd).size(20.dp).background(orange, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Add, contentDescription = description, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimary)
+            }
+        } else if (unseen) {
             if (live) {
                 Box(Modifier.align(Alignment.TopEnd).size(17.dp).background(orange, RoundedCornerShape(4.dp)),
                     contentAlignment = Alignment.Center) {
