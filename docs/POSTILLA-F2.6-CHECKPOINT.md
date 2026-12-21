@@ -30,3 +30,6 @@ Aggiunti 13 test mirati: preferenze quattro combinazioni e compatibilità legacy
 
 ## Preview 2.0.51 (254) — signed candidate for F2.6 gate
 Numerazione riverificata: nessuna ref staging/2.0.51 o tag v2.0.51 esistente; ultima release pubblica v2.0.42. Solo incremento versione/build, package e firma invariati. Avviare staging CI e CodeQL; bloccante collaudo UI fisico gesture e 3 pulsanti, senza merge/pubblicazione.
+
+## F2.6.9 — exhaustive floating navigation visibility matrix
+Branch staging aperto e PR #74 draft; creazione ref ha avviato soltanto CodeQL (workflow staging filtrato per path). Aggiunta matrice completa 16 combinazioni e aggiornamento fast-forward staging per attivare test/build. Nessun cambiamento alle pipeline.
