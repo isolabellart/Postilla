@@ -1,6 +1,19 @@
 package com.darkwisp.app.ui.component
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material.icons.outlined.WifiTethering
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import coil3.compose.AsyncImage
+import com.darkwisp.app.repo.LiveStream
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -158,7 +171,10 @@ fun StoryRail(
     eventRepo: EventRepository,
     onOpenGroup: (StoryAuthorGroup) -> Unit,
     onAddStory: () -> Unit,
-    onOpenManager: () -> Unit
+    onOpenManager: () -> Unit,
+    showStories: Boolean = true,
+    liveStreams: List<LiveStream> = emptyList(),
+    onStreamClick: ((String, String, String?) -> Unit)? = null
 ) {
     val myGroup = currentUserPubkey?.let { pk -> storyGroups.firstOrNull { it.pubkey == pk } }
     val otherGroups = storyGroups.filter { it.pubkey != currentUserPubkey }
@@ -166,18 +182,39 @@ fun StoryRail(
         currentUserPubkey?.let { eventRepo.getProfileData(it) }
     }
 
-    if (currentUserPubkey == null && otherGroups.isEmpty()) return
+    if ((!showStories || (currentUserPubkey == null && otherGroups.isEmpty())) && liveStreams.isEmpty()) return
+    val railState = rememberLazyListState()
+    var liveTarget by remember { mutableStateOf<LiveStream?>(null) }
+    liveTarget?.let { stream ->
+        val activity = stream.activity
+        AlertDialog(onDismissRequest = { liveTarget = null },
+            title = { Text(activity.title ?: stringResource(R.string.tab_live)) },
+            text = { Text(eventRepo.getProfileData(activity.streamerPubkey ?: activity.hostPubkey)?.displayString ?: activity.hostPubkey.take(8)) },
+            confirmButton = { TextButton(onClick = {
+                liveTarget = null
+                onStreamClick?.invoke(activity.hostPubkey, activity.dTag, activity.relayHints.firstOrNull())
+            }) { Text(stringResource(R.string.tab_live)) } },
+            dismissButton = { TextButton(onClick = { liveTarget = null }) { Text(stringResource(R.string.btn_close)) } })
+    }
+    var order by remember { mutableStateOf(otherGroups.sortedByDescending { it.hasUnseen }.map { it.pubkey }) }
+    LaunchedEffect(otherGroups, railState.isScrollInProgress) {
+        if (!railState.isScrollInProgress) order = otherGroups.sortedByDescending { it.hasUnseen }.map { it.pubkey }
+    }
+    val groupsByKey = remember(otherGroups) { otherGroups.associateBy { it.pubkey } }
+    val orderedGroups = order.mapNotNull { groupsByKey[it] } + otherGroups.filter { it.pubkey !in order }
+
 
     Column(modifier = Modifier.fillMaxWidth()) {
         LazyRow(
+            state = railState,
             modifier = Modifier
-                .padding(top = 8.dp)
+                .padding(top = 4.dp)
                 .heightIn(min = 56.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (currentUserPubkey != null) {
+            if (showStories && currentUserPubkey != null) {
                 item(key = "new-story") {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
                         StoryRingAvatar(
@@ -222,7 +259,18 @@ fun StoryRail(
                 }
             }
 
-            items(otherGroups, key = { it.pubkey }) { group ->
+            items(liveStreams, key = { "live-" + it.aTagValue }) { stream ->
+                val pubkey = stream.activity.streamerPubkey ?: stream.activity.hostPubkey
+                val version by remember(pubkey) { eventRepo.profileVersionFor(pubkey) }.collectAsState()
+                val profile = remember(pubkey, version) { eventRepo.getProfileData(pubkey) }
+                Column(Modifier.width(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    AtelierStoryTile(stream.activity.image, profile?.picture, unseen = true, live = true,
+                        onClick = { liveTarget = stream })
+                    Text(profile?.displayString ?: pubkey.take(8), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            items(if (showStories) orderedGroups else emptyList(), key = { it.pubkey }) { group ->
                 val profile = remember(group.pubkey) { eventRepo.getProfileData(group.pubkey) }
                 val label = profile?.displayString ?: group.pubkey.take(8)
                 val latestIsVideo = group.stories.lastOrNull()?.media?.isVideo == true
@@ -231,33 +279,9 @@ fun StoryRail(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.width(64.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        StoryRingAvatar(
-                            imageUrl = profile?.picture,
-                            size = 38.dp,
-                            hasStories = true,
-                            hasUnseen = group.hasUnseen,
-                            onClick = { onOpenGroup(group) }
-                        )
-                        if (latestIsVideo) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(18.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Outlined.PlayArrow,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(12.dp),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    val media = group.stories.lastOrNull()?.media
+                    AtelierStoryTile(media?.let { if (it.isVideo) it.previewUrl else it.url }, profile?.picture,
+                        group.hasUnseen, false, { onOpenGroup(group) })
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = label,
@@ -272,7 +296,7 @@ fun StoryRail(
                 }
             }
 
-            if (trackedOwnStories.isNotEmpty()) {
+            if (showStories && trackedOwnStories.isNotEmpty()) {
                 item(key = "story-manager") {
                     val dueCount = trackedOwnStories.count { it.status == StoryCleanupStatus.WAITING }
                     Column(
@@ -476,4 +500,45 @@ internal fun formatRemainingShort(seconds: Long): String = when {
     seconds <= 0L -> "0m"
     seconds >= 3600L -> "${seconds / 3600L}h"
     else -> "${(seconds / 60L).coerceAtLeast(1L)}m"
+}
+// Corner removed from image itself, rather than a colored overlay.
+private val AtelierCutCorner = GenericShape { size, _ ->
+    val notch = size.width * 0.42f
+    moveTo(0f, 0f)
+    lineTo(size.width - notch, 0f)
+    lineTo(size.width - notch, notch)
+    lineTo(size.width, notch)
+    lineTo(size.width, size.height)
+    lineTo(0f, size.height)
+    close()
+}
+
+@Composable
+private fun AtelierStoryTile(imageUrl: String?, avatarUrl: String?, unseen: Boolean, live: Boolean, onClick: () -> Unit) {
+    val surface = MaterialTheme.colorScheme.surface
+    val orange = com.darkwisp.app.ui.theme.PostillaPalette.Orange
+    Box(Modifier.size(54.dp).clickable(onClick = onClick)) {
+        Box(Modifier.align(Alignment.TopEnd).size(48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .then(if (unseen) Modifier.clip(AtelierCutCorner) else Modifier)
+            .background(MaterialTheme.colorScheme.surfaceVariant)) {
+            (imageUrl ?: avatarUrl)?.let { url ->
+                AsyncImage(model = com.darkwisp.app.images.displayModel(url, 96),
+                    contentDescription = null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            }
+        }
+        if (unseen) {
+            if (live) {
+                Box(Modifier.align(Alignment.TopEnd).size(17.dp).background(orange, RoundedCornerShape(4.dp)),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.WifiTethering, null, modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                }
+            } else {
+                Image(painterResource(R.drawable.forma_story_tab), null, modifier = Modifier.align(Alignment.TopEnd).size(17.dp))
+            }
+        }
+        Box(Modifier.align(Alignment.BottomStart).size(23.dp).background(surface, CircleShape), contentAlignment = Alignment.Center) {
+            ProfilePicture(url = avatarUrl, size = 20)
+        }
+    }
 }

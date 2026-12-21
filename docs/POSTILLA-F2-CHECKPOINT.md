@@ -11,3 +11,6 @@ Panel inline presenza e relay, esclusivi e chiudibili, avatar 42dp max due righe
 
 ## F2.2 — bottom navigation (checkpoint intermedio)
 Header 48dp e tre azioni. Barra conserva capsule/inset, quattro destinazioni, triangolo filtri, avatar; Wallet solo dal drawer. Riusa filtri effettivi ALL/text/articles/gallery/polls/marketplace/stories/live. Foto/video/audio/link separati non esistevano nella baseline: da implementare o mantenere evidenza senza fingere. Avatar attualmente apre Home/drawer; global overlay non ancora migrato (F2.5). Lampo 1s; animazioni e riduzione movimento da validare. Non compilato.
+
+## F2.3 — Home (checkpoint intermedio)
+Stories & Live nello stesso LazyRow prima delle quattro sezioni. Tile 48dp con avatar sovrapposto, clipping vero del corner, linguetta estratta dal path originale del marchio, preview video solo se presente e nessun autoplay. Live apre dialog titolo/autore. Ordine stories stabilizzato durante scroll; archivio, gruppo proprio, composer e viewer conservati. Aggiornato headerCount per ReadingPosition e viewport. Restano controllo dot/iconografia, nuove categorie, test e sincronizzazione. Nessun test automatico eseguito.

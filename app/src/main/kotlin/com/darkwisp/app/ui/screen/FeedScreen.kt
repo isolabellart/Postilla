@@ -1265,6 +1265,21 @@ fun FeedScreen(
                     }
 
                     AnimatedVisibility(visible = !autoHideFeedChrome || feedChromeVisible) {
+                    Column {
+                    if (showStoriesStrip || (showLiveStreamsStrip && liveNowStreams.isNotEmpty() && onLiveStreamClick != null)) {
+                        com.darkwisp.app.ui.component.StoryRail(
+                            storyGroups = storyGroups,
+                            trackedOwnStories = trackedOwnStories,
+                            currentUserPubkey = userPubkey,
+                            eventRepo = viewModel.eventRepo,
+                            onOpenGroup = { group -> viewingStoryAuthorPubkey = group.pubkey },
+                            onAddStory = { storyComposerQuotedEvent = null; showStoryComposer = true },
+                            onOpenManager = { showStoryManager = true },
+                            showStories = showStoriesStrip,
+                            liveStreams = if (showLiveStreamsStrip && onLiveStreamClick != null) liveNowStreams else emptyList(),
+                            onStreamClick = onLiveStreamClick
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1371,6 +1386,7 @@ fun FeedScreen(
                     }
                     }
 
+                    }
                     HorizontalDivider(
                         thickness = 0.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
@@ -1603,31 +1619,6 @@ fun FeedScreen(
                                     }
                                 }
                             }
-                            if (showStoriesStrip) {
-                                item(key = "home-stories-strip", contentType = "stories-strip") {
-                                    com.darkwisp.app.ui.component.StoryRail(
-                                        storyGroups = storyGroups,
-                                        trackedOwnStories = trackedOwnStories,
-                                        currentUserPubkey = userPubkey,
-                                        eventRepo = viewModel.eventRepo,
-                                        onOpenGroup = { group -> viewingStoryAuthorPubkey = group.pubkey },
-                                        onAddStory = {
-                                            storyComposerQuotedEvent = null
-                                            showStoryComposer = true
-                                        },
-                                        onOpenManager = { showStoryManager = true }
-                                    )
-                                }
-                            }
-                            if (showLiveStreamsStrip && liveNowStreams.isNotEmpty() && onLiveStreamClick != null) {
-                                item(key = "home-live-strip", contentType = "live-now") {
-                                    com.darkwisp.app.ui.component.LiveNowRow(
-                                        streams = liveNowStreams,
-                                        eventRepo = viewModel.eventRepo,
-                                        onStreamClick = onLiveStreamClick
-                                    )
-                                }
-                            }
                             if (contentFilter == FeedContentFilter.STORIES_ONLY && storyGroups.isEmpty() && userPubkey == null) {
                                 item(key = "stories-empty", contentType = "empty-state") {
                                     Text(
@@ -1756,9 +1747,7 @@ fun FeedScreen(
                             }
                         }
 
-                        val headerCount = (if (anonMode != null) 1 else 0) +
-                            (if (showStoriesStrip) 1 else 0) +
-                            (if (showLiveStreamsStrip && liveNowStreams.isNotEmpty() && onLiveStreamClick != null) 1 else 0)
+                        val headerCount = if (anonMode != null) 1 else 0
                         val switchingOwner by viewModel.accountSwitching.collectAsState()
                         if (!sectionOnlyFilter && !switchingOwner && userPubkey != null && anonMode == null) {
                             com.darkwisp.app.performance.ReadingPosition(
