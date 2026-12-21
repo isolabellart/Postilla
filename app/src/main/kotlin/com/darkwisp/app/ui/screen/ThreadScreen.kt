@@ -191,7 +191,7 @@ fun ThreadScreen(
 
     val resolvedEmojisState = rememberUpdatedState(resolvedEmojis)
     val unicodeEmojisState = rememberUpdatedState(unicodeEmojis)
-    val noteActions = remember(userPubkey, onMarketplaceListingClick, onCurationClick) {
+    val noteActions = remember(userPubkey, onMarketplaceListingClick, onCurationClick, onHashtagClick) {
         NoteActions(
             onReply = onReply,
             onReact = onReact,

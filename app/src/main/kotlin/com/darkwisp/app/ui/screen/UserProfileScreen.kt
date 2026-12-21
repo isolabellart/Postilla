@@ -225,16 +225,18 @@ fun UserProfileScreen(
     onQuickReplyStory: (suspend (String, String) -> Result<Unit>)? = null,
     onDeleteStory: (suspend (String) -> Result<Boolean>)? = null,
     onToggleKeepStory: ((String, Boolean?) -> Unit)? = null,
-    onShareAsStory: ((NostrEvent) -> Unit)? = null
+    onShareAsStory: ((NostrEvent) -> Unit)? = null,
+    onHashtagClick: ((String) -> Unit)? = null
 ) {
     val resolvedEmojisState = rememberUpdatedState(resolvedEmojis)
     val unicodeEmojisState = rememberUpdatedState(unicodeEmojis)
-    val invoiceNoteActions = remember(onPayInvoice, onGroupRoom, onLiveStreamClick, fetchGroupPreview, onAddEmojiSet, onOpenEmojiLibrary, onMarketplaceListingClick, onCurationClick) {
-        if (onPayInvoice != null || onGroupRoom != null || fetchGroupPreview != null || onAddEmojiSet != null || onLiveStreamClick != null || onOpenEmojiLibrary != null || onMarketplaceListingClick != null || onCurationClick != null) {
+    val invoiceNoteActions = remember(onPayInvoice, onGroupRoom, onLiveStreamClick, fetchGroupPreview, onAddEmojiSet, onOpenEmojiLibrary, onMarketplaceListingClick, onCurationClick, onHashtagClick, onArticleClick, onRemoveEmojiSet, isEmojiSetAdded, onPollVote, nip05Repo) {
+        if (onPayInvoice != null || onGroupRoom != null || fetchGroupPreview != null || onAddEmojiSet != null || onLiveStreamClick != null || onOpenEmojiLibrary != null || onMarketplaceListingClick != null || onCurationClick != null || onHashtagClick != null) {
             com.darkwisp.app.ui.component.NoteActions(
             onMarketplaceListingClick = onMarketplaceListingClick,
             onArticleClick = onArticleClick,
             onCurationClick = onCurationClick,
+            onHashtagClick = onHashtagClick,
             onPayInvoice = onPayInvoice,
             onGroupRoom = onGroupRoom,
             onLiveStreamClick = onLiveStreamClick,
@@ -852,6 +854,7 @@ fun UserProfileScreen(
                     pubkey = profilePubkey,
                     eventRepo = eventRepo,
                     onNavigateToProfile = onNavigateToProfile,
+                    onHashtagClick = onHashtagClick,
                     onSendDm = onSendDm,
                     onZapClick = if (onZapProfile != null) { { showProfileZapDialog = true } } else null,
                     onPayOffer = if (profileClinkOffer != null) { { showOfferPaySheet = true } } else null,
@@ -977,7 +980,8 @@ fun UserProfileScreen(
                                     profile = profile,
                                     eventRepo = eventRepo,
                                     onArticleClick = onArticleClick,
-                                    onProfileClick = onNavigateToProfile
+                                    onProfileClick = onNavigateToProfile,
+                                    onHashtagClick = onHashtagClick
                                 )
                                 return@items
                             }
@@ -1478,7 +1482,8 @@ private fun ProfileHeader(
     onOpenStorefront: (() -> Unit)? = null,
     hasActiveStory: Boolean = false,
     hasUnseenStory: Boolean = false,
-    onOpenStory: (() -> Unit)? = null
+    onOpenStory: (() -> Unit)? = null,
+    onHashtagClick: ((String) -> Unit)? = null
 ) {
     var fullScreenImageUrl by remember { mutableStateOf<String?>(null) }
 
@@ -1695,7 +1700,8 @@ private fun ProfileHeader(
                         emojiMap = emojiMap,
                         imetaMap = imetaMap,
                         eventRepo = eventRepo,
-                        onProfileClick = onNavigateToProfile
+                        onProfileClick = onNavigateToProfile,
+                        onHashtagClick = onHashtagClick
                     )
                 }
                 TextButton(
@@ -1718,7 +1724,8 @@ private fun ProfileHeader(
                     emojiMap = emojiMap,
                     imetaMap = imetaMap,
                     eventRepo = eventRepo,
-                    onProfileClick = onNavigateToProfile
+                    onProfileClick = onNavigateToProfile,
+                    onHashtagClick = onHashtagClick
                 )
                 if (bioIsLong) {
                     TextButton(

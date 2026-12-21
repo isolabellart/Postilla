@@ -316,6 +316,17 @@ fun WispNavHost(
     val isDarkTheme = appearance.isDark
     val onToggleTheme = { onSelectAppearance(appearance.next()) }
     val navController = rememberNavController()
+    val openHashtag: (String) -> Unit = remember(navController) {
+        { raw ->
+            val tag = normalizeHashtag(raw)
+            if (tag != null) {
+                val entry = navController.currentBackStackEntry
+                if (entry?.destination?.route != Routes.HASHTAG_FEED || entry.arguments?.getString("tag") != tag) {
+                    navController.navigate(hashtagRoute(tag))
+                }
+            }
+        }
+    }
     val storyReferenceScope = rememberCoroutineScope()
     val authViewModel: AuthViewModel = viewModel()
     val feedViewModel: FeedViewModel = viewModel()
@@ -1279,9 +1290,7 @@ fun WispNavHost(
                 onRelayDetail = { url ->
                     navController.navigate("relay_detail/${java.net.URLEncoder.encode(url, "UTF-8")}")
                 },
-                onHashtagClick = { tag ->
-                    navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                },
+                onHashtagClick = openHashtag,
                 onViewSetFeed = { set ->
                     val encodedName = java.net.URLEncoder.encode(set.name, "UTF-8")
                     val encodedTags = java.net.URLEncoder.encode(set.hashtags.joinToString(","), "UTF-8")
@@ -2053,6 +2062,7 @@ fun WispNavHost(
             var showProfileEmojiLibrary by remember { mutableStateOf(false) }
             UserProfileScreen(
                 viewModel = userProfileViewModel,
+                onHashtagClick = openHashtag,
                 contactRepo = feedViewModel.contactRepo,
                 relayPool = feedViewModel.relayPool,
                 onBack = { navController.popBackStack() },
@@ -2390,9 +2400,7 @@ fun WispNavHost(
                 onToggleFollow = { pubkey ->
                     feedViewModel.toggleFollow(pubkey)
                 },
-                onHashtagClick = { tag ->
-                    navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                },
+                onHashtagClick = openHashtag,
                 onBlockUser = { pubkey ->
                     feedViewModel.blockUser(pubkey)
                 },
@@ -3315,9 +3323,7 @@ fun WispNavHost(
                 onTogglePin = { eventId -> feedViewModel.togglePin(eventId) },
                 onDeleteEvent = { eventId, kind -> feedViewModel.deleteEvent(eventId, kind) },
                 onAddToList = { eventId -> addToListEventId = eventId },
-                onHashtagClick = { tag ->
-                    navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                },
+                onHashtagClick = openHashtag,
                 onRelayClick = { url ->
                     feedViewModel.setSelectedRelay(url)
                     feedViewModel.setFeedType(FeedType.RELAY)
@@ -3386,8 +3392,7 @@ fun WispNavHost(
             Routes.HASHTAG_FEED,
             arguments = listOf(navArgument("tag") { type = NavType.StringType })
         ) { backStackEntry ->
-            val encodedTag = backStackEntry.arguments?.getString("tag") ?: return@composable
-            val tag = java.net.URLDecoder.decode(encodedTag, "UTF-8")
+            val tag = backStackEntry.arguments?.getString("tag")?.let(::normalizeHashtag) ?: return@composable
             val hashtagFeedViewModel: HashtagFeedViewModel = viewModel()
             LaunchedEffect(tag) {
                 hashtagFeedViewModel.loadHashtag(
@@ -3484,9 +3489,7 @@ fun WispNavHost(
                     isFollowing = { pubkey -> feedViewModel.contactRepo.isFollowing(pubkey) },
                     userPubkey = feedViewModel.getUserPubkey(),
                     nip05Repo = feedViewModel.nip05Repo,
-                    onHashtagClick = { clickedTag ->
-                        navController.navigate("hashtag/${java.net.URLEncoder.encode(clickedTag, "UTF-8")}")
-                    },
+                    onHashtagClick = openHashtag,
                     onRelayClick = { url ->
                         feedViewModel.setSelectedRelay(url)
                         feedViewModel.setFeedType(FeedType.RELAY)
@@ -3660,9 +3663,7 @@ fun WispNavHost(
                     isFollowing = { pubkey -> feedViewModel.contactRepo.isFollowing(pubkey) },
                     userPubkey = feedViewModel.getUserPubkey(),
                     nip05Repo = feedViewModel.nip05Repo,
-                    onHashtagClick = { clickedTag ->
-                        navController.navigate("hashtag/${java.net.URLEncoder.encode(clickedTag, "UTF-8")}")
-                    },
+                    onHashtagClick = openHashtag,
                     onRelayClick = { url ->
                         feedViewModel.setSelectedRelay(url)
                         feedViewModel.setFeedType(FeedType.RELAY)
@@ -3886,9 +3887,7 @@ fun WispNavHost(
                     isFollowing = { pubkey -> feedViewModel.contactRepo.isFollowing(pubkey) },
                     userPubkey = feedViewModel.getUserPubkey(),
                     nip05Repo = feedViewModel.nip05Repo,
-                    onHashtagClick = { tag ->
-                        navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                    },
+                    onHashtagClick = openHashtag,
                     onArticleClick = { k, a, d ->
                         navController.navigate(addressableContentRoute(k, a, d))
                     },
@@ -3928,9 +3927,7 @@ fun WispNavHost(
                 },
                 onBack = { navController.popBackStack() },
                 onProfileClick = { pubkey -> navController.navigate("profile/$pubkey") },
-                onHashtagClick = { tag ->
-                    navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                },
+                onHashtagClick = openHashtag,
                 onReply = { event ->
                     replyTarget = event
                     quoteTarget = null

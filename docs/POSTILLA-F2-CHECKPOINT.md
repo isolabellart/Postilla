@@ -1,0 +1,7 @@
+# F2.0 — Hashtag Navigation Continuity — checkpoint 21 dicembre 2026
+
+Baseline approvata 2.0.49 build 252, SHA 68b381c41c9b0a6609d7c978d98c8f57afe93617; backup verificato backup/postilla-v2.5-f2-20261221. main de2ef2937fb3e196b68b743390be24c7ab2408c6. CI baseline 50805983238, CodeQL 50805983340 success; 568 test da report precedente. Mandato Forma & Pigmento rev2.0 recuperato integralmente, F0/F1.1 e approvazioni consolidate; sorgenti eseguibili degli Studio non tutti disponibili.
+
+Audit 21/12 riutilizzato: UserProfileScreen e NavHost non passavano callback hashtag; stesso difetto precedente alla 2.0.49. Implementazione: callback comune su route esistente, profilo note/pinned/replies/bio, quote compatte, chiavi remember, protezione tap stesso hashtag, identificatori subscription distinti tra destinazioni. Preserva case e Unicode (tag relay esatti), nessuna nuova ricerca, nessuna modifica a cache o protocolli. Non estendere implicitamente la ricerca pubblica ai DM.
+
+Stato: modifica sorgente e test unitari aggiunti, NON ancora compilata/collaudata. Da verificare: nav Compose back/posizione in profilo, gallerie, articoli e altri renderer, subscription effettive, Unicode, case, test CI; audit rimanente F2.0 prima del gate. F2.1–F2.5 non ancora implementate. First Impression esclusa. Branch feature per checkpoint senza staging ad ogni commit; staging/2.0.50-f2-atelier-navigation-20261221 resta alla baseline fino a validazione finale. Nessun merge o pubblicazione.
