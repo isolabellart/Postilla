@@ -45,7 +45,7 @@ import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -419,7 +419,7 @@ fun PostCard(
                         }
                     },
                     enabled = !isTranslating && translationState.status != TranslationStatus.SAME_LANGUAGE,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     if (isTranslating) {
                         CircularProgressIndicator(
@@ -445,7 +445,7 @@ fun PostCard(
                                 translationState.status == TranslationStatus.DONE && showTranslation
                             ) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
@@ -472,20 +472,20 @@ fun PostCard(
                 val clipboardManager = LocalClipboardManager.current
                 IconButton(
                     onClick = { menuExpanded = true },
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         Icons.Default.MoreVert,
                         contentDescription = stringResource(R.string.cd_more_options),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.size(18.dp)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
                 PostillaDropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false }
                 ) {
-                    val danger = Color(0xFFE05252)
+                    val danger = MaterialTheme.colorScheme.error
                     NSpamFeedbackMenuAction(
                         event = event,
                         eventRepo = eventRepo,

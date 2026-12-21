@@ -60,7 +60,7 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
@@ -177,6 +177,8 @@ import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Schedule
+import com.darkwisp.app.ui.component.FormaHeaderPigment
+import com.darkwisp.app.ui.component.FormaIconButton
 import com.darkwisp.app.ui.component.PostillaBrandMark
 import com.darkwisp.app.ui.component.PostillaWordmark
 import androidx.compose.material.icons.outlined.Repeat
@@ -1192,6 +1194,11 @@ fun FeedScreen(
                             .background(MaterialTheme.colorScheme.surface)
                             .windowInsetsPadding(WindowInsets.statusBars)
                     ) {
+                    Box(Modifier.fillMaxWidth()) {
+                    FormaHeaderPigment(
+                        background = MaterialTheme.colorScheme.surface,
+                        alpha = com.darkwisp.app.ui.theme.FormaTokens.HeaderActionPigmentAlpha
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1218,17 +1225,12 @@ fun FeedScreen(
                             PostillaWordmark(fontSize = 23.sp)
                         }
 
-                        IconButton(
+                        FormaIconButton(
                             onClick = onSearch,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Search,
-                                contentDescription = stringResource(R.string.nav_search),
-                                modifier = Modifier.size(24.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = stringResource(R.string.nav_search),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
 
                         Box {
                             IconButton(
@@ -1459,6 +1461,7 @@ fun FeedScreen(
                                 )
                             }
                         }
+                    }
                     }
                     }
 
@@ -4196,10 +4199,10 @@ private fun PostillaFeedModeTab(
         modifier = modifier,
         onClick = onClick
     ) {
-        Canvas(Modifier.size(22.dp)) {
+        Canvas(Modifier.size(24.dp)) {
             val u = size.minDimension / 28f
             val stroke = Stroke(
-                width = 1.9f * u,
+                width = 1.75f.dp.toPx(),
                 cap = StrokeCap.Round,
                 join = StrokeJoin.Round
             )
@@ -4344,7 +4347,7 @@ private fun FeedContentFilterIconTab(
         Icon(
             imageVector = icon,
             contentDescription = description,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(24.dp),
             tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (selected) {

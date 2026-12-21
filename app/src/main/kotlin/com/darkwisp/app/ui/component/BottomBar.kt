@@ -15,7 +15,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.CurrencyBitcoin
 import androidx.compose.material.icons.outlined.Storefront
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
@@ -48,7 +48,7 @@ enum class BottomTab(
     val unselectedIconRes: Int? = null
 ) {
     HOME(Routes.FEED, R.string.nav_home, Icons.Outlined.Home, Icons.Outlined.Home),
-    WALLET(Routes.WALLET, R.string.nav_wallet, null, null, R.drawable.ic_wallet, R.drawable.ic_wallet_outlined),
+    WALLET(Routes.WALLET, R.string.nav_wallet, null, null, R.drawable.forma_wallet, R.drawable.forma_wallet),
     MARKETPLACE(Routes.MARKETPLACE, R.string.marketplace_title, Icons.Outlined.Storefront, Icons.Outlined.Storefront),
     MESSAGES(Routes.DM_LIST, R.string.nav_messages, Icons.Outlined.Forum, Icons.Outlined.Forum),
     NOTIFICATIONS(Routes.NOTIFICATIONS, R.string.nav_notifications, Icons.Outlined.Notifications, Icons.Outlined.Notifications)
@@ -76,7 +76,7 @@ fun WispBottomBar(
             .windowInsetsPadding(NavigationBarDefaults.windowInsets)
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .shadow(elevation = 10.dp, shape = capsuleShape)
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f), shape = capsuleShape)
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.FloatingSurfaceAlpha), shape = capsuleShape)
             .border(
                 BorderStroke(
                     width = 1.dp,
@@ -105,7 +105,7 @@ fun WispBottomBar(
                     .padding(horizontal = 4.dp, vertical = 2.dp)
                     .clip(capsuleShape)
                     .background(
-                        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                        color = if (selected) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha)
                         else Color.Transparent,
                         shape = capsuleShape
                     ),
@@ -119,16 +119,16 @@ fun WispBottomBar(
                 icon = {
                     val useBolt = com.darkwisp.app.ui.util.useBoltIcon()
                     Box(
-                        modifier = Modifier.requiredSize(26.dp),
+                        modifier = Modifier.requiredSize(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         val zapTint = if (selected) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant
                         if (tab == BottomTab.NOTIFICATIONS && isZapAnimating && useBolt) {
                             Icon(
-                                painter = painterResource(R.drawable.ic_bolt),
+                                painter = painterResource(R.drawable.forma_lightning),
                                 contentDescription = stringResource(tab.labelResId),
-                                modifier = Modifier.size(26.dp),
+                                modifier = Modifier.size(24.dp),
                                 tint = zapTint
                             )
                         } else {
@@ -137,7 +137,7 @@ fun WispBottomBar(
                                 Icon(
                                     painter = painterResource(iconResource),
                                     contentDescription = stringResource(tab.labelResId),
-                                    modifier = Modifier.size(26.dp),
+                                    modifier = Modifier.size(24.dp),
                                     tint = zapTint
                                 )
                             } else {
@@ -151,7 +151,7 @@ fun WispBottomBar(
                                 Icon(
                                     imageVector = icon!!,
                                     contentDescription = stringResource(tab.labelResId),
-                                    modifier = Modifier.size(26.dp),
+                                    modifier = Modifier.size(24.dp),
                                     tint = zapTint
                                 )
                             }
@@ -164,7 +164,7 @@ fun WispBottomBar(
                                     .align(Alignment.TopEnd)
                                     .offset(x = 2.dp, y = (-2).dp)
                                     .background(
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = com.darkwisp.app.ui.theme.PostillaPalette.Orange,
                                         shape = CircleShape
                                     )
                             )

@@ -60,14 +60,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -607,20 +607,20 @@ private fun NotificationFilterSheet(
                                 painter = painterResource(R.drawable.ic_coin_stack),
                                 contentDescription = null,
                                 tint = iconTint,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         } else if (useBolt) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_bolt),
                                 contentDescription = null,
                                 tint = iconTint,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         } else {
-                            Icon(filter.icon(), contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
+                            Icon(filter.icon(), contentDescription = null, tint = iconTint, modifier = Modifier.size(24.dp))
                         }
                     } else {
-                        Icon(filter.icon(), contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
+                        Icon(filter.icon(), contentDescription = null, tint = iconTint, modifier = Modifier.size(24.dp))
                     }
                     Spacer(Modifier.width(14.dp))
                     Text(
@@ -656,7 +656,7 @@ private fun NotificationFilterSheet(
                     contentDescription = null,
                     tint = if (chatRoomsEnabled) MaterialTheme.colorScheme.primary
                            else MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(24.dp)
                 )
                 Spacer(Modifier.width(14.dp))
                 Text(

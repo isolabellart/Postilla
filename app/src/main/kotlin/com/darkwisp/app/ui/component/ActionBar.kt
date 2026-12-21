@@ -27,7 +27,7 @@ import androidx.compose.material.icons.outlined.CurrencyBitcoin
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.ModeComment
 import androidx.compose.material.icons.outlined.Repeat
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -110,7 +110,7 @@ fun ActionBar(
                 Icons.Outlined.ModeComment,
                 contentDescription = stringResource(R.string.cd_reply),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(24.dp)
             )
         }
         // Hide the count when zero — matches iOS minimalistic action bar
@@ -157,7 +157,7 @@ fun ActionBar(
                         Icons.Outlined.FavoriteBorder,
                         contentDescription = stringResource(R.string.cd_react),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
@@ -189,7 +189,7 @@ fun ActionBar(
                         Icons.Outlined.Repeat,
                         contentDescription = stringResource(R.string.cd_repost),
                         tint = if (hasUserReposted) repostActiveColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
                 if (showRepostMenu) {
@@ -274,7 +274,7 @@ fun ActionBar(
                         painter = painterResource(R.drawable.ic_coin_stack),
                         contentDescription = stringResource(R.string.cd_zaps),
                         tint = zapTint,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 } else if (useZapBoltIcon) {
                     Icon(
@@ -288,7 +288,7 @@ fun ActionBar(
                         Icons.Outlined.CurrencyBitcoin,
                         contentDescription = stringResource(R.string.cd_zaps),
                         tint = zapTint,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
@@ -323,7 +323,7 @@ fun ActionBar(
                 if (isInList) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                 contentDescription = stringResource(R.string.cd_add_to_list),
                 tint = if (isInList) WispThemeColors.bookmarkColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(24.dp)
             )
         }
     }
