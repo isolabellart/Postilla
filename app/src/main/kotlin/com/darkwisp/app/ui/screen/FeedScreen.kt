@@ -1197,7 +1197,7 @@ fun FeedScreen(
                     Box(Modifier.fillMaxWidth()) {
                     FormaHeaderPigment(
                         background = MaterialTheme.colorScheme.surface,
-                        alpha = 0.26f
+                        alpha = com.darkwisp.app.ui.theme.FormaTokens.HeaderActionPigmentAlpha
                     )
                     Row(
                         modifier = Modifier

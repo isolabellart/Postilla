@@ -99,6 +99,23 @@ private fun formaResource(name: String): Int? = when (name.substringAfterLast('.
     "LocationOn" -> R.drawable.forma_location
     "EmojiEmotions" -> R.drawable.forma_smile
     "CurrencyBitcoin" -> R.drawable.forma_bitcoin
+    "TrackChanges" -> R.drawable.forma_target
+    "Router" -> R.drawable.forma_router
+    "BugReport" -> R.drawable.forma_bug
+    "FormatListBulleted" -> R.drawable.forma_list
+    "PhotoLibrary" -> R.drawable.forma_photos
+    "Category" -> R.drawable.forma_category
+    "GroupAdd" -> R.drawable.forma_group_add
+    "NotificationsOff" -> R.drawable.forma_bell_off
+    "BarChart" -> R.drawable.forma_chart
+    "AlternateEmail" -> R.drawable.forma_at
+    "UnfoldMore" -> R.drawable.forma_unfold_more
+    "UnfoldLess" -> R.drawable.forma_unfold_less
+    "VolumeUp" -> R.drawable.forma_volume
+    "AddReaction" -> R.drawable.forma_reaction
+    "FormatQuote" -> R.drawable.forma_quote
+    "PlayArrow" -> R.drawable.forma_play
+    "ArrowDropDown" -> R.drawable.forma_triangle
     else -> null
 }
 

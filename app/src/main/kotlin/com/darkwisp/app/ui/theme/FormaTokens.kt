@@ -22,7 +22,8 @@ object FormaTokens {
     const val FloatingSurfaceAlpha = 0.88f
     const val MenuSurfaceAlpha = 0.94f
     const val SelectionAlpha = 0.15f
-    const val HeaderPigmentAlpha = 0.42f
+    const val HeaderPigmentAlpha = 0.32f
+    const val HeaderActionPigmentAlpha = 0.20f
 }
 
 enum class FormaTextSize(val key: String, val multiplier: Float) {

@@ -113,7 +113,7 @@ private fun PostillaDrawerIcon(imageVector: ImageVector) {
     Icon(
         imageVector = imageVector,
         contentDescription = null,
-        modifier = Modifier.size(22.dp)
+        modifier = Modifier.size(24.dp)
     )
 }
 
@@ -640,7 +640,7 @@ fun WispDrawerContent(
                 Icon(
                     painter = painterResource(R.drawable.ic_onion),
                     contentDescription = stringResource(R.string.cd_tor_toggle),
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(24.dp),
                     tint = when (torState) {
                         is TorManager.State.On -> TorPurple
                         is TorManager.State.Starting, TorManager.State.Stopping -> TorAmber

@@ -52,7 +52,7 @@ fun FormaTopAppBar(
 ) {
     val background = colors.containerColor
     Box(modifier.fillMaxWidth().background(background)) {
-        FormaHeaderPigment(background, if (actions == null) FormaTokens.HeaderPigmentAlpha else 0.26f)
+        FormaHeaderPigment(background, if (actions == null) FormaTokens.HeaderPigmentAlpha else FormaTokens.HeaderActionPigmentAlpha)
         TopAppBar(
             title = title,
             navigationIcon = navigationIcon,

@@ -26,7 +26,7 @@ fun PostillaSettingsTitle(title: String, icon: ImageVector) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.primary
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }
