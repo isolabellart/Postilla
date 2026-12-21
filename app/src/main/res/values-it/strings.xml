@@ -1765,13 +1765,6 @@
     <string name="wallet_default_from_nostr_subtitle">Recupera il wallet compatibile con Wisp dalla chiave privata Nostr locale. I wallet esistenti non vengono mai sostituiti.</string>
     <string name="settings_haptic_feedback">Feedback aptico</string>
     <string name="settings_haptic_feedback_description">Usa risposte aptiche delicate per la navigazione e le azioni importanti. Le impostazioni di sistema Android vengono sempre rispettate.</string>
-    <string name="settings_swipe_tutorial">Guida alla navigazione swipe</string>
-    <string name="settings_swipe_tutorial_description">Rivedi come spostarti tra le sezioni principali di Postilla con gli swipe orizzontali.</string>
-    <string name="settings_replay_tutorial">Mostra di nuovo la guida</string>
-    <string name="onboarding_swipe_title">Esplora Postilla con uno swipe</string>
-    <string name="onboarding_swipe_body">Molte schermate principali di Postilla sono collegate da gesti orizzontali. Scorri a sinistra o a destra per passare da una sezione all\'altra: non devi tornare ogni volta al menu.</string>
-    <string name="onboarding_swipe_try">Prova uno swipe orizzontale in quest\'area.</string>
-    <string name="onboarding_swipe_success">Ecco fatto. Esplora Postilla seguendo il flusso dei tuoi gesti.</string>
     <string name="auth_nsec_npub_ncryptsec">nsec, ncryptsec o npub</string>
 
     <string name="nspam_report_spam">Segnala come spam</string>

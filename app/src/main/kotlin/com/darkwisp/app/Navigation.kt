@@ -82,7 +82,6 @@ import com.darkwisp.app.ui.screen.MediaCenterScreen
 import com.darkwisp.app.ui.screen.LivingMarkScreen
 import com.darkwisp.app.ui.screen.AuthScreen
 import com.darkwisp.app.ui.screen.SplashScreen
-import com.darkwisp.app.ui.screen.SwipeTutorialScreen
 import com.darkwisp.app.ui.screen.ComposeScreen
 import com.darkwisp.app.ui.screen.ContactPickerScreen
 import com.darkwisp.app.ui.screen.DmConversationScreen
@@ -1075,10 +1074,6 @@ fun WispNavHost(
             Box(Modifier.fillMaxSize())
         }
 
-        composable("swipe_tutorial") {
-            SwipeTutorialScreen(onBack = { navController.popBackStack() })
-        }
-
         composable(Routes.EXISTING_USER_ONBOARDING) {
             ExistingUserOnboardingScreen(
                 feedViewModel = feedViewModel,
@@ -1093,12 +1088,6 @@ fun WispNavHost(
         composable(Routes.FEED, enterTransition = {
             if (initialState.destination.route == Routes.LOADING) EnterTransition.None else null
         }) {
-            LaunchedEffect(loadingComplete) {
-                if (loadingComplete && !feedViewModel.interfacePrefs.isSwipeTutorialShown()) {
-                    feedViewModel.interfacePrefs.setSwipeTutorialShown(true)
-                    navController.navigate("swipe_tutorial") { launchSingleTop = true }
-                }
-            }
             val storyShareDmViewModel: DmConversationViewModel = viewModel()
             FeedScreen(
                 viewModel = feedViewModel,
@@ -4238,8 +4227,7 @@ fun WispNavHost(
                 onChanged = onInterfaceChanged,
                 appearance = appearance,
                 onSelectAppearance = onSelectAppearance,
-                onLegacyDmChanged = { feedViewModel.refreshDmsAndNotifications() },
-                onReplaySwipeTutorial = { navController.navigate("swipe_tutorial") }
+                onLegacyDmChanged = { feedViewModel.refreshDmsAndNotifications() }
             )
         }
 

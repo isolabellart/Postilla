@@ -95,9 +95,6 @@ class InterfacePreferences(context: Context) {
     fun setHapticFeedbackEnabled(enabled: Boolean) =
         prefs.edit().putBoolean("haptic_feedback_enabled", enabled).apply()
 
-    fun isSwipeTutorialShown(): Boolean = prefs.getBoolean("swipe_tutorial_shown", false)
-    fun setSwipeTutorialShown(shown: Boolean) =
-        prefs.edit().putBoolean("swipe_tutorial_shown", shown).apply()
 
     /** The drawer defaults to the right edge; left is available for left-handed use. */
     fun isDrawerOnRight(): Boolean = prefs.getBoolean(KEY_DRAWER_ON_RIGHT, true)
