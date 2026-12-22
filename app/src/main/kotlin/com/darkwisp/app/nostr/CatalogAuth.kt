@@ -1,0 +1,31 @@
+package com.darkwisp.app.nostr
+
+import java.net.URI
+
+internal fun catalogOrigin(link: String): String? {
+    val safe = catalogUrl(link) ?: return null
+    val uri = URI(safe)
+    val host = uri.host.lowercase()
+    if (host.length > 253 || host.split('.').any { it.startsWith("xn--") }) return null
+    if (uri.rawAuthority.lowercase() !in setOf(host, "$host:443")) return null
+    return "https://$host"
+}
+
+internal fun catalogTags(origin: String, challenge: String): List<List<String>>? {
+    if (origin != catalogOrigin(origin) || !challenge.matches(Regex("[a-f0-9]{64}"))) return null
+    return listOf(
+        listOf("u", "$origin/api/nostr/login/verify"),
+        listOf("method", "POST"),
+        listOf("domain", origin.removePrefix("https://")),
+        listOf("challenge", challenge)
+    )
+}
+
+internal suspend fun signCatalogChallenge(signer: NostrSigner, origin: String, challenge: String): String {
+    val tags = requireNotNull(catalogTags(origin, challenge))
+    val now = System.currentTimeMillis() / 1000
+    val event = signer.signEvent(27235, "", tags, now)
+    require(event.kind == 27235 && event.pubkey == signer.pubkeyHex && event.content.isEmpty() &&
+        event.tags == tags && event.created_at == now && event.verifySignature())
+    return event.toJson()
+}

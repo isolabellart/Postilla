@@ -218,6 +218,7 @@ fun UserProfileScreen(
     onRemoveEmojiSet: ((String, String) -> Unit)? = null,
     isEmojiSetAdded: ((String, String) -> Boolean)? = null,
     onOpenStorefront: (() -> Unit)? = null,
+    onCatalog: ((String) -> Unit)? = null,
     onMarketplaceListingClick: ((NostrEvent) -> Unit)? = null,
     onCurationClick: ((String, String, List<String>) -> Unit)? = null,
     storyRepo: com.darkwisp.app.repo.StoryRepository? = null,
@@ -869,6 +870,7 @@ fun UserProfileScreen(
                     paymentTargets = paymentTargets,
                     onPaymentTargetClick = { paymentTargetSheetTarget = it },
                     onOpenStorefront = onOpenStorefront,
+                    onCatalog = onCatalog,
                     hasActiveStory = authorStoryGroup != null,
                     hasUnseenStory = authorStoryGroup?.hasUnseen == true,
                     onOpenStory = if (authorStoryGroup != null) { { showAuthorStoryViewer = true } } else null
@@ -1479,6 +1481,7 @@ private fun ProfileHeader(
     paymentTargets: List<NipA3.PaymentTarget> = emptyList(),
     onPaymentTargetClick: (NipA3.PaymentTarget) -> Unit = {},
     onOpenStorefront: (() -> Unit)? = null,
+    onCatalog: ((String) -> Unit)? = null,
     hasActiveStory: Boolean = false,
     hasUnseenStory: Boolean = false,
     onOpenStory: (() -> Unit)? = null,
@@ -1668,7 +1671,7 @@ private fun ProfileHeader(
                 val catalogContext = LocalContext.current
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = {
-                    if (catalogLink != null) com.darkwisp.app.openCatalog(catalogContext, catalogLink)
+                    if (catalogLink != null) onCatalog?.invoke(catalogLink) ?: com.darkwisp.app.openCatalog(catalogContext, catalogLink)
                     else onOpenStorefront?.invoke()
                 }) {
                 Icon(Icons.Outlined.Storefront, contentDescription = null)
