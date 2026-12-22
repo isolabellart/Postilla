@@ -33,6 +33,14 @@ class ProfileViewModel(app: Application) : AndroidViewModel(app) {
     private val _name = MutableStateFlow("")
     val name: StateFlow<String> = _name
 
+    private val _catalog = MutableStateFlow("")
+    val catalog: StateFlow<String> = _catalog
+    private var catalogEdited = false
+    fun updateCatalog(url: String) {
+        catalogEdited = true
+        _catalog.value = url
+    }
+
     private val _about = MutableStateFlow("")
     val about: StateFlow<String> = _about
 
@@ -103,8 +111,10 @@ class ProfileViewModel(app: Application) : AndroidViewModel(app) {
     fun loadCurrentProfile(eventRepo: EventRepository, relayPool: RelayPool? = null) {
         val pubkeyHex = keyRepo.getPubkeyHex() ?: return
 
+        catalogEdited = false
         // Load from cache immediately
         val profile = eventRepo.getProfileData(pubkeyHex)
+        _catalog.value = profile?.bancarella.orEmpty()
         if (profile != null) {
             _name.value = profile.displayName?.ifBlank { null } ?: profile.name ?: ""
             _about.value = profile.about ?: ""
@@ -130,6 +140,7 @@ class ProfileViewModel(app: Application) : AndroidViewModel(app) {
                     eventRepo.addEvent(event)
                     val updated = eventRepo.getProfileData(pubkeyHex) ?: return@collect
                     _name.value = updated.displayName?.ifBlank { null } ?: updated.name ?: ""
+                    if (!catalogEdited) _catalog.value = updated.bancarella.orEmpty()
                     _about.value = updated.about ?: ""
                     _picture.value = updated.picture ?: ""
                     _nip05.value = updated.nip05 ?: ""
@@ -142,6 +153,7 @@ class ProfileViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun publishProfile(relayPool: RelayPool, signer: NostrSigner? = null): Boolean {
+        if (_catalog.value.isNotBlank() && com.darkwisp.app.nostr.catalogUrl(_catalog.value) == null) return false
         val s = signer ?: keyRepo.getKeypair()?.let { LocalSigner(it.privkey, it.pubkey) }
         if (s == null) {
             _error.value = "Not logged in"
@@ -155,6 +167,7 @@ class ProfileViewModel(app: Application) : AndroidViewModel(app) {
                     put("display_name", JsonPrimitive(_name.value))
                     put("name", JsonPrimitive(_name.value))
                 }
+                com.darkwisp.app.nostr.catalogUrl(_catalog.value)?.let { put("bancarella", JsonPrimitive(it)) }
                 if (_about.value.isNotBlank()) put("about", JsonPrimitive(_about.value))
                 if (_picture.value.isNotBlank()) put("picture", JsonPrimitive(_picture.value))
                 if (_nip05.value.isNotBlank()) put("nip05", JsonPrimitive(_nip05.value))

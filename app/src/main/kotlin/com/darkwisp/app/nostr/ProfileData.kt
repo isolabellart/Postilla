@@ -23,7 +23,8 @@ data class ProfileData(
      * Spec: https://github.com/shocknet/CLINK/blob/main/specs/clink-offers.md
      */
     val clinkOffer: String? = null,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val bancarella: String? = null
 ) {
     val displayString: String
         get() = displayName.takeUnlessBlank()
@@ -51,6 +52,7 @@ data class ProfileData(
                             ?: obj["noffer"]?.jsonPrimitive?.content
                             ?: obj["offer"]?.jsonPrimitive?.content
                         ).takeUnlessBlank(),
+                    bancarella = catalogUrl((obj["bancarella"] as? kotlinx.serialization.json.JsonPrimitive)?.content),
                     updatedAt = event.created_at
                 )
             } catch (_: Exception) {

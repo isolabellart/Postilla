@@ -74,6 +74,8 @@ fun ProfileEditScreen(
     signer: com.darkwisp.app.nostr.NostrSigner? = null
 ) {
     val name by viewModel.name.collectAsState()
+    val catalog by viewModel.catalog.collectAsState()
+    val invalidCatalog = catalog.isNotBlank() && com.darkwisp.app.nostr.catalogUrl(catalog) == null
     val about by viewModel.about.collectAsState()
     val picture by viewModel.picture.collectAsState()
     val nip05 by viewModel.nip05.collectAsState()
@@ -228,6 +230,16 @@ fun ProfileEditScreen(
             )
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
+                value = catalog,
+                onValueChange = { new -> if (!NsecPasteGuard.blockIfNsec(catalog, new)) viewModel.updateCatalog(new) },
+                label = { Text("Bancarella · HTTPS") },
+                placeholder = { Text("https://example.org/gallery") },
+                isError = invalidCatalog,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().scrollOnFocus()
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
                 value = nip05,
                 onValueChange = { new -> if (!NsecPasteGuard.blockIfNsec(nip05, new)) viewModel.updateNip05(new) },
                 label = { Text(stringResource(R.string.placeholder_nip05)) },
@@ -357,7 +369,7 @@ fun ProfileEditScreen(
                 onClick = {
                     if (viewModel.publishProfile(relayPool, signer = signer)) onBack()
                 },
-                enabled = !publishing,
+                enabled = !publishing && !invalidCatalog,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(if (publishing) stringResource(R.string.onboarding_publishing) else stringResource(R.string.btn_save_profile))

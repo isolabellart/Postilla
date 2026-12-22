@@ -1663,12 +1663,17 @@ private fun ProfileHeader(
             }
         }
 
-        if (onOpenStorefront != null) {
+        val catalogLink = profile?.bancarella
+            if (onOpenStorefront != null || catalogLink != null) {
+                val catalogContext = LocalContext.current
             Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onOpenStorefront) {
+            OutlinedButton(onClick = {
+                    if (catalogLink != null) com.darkwisp.app.openCatalog(catalogContext, catalogLink)
+                    else onOpenStorefront?.invoke()
+                }) {
                 Icon(Icons.Outlined.Storefront, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.marketplace_storefront))
+                Text(if (catalogLink != null) "Bancarella" else stringResource(R.string.marketplace_storefront))
             }
         }
 
