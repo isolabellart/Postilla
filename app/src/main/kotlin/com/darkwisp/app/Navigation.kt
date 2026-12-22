@@ -410,6 +410,18 @@ fun WispNavHost(
         }
     }
 
+    var catalogRequest by remember(activeSigner, accountSwitching) { mutableStateOf<String?>(null) }
+    val catalogGrants = remember(activeSigner, accountSwitching) { mutableSetOf<String>() }
+    val launchCatalog: (String) -> Unit = { link ->
+        if (activeSigner == null || accountSwitching || anonMode != null) openCatalog(context, link)
+        else catalogRequest = link
+    }
+    catalogRequest?.let { link ->
+        if (activeSigner != null && !accountSwitching && anonMode == null) {
+            CatalogLogin(link, activeSigner, catalogGrants) { catalogRequest = null }
+        }
+    }
+
     val watchlistOwnerPubkey = feedViewModel.getUserPubkey()
     val marketplaceWatchlistPriceTracker = remember(watchlistOwnerPubkey) {
         com.darkwisp.app.repo.MarketplaceWatchlistPriceTracker(context.applicationContext, watchlistOwnerPubkey)
@@ -2227,6 +2239,7 @@ fun WispNavHost(
                     navController.navigate("group_room/$encodedRelay/${android.net.Uri.encode(groupId)}")
                 },
                 onOpenStorefront = { navController.navigate("marketplace/seller/$pubkey") },
+                    onCatalog = launchCatalog,
                 onMarketplaceListingClick = { event -> navController.navigate(marketplaceAddressRoute(event)) },
                 onShareAsStory = { event -> profileStoryShareEvent = event },
                 storyRepo = feedViewModel.storyRepo,
@@ -5079,7 +5092,6 @@ fun WispNavHost(
         val ownSets by feedViewModel.bookmarkSetRepo.ownSets.collectAsState()
         val wishlist = remember(ownSets) { ownSets.firstOrNull { it.dTag == "dark-wisp-marketplace-watchlist" } }
         val priceChanges by marketplaceWatchlistPriceTracker.priceChanges.collectAsState()
-        val catalogContext = androidx.compose.ui.platform.LocalContext.current
         val drawerProfile = remember(bottomProfileKey, bottomProfileVersion) {
             bottomProfileKey?.let { feedViewModel.eventRepo.getProfileData(it) }
         }
@@ -5128,7 +5140,7 @@ fun WispNavHost(
                     val link = drawerProfile?.bancarella
                     if (link != null) {
                         atelierDrawerOpen = false
-                        openCatalog(catalogContext, link)
+                        launchCatalog(link)
                     } else bottomProfileKey?.let { closeAndNavigate("marketplace/seller/$it") }
                 },
                 onFeed = { atelierDrawerOpen = false; navController.popBackStack(Routes.FEED, false) },
