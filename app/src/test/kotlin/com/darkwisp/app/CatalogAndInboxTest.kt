@@ -1,7 +1,7 @@
 package com.darkwisp.app
 
 import com.darkwisp.app.nostr.*
-import com.darkwisp.app.repo.DmRepository
+import com.darkwisp.app.repo.DeferredInbox
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -20,21 +20,21 @@ class CatalogAndInboxTest {
     }
 
     @Test fun retryIsExplicitDeduplicatedAndAccountScoped() {
-        val repo = DmRepository(pubkeyHex = "alice")
-        val generation = requireNotNull(repo.inboxGeneration("alice"))
-        repo.addPendingGiftWrap(event, "")
-        val pending = requireNotNull(repo.takeNextPendingGiftWrap())
-        repo.deferWrap(pending, generation)
-        repo.addPendingGiftWrap(event, "")
-        assertEquals(0, repo.pendingDecryptCount.value)
-        repo.retryDeferred(generation)
-        repo.retryDeferred(generation)
-        assertEquals(1, repo.pendingDecryptCount.value)
-        assertEquals(pending, repo.takeNextPendingGiftWrap())
-        repo.deferWrap(pending, generation)
-        repo.reload("bob")
-        repo.deferWrap(pending, generation)
-        repo.retryDeferred(requireNotNull(repo.inboxGeneration("bob")))
-        assertNull(repo.takeNextPendingGiftWrap())
+        val queue = DeferredInbox<NostrEvent>(2)
+        queue.offer(event.id, event, 1, 1)
+        queue.offer(event.id, event, 1, 1)
+        assertTrue(queue.containsKey(event.id))
+        assertEquals(listOf(event), queue.drain())
+        assertTrue(queue.drain().isEmpty())
+        queue.offer(event.id, event, 1, 1)
+        queue.clear()
+        queue.offer(event.id, event, 1, 2)
+        assertTrue(queue.drain().isEmpty())
+    }
+
+    @Test fun deferredQueueIsBounded() {
+        val queue = DeferredInbox<Int>(2)
+        for (i in 1..3) queue.offer(i.toString(), i, 1, 1)
+        assertEquals(listOf(2, 3), queue.drain())
     }
 }

@@ -107,7 +107,7 @@ class DmRepository(
     private val pendingLegacyDms = mutableListOf<PendingLegacyDm>()
     private val pendingLock = Any()
     internal val inboxMutex = kotlinx.coroutines.sync.Mutex()
-    private val deferredWraps = linkedMapOf<String, PendingGiftWrap>()
+    private val deferredWraps = DeferredInbox<PendingGiftWrap>()
 
     internal fun inboxGeneration(owner: String): Long? =
         synchronized(lock) { accountGeneration.takeIf { owner == myPubkey } }
@@ -117,8 +117,7 @@ class DmRepository(
     internal fun deferWrap(wrap: PendingGiftWrap, generation: Long) {
         synchronized(pendingLock) {
             if (generation != accountGeneration || seenGiftWraps.containsKey(wrap.event.id)) return
-            deferredWraps[wrap.event.id] = wrap
-            if (deferredWraps.size > 512) deferredWraps.remove(deferredWraps.keys.first())
+            deferredWraps.offer(wrap.event.id, wrap, generation, accountGeneration)
         }
     }
 
@@ -126,10 +125,9 @@ class DmRepository(
         synchronized(pendingLock) {
             if (generation != accountGeneration) return
             val queued = pendingGiftWraps.mapTo(hashSetOf()) { it.event.id }
-            deferredWraps.values.filterTo(pendingGiftWraps) {
+            deferredWraps.drain().filterTo(pendingGiftWraps) {
                 !seenGiftWraps.containsKey(it.event.id) && queued.add(it.event.id)
             }
-            deferredWraps.clear()
             _pendingDecryptCount.value = pendingGiftWraps.size + pendingLegacyDms.size
         }
     }
