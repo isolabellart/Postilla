@@ -2462,8 +2462,8 @@ fun WispNavHost(
             val legacyDmEnabled by feedViewModel.interfacePrefs.legacyDmEnabled.collectAsState()
             LaunchedEffect(Unit) {
                 refreshInboxSubscriptionsIfStale()
-                // Decrypt pending gift wraps when signer is available
-                activeSigner?.let { dmListViewModel.decryptPending(it) }
+                // Retry temporary signer failures on inbox entry.
+                activeSigner?.let { dmListViewModel.decryptPending(it, retry = true) }
                 // Fetch profile metadata for all DM peers
                 val allParticipants = dmListViewModel.conversationList.value.flatMap { it.participants }
                 for (pubkey in allParticipants) {
@@ -5079,6 +5079,7 @@ fun WispNavHost(
         val ownSets by feedViewModel.bookmarkSetRepo.ownSets.collectAsState()
         val wishlist = remember(ownSets) { ownSets.firstOrNull { it.dTag == "dark-wisp-marketplace-watchlist" } }
         val priceChanges by marketplaceWatchlistPriceTracker.priceChanges.collectAsState()
+        val catalogContext = androidx.compose.ui.platform.LocalContext.current
         val drawerProfile = remember(bottomProfileKey, bottomProfileVersion) {
             bottomProfileKey?.let { feedViewModel.eventRepo.getProfileData(it) }
         }
@@ -5123,7 +5124,13 @@ fun WispNavHost(
                 },
                 onExitAnonMode = { atelierDrawerOpen = false; onExitAnonMode() },
                 onProfile = { bottomProfileKey?.let { closeAndNavigate("profile/$it") } },
-                onMyStorefront = { bottomProfileKey?.let { closeAndNavigate("marketplace/seller/$it") } },
+                onMyStorefront = {
+                    val link = drawerProfile?.bancarella
+                    if (link != null) {
+                        atelierDrawerOpen = false
+                        openCatalog(catalogContext, link)
+                    } else bottomProfileKey?.let { closeAndNavigate("marketplace/seller/$it") }
+                },
                 onFeed = { atelierDrawerOpen = false; navController.popBackStack(Routes.FEED, false) },
                 onSearch = { closeAndNavigate(Routes.SEARCH) },
                 onMessages = { closeAndNavigate(Routes.DM_LIST) },

@@ -1,5 +1,6 @@
 package com.darkwisp.app.viewmodel
 
+import kotlinx.coroutines.sync.withLock
 import android.content.ContentResolver
 import android.net.Uri
 import android.util.Log
@@ -269,14 +270,29 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
         val myPubkey = signer.pubkeyHex
 
         viewModelScope.launch(Dispatchers.Default) {
+            repo.inboxMutex.withLock {
+            val generation = repo.inboxGeneration(myPubkey) ?: return@launch
+            repo.retryDeferred(generation)
             if (repo.pendingDecryptCount.value == 0) return@launch
 
             repo.markDecryptingStart()
             try {
                 while (true) {
+                    if (repo.inboxGeneration(myPubkey) != generation) break
                     val wrap = repo.takeNextPendingGiftWrap() ?: break
                     try {
-                        val rumor = Nip17.unwrapGiftWrapRemote(signer, wrap.event) ?: continue
+                        val result = Nip17.unwrapGiftWrapWithDecrypt(wrap.event) { cipher, peer ->
+                            if (repo.inboxGeneration(myPubkey) == generation) signer.nip44Decrypt(cipher, peer) else null
+                        }
+                        if (repo.inboxGeneration(myPubkey) != generation) break
+                        val rumor = when (result) {
+                            is Nip17.GiftWrapUnwrapResult.Success -> result.rumor
+                            Nip17.GiftWrapUnwrapResult.Invalid -> continue
+                            Nip17.GiftWrapUnwrapResult.DecryptionUnavailable -> {
+                                repo.deferWrap(wrap, generation)
+                                continue
+                            }
+                        }
                         if (rumor.kind == com.darkwisp.app.nostr.Stories.KIND_STORY_VIEW_RECEIPT) {
                             storyRepository?.ingestStoryView(rumor)
                             continue
@@ -341,14 +357,15 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                         )
                         repo.addMessage(msg, convKey)
                     } catch (_: Exception) {
-                        // Individual wrap failed, continue with the rest
+                        repo.deferWrap(wrap, generation)
                     }
                 }
-                while (InterfacePreferences(getApplication()).isLegacyDmEnabled() && repo.decryptNextPendingLegacyDm(signer, muteRepo)) {
+                while (repo.inboxGeneration(myPubkey) == generation && InterfacePreferences(getApplication()).isLegacyDmEnabled() && repo.decryptNextPendingLegacyDm(signer, muteRepo)) {
                     // NIP-04 events are decrypted into the same account-scoped conversation repository.
                 }
             } finally {
                 repo.markDecryptingEnd()
+            }
             }
         }
     }

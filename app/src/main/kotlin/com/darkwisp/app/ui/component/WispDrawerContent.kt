@@ -524,7 +524,7 @@ fun WispDrawerContent(
         if (pubkey != null && !anonModeActive) {
             NavigationDrawerItem(
                 icon = { PostillaDrawerIcon(Icons.Outlined.Storefront) },
-                label = { Text(stringResource(R.string.drawer_my_storefront)) },
+                label = { Text(if (profile?.bancarella != null) "Bancarella" else stringResource(R.string.drawer_my_storefront)) },
                 selected = false,
                 onClick = onMyStorefront,
                 modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)

@@ -106,6 +106,31 @@ class DmRepository(
     private val pendingGiftWraps = mutableListOf<PendingGiftWrap>()
     private val pendingLegacyDms = mutableListOf<PendingLegacyDm>()
     private val pendingLock = Any()
+    internal val inboxMutex = kotlinx.coroutines.sync.Mutex()
+    private val deferredWraps = DeferredInbox<PendingGiftWrap>()
+
+    internal fun inboxGeneration(owner: String): Long? =
+        synchronized(lock) { accountGeneration.takeIf { owner == myPubkey } }
+
+    // Retry only on explicit inbox entry. Never signal the automatic collector
+    // while Amber is unavailable, or a denial could open an endless prompt loop.
+    internal fun deferWrap(wrap: PendingGiftWrap, generation: Long) {
+        synchronized(pendingLock) {
+            if (generation != accountGeneration || seenGiftWraps.containsKey(wrap.event.id)) return
+            deferredWraps.offer(wrap.event.id, wrap, generation, accountGeneration)
+        }
+    }
+
+    internal fun retryDeferred(generation: Long) {
+        synchronized(pendingLock) {
+            if (generation != accountGeneration) return
+            val queued = pendingGiftWraps.mapTo(hashSetOf()) { it.event.id }
+            deferredWraps.drain().filterTo(pendingGiftWraps) {
+                !seenGiftWraps.containsKey(it.event.id) && queued.add(it.event.id)
+            }
+            _pendingDecryptCount.value = pendingGiftWraps.size + pendingLegacyDms.size
+        }
+    }
 
     private val _conversationList = MutableStateFlow<List<DmConversation>>(emptyList())
     val conversationList: StateFlow<List<DmConversation>> = _conversationList
@@ -497,6 +522,7 @@ class DmRepository(
         }
         synchronized(pendingLock) {
             // Dedup by event id
+            if (deferredWraps.containsKey(event.id)) return
             if (pendingGiftWraps.any { it.event.id == event.id }) return
             pendingGiftWraps.add(PendingGiftWrap(event, relayUrl))
             _pendingDecryptCount.value = pendingGiftWraps.size + pendingLegacyDms.size
@@ -614,6 +640,7 @@ class DmRepository(
         }
         synchronized(pendingLock) {
             pendingGiftWraps.clear()
+            deferredWraps.clear()
             pendingLegacyDms.clear()
             _pendingDecryptCount.value = 0
         }
