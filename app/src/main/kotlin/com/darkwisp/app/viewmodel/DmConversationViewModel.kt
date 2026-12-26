@@ -279,8 +279,9 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 while (true) {
                     if (repo.inboxGeneration(myPubkey) != generation) break
-                    val wrap = repo.takeNextPendingGiftWrap() ?: break
+                    val wrap = repo.takeNextPendingGiftWrap(generation) ?: break
                     try {
+                        if (!Nip17.addressedTo(wrap.event, myPubkey)) continue
                         val result = Nip17.unwrapGiftWrapWithDecrypt(wrap.event) { cipher, peer ->
                             if (repo.inboxGeneration(myPubkey) == generation) signer.nip44Decrypt(cipher, peer) else null
                         }
@@ -326,7 +327,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                             val emojiUrl = if (emojiContent.startsWith(":") && emojiContent.endsWith(":")) {
                                 com.darkwisp.app.nostr.Nip30.parseEmojiTags(rumor.tags)[emojiContent.removeSurrounding(":")]
                             } else null
-                            repo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, emojiContent, rumor.createdAt, emojiUrl))
+                            repo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, emojiContent, rumor.createdAt, emojiUrl), generation)
                             continue
                         }
 
@@ -355,9 +356,10 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                             debugGiftWrapJson = wrap.event.toJson(),
                             debugRumorJson = Nip17.rumorToJson(rumor)
                         )
-                        repo.addMessage(msg, convKey)
-                    } catch (_: Exception) {
+                        repo.addMessage(msg, convKey, generation)
+                    } catch (error: Exception) {
                         repo.deferWrap(wrap, generation)
+                        if (error is kotlinx.coroutines.CancellationException) throw error
                     }
                 }
                 while (repo.inboxGeneration(myPubkey) == generation && InterfacePreferences(getApplication()).isLegacyDmEnabled() && repo.decryptNextPendingLegacyDm(signer, muteRepo)) {
@@ -888,7 +890,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (e: Exception) {
                     _messageText.value = text
                     _sendError.value = "Failed to send message"
-                    Log.w("DmConversation", "Send failed (remote signer)", e)
+                    Log.w("DmConversation", "Send failed (remote signer)")
                 } finally {
                     _sending.value = false
                     _miningStatus.value = PowStatus.Idle
@@ -1014,7 +1016,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _messageText.value = text
                 _sendError.value = "Failed to send message"
-                Log.w("DmConversation", "Send failed (local signer)", e)
+                Log.w("DmConversation", "Send failed (local signer)")
             } finally {
                 _sending.value = false
                 _miningStatus.value = PowStatus.Idle
@@ -1124,7 +1126,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
             } catch (error: Exception) {
                 _messageText.value = text
                 _sendError.value = getApplication<Application>().getString(R.string.dm_legacy_delivery_unconfirmed)
-                Log.w("DmConversation", "NIP-04 send failed", error)
+                Log.w("DmConversation", "NIP-04 send failed")
             } finally {
                 _sending.value = false
                 _miningStatus.value = PowStatus.Idle
@@ -1214,7 +1216,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 dmRepo?.addReaction(conversationKey, targetEventId, DmReaction(myPubkey, emoji, System.currentTimeMillis() / 1000, emojiUrl))
             } catch (e: Exception) {
-                Log.w("DmConversation", "sendReaction failed", e)
+                Log.w("DmConversation", "sendReaction failed")
             }
         }
     }
@@ -1252,7 +1254,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
         if (!outcome.confirmed) {
             Log.w(
                 "DmConversation",
-                "Gift wrap ${eventId.take(12)} was not acknowledged by any recipient DM relay"
+                "Gift wrap was not acknowledged by any recipient DM relay"
             )
             return emptySet()
         }
@@ -1280,7 +1282,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                     sentRelayUrls.add(url)
                 }
             } catch (e: Exception) {
-                Log.w("DmConversation", "Failed to send to relay $url", e)
+                Log.w("DmConversation", "Delivery relay unavailable")
             }
         }
         return sentRelayUrls

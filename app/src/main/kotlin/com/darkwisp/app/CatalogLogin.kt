@@ -82,23 +82,24 @@ internal fun CatalogLogin(link: String, signer: NostrSigner, grants: MutableSet<
         "catalog_" + MessageDigest.getInstance("SHA-256").digest("$key@$origin".toByteArray())
             .joinToString("") { "%02x".format(it) }
     }
-    val scope = rememberCoroutineScope()
-    var approved by remember(profile) { mutableStateOf(profile in grants) }
+    var approved by remember(profile) { mutableStateOf(false) }
+    var checkSession by remember(profile) { mutableStateOf(profile in grants) }
     var failed by remember(profile) { mutableStateOf(false) }
     var ready by remember(profile) { mutableStateOf(false) }
     var browser by remember(profile) { mutableStateOf<WebView?>(null) }
     val external = { close(); openCatalog(context, link) }
-    if (!approved || failed) {
+    if ((!approved && !checkSession) || failed) {
         LaunchedEffect(failed) { if (failed) grants.remove(profile) }
         AlertDialog(onDismissRequest = close,
             title = { Text("Bancarella · Nostr") },
             text = { Text((if (failed) "⚠ " else "") + origin + "\n\n" + key.take(12) + "…" + key.takeLast(8)) },
-            confirmButton = { TextButton(onClick = { failed = false; approved = true }) {
+            confirmButton = { TextButton(onClick = { checkSession = false; failed = false; approved = true }) {
                 Text(stringResource(if (failed) R.string.btn_retry else R.string.auth_log_in))
             } },
             dismissButton = { TextButton(onClick = external) { Text("↗ " + stringResource(R.string.group_flag_open_label)) } })
         return
     }
+    val scope = rememberCoroutineScope()
     DisposableEffect(profile) {
         onDispose {
             browser?.apply { stopLoading(); destroy() }
@@ -137,6 +138,7 @@ internal fun CatalogLogin(link: String, signer: NostrSigner, grants: MutableSet<
                             domStorageEnabled = true
                             javaScriptEnabled = true
                         }
+                        val consent = CatalogConsent(approved)
                         var signing = false
                         var firstPage = true
                         w.webViewClient = object : WebViewClient() {
@@ -150,7 +152,8 @@ internal fun CatalogLogin(link: String, signer: NostrSigner, grants: MutableSet<
                             }
                         }
                         WebViewCompat.addWebMessageListener(w, "PostillaAuth", setOf(origin)) { view, msg, source, main, reply ->
-                            if (!main || source.toString().trimEnd('/') != origin || browser !== view || ready || failed) return@addWebMessageListener
+                            if ((!approved && !checkSession) || !main || source.toString().trimEnd('/') != origin || browser !== view || ready || failed) return@addWebMessageListener
+                            if (msg.type != androidx.webkit.WebMessageCompat.TYPE_STRING) return@addWebMessageListener
                             val data = msg.data.orEmpty()
                             when {
                                 data == "ready" -> {
@@ -161,6 +164,11 @@ internal fun CatalogLogin(link: String, signer: NostrSigner, grants: MutableSet<
                                 }
                                 data == "failed" -> { grants.remove(profile); failed = true }
                                 !signing && catalogTags(origin, data) != null -> {
+                                    if (!consent.consume()) {
+                                        grants.remove(profile)
+                                        checkSession = false
+                                        return@addWebMessageListener
+                                    }
                                     signing = true
                                     scope.launch {
                                         val signed = runCatching { withContext(Dispatchers.IO) {

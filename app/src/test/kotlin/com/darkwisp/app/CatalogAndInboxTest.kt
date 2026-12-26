@@ -37,4 +37,12 @@ class CatalogAndInboxTest {
         for (i in 1..3) queue.offer(i.toString(), i, 1, 1)
         assertEquals(listOf(2, 3), queue.drain())
     }
+
+    @Test fun oldGenerationCannotRequeueAfterRoundTrip() {
+        val queue = DeferredInbox<Int>()
+        queue.offer("late", 1, 1, 3)
+        queue.offer("current", 2, 3, 3)
+        assertEquals(listOf(2), queue.drain())
+        assertTrue(queue.drain().isEmpty())
+    }
 }

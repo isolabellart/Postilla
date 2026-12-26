@@ -26,4 +26,9 @@ class RelayEventDedupPolicyTest {
     fun `ordinary feed subscriptions keep normal event deduplication`() {
         assertFalse(RelayEventDedupPolicy.shouldBypass("feed-main"))
     }
+
+    @Test fun inboxLookupCanReceiveAnAlreadyVerifiedEventAgain() {
+        assertTrue(RelayEventDedupPolicy.shouldBypass("dm_relay_abc_1"))
+        assertFalse(RelayEventDedupPolicy.shouldBypass("feed_dm_relay_abc_1"))
+    }
 }

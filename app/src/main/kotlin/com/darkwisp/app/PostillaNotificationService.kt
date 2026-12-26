@@ -803,6 +803,9 @@ class PostillaNotificationService : Service() {
         event: NostrEvent
     ): Nip17.GiftWrapUnwrapResult = withContext(Dispatchers.IO) {
         try {
+            if (!Nip17.addressedTo(event, expectedUserPubkey)) {
+                return@withContext Nip17.GiftWrapUnwrapResult.Invalid
+            }
             val keyRepository = KeyRepository(applicationContext)
             if (keyRepository.getPubkeyHex() != expectedUserPubkey) {
                 return@withContext Nip17.GiftWrapUnwrapResult.DecryptionUnavailable

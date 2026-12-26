@@ -52,4 +52,16 @@ class DmRelayLookupCacheTest {
 
         assertNull(selected)
     }
+
+    @Test fun lookupRequiresPeerAndKindAndRetainsLatestRevocation() {
+        val peer = "aa".repeat(32)
+        val old = com.darkwisp.app.nostr.NostrEvent("ff".repeat(32), peer, 5L, 10050,
+            listOf(listOf("relay", "wss://inbox.example")), "", "")
+        val clear = old.copy(id = "11".repeat(32), created_at = 6L, tags = emptyList())
+        assertNull(DmRelayLookup.selectInboxEvent(peer, null, old.copy(kind = 10002)))
+        assertNull(DmRelayLookup.selectInboxEvent(peer, null, old.copy(pubkey = "bb".repeat(32))))
+        assertEquals(clear, DmRelayLookup.selectInboxEvent(peer, old, clear))
+        assertEquals(clear, DmRelayLookup.selectInboxEvent(peer, clear, old))
+        assertEquals(clear, DmRelayLookup.selectInboxEvent(peer, old.copy(created_at = 6L), clear))
+    }
 }

@@ -2,6 +2,15 @@ package com.darkwisp.app.nostr
 
 import java.net.URI
 
+/** Existing cookies allow a session check only. A signature needs a fresh tap. */
+internal class CatalogConsent(private var permitted: Boolean) {
+    fun consume(): Boolean {
+        if (!permitted) return false
+        permitted = false
+        return true
+    }
+}
+
 internal fun catalogOrigin(link: String): String? {
     val safe = catalogUrl(link) ?: return null
     val uri = URI(safe)

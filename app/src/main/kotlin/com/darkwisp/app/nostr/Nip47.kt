@@ -245,9 +245,20 @@ object Nip47 {
         val clientPubkey = connection.clientPubkey.toHex()
         if (event.kind != 23195 || !event.pubkey.equals(servicePubkey, ignoreCase = true)) return false
         if (!event.verifySignature()) return false
-        if (event.tags.none { it.size >= 2 && it[0] == "p" && it[1].equals(clientPubkey, ignoreCase = true) }) return false
-        if (event.tags.none { it.size >= 2 && it[0] == "e" && it[1].equals(expectedRequestId, ignoreCase = true) }) return false
-        return true
+        fun unique(tag: String) = event.tags.singleOrNull { it.firstOrNull() == tag }?.getOrNull(1)
+        return unique("p").equals(clientPubkey, ignoreCase = true) &&
+            unique("e").equals(expectedRequestId, ignoreCase = true)
+    }
+
+    internal fun matchesRequest(request: NwcRequest, response: NwcResponse): Boolean {
+        if (response is NwcResponse.Error) return true
+        return when (request) {
+            NwcRequest.GetBalance -> response is NwcResponse.Balance
+            NwcRequest.GetInfo -> response is NwcResponse.NodeInfo
+            is NwcRequest.PayInvoice -> response is NwcResponse.PayInvoiceResult
+            is NwcRequest.MakeInvoice -> response is NwcResponse.MakeInvoiceResult
+            is NwcRequest.ListTransactions -> response is NwcResponse.ListTransactionsResult
+        }
     }
 
     /** SHA-256(preimage) must equal the BOLT11 payment hash. */

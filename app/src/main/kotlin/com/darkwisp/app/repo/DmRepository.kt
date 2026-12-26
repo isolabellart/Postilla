@@ -274,10 +274,11 @@ class DmRepository(
         }
     }
 
-    fun addMessage(msg: DmMessage, convKey: String) {
+    fun addMessage(msg: DmMessage, convKey: String, expectedGeneration: Long? = null) {
         var isNewIncoming = false
         val keyedConversation = storageKey(convKey, msg.protocol)
         synchronized(lock) {
+            if (expectedGeneration != null && expectedGeneration != accountGeneration) return
             val existingMsgId = seenGiftWraps.get(msg.giftWrapId)
             if (existingMsgId != null) {
                 if (msg.relayUrls.isNotEmpty()) {
@@ -323,8 +324,9 @@ class DmRepository(
             }
             messages.add(msg)
             messages.sortBy { it.createdAt }
+            // Only enqueue here. The serial worker handles encryption and disk access.
+            myPubkey?.let { persistence?.queueMessage(it, msg) }
         }
-        myPubkey?.let { persistence?.queueMessage(it, msg) }
         if (isNewIncoming) {
             _dmReceived.tryEmit(Unit)
         }
@@ -370,8 +372,8 @@ class DmRepository(
                     _dmNotifications.value = if (sorted.size > 200) sorted.take(200) else sorted
                 }
             }
+            updated?.let { msg -> myPubkey?.let { persistence?.queueMessage(it, msg) } }
         }
-        updated?.let { msg -> myPubkey?.let { persistence?.queueMessage(it, msg) } }
         updateConversationList()
     }
 
@@ -379,9 +381,10 @@ class DmRepository(
      * Add a private DM reaction to the message with [messageId] in conversation [convKey].
      * If the original message was sent by the local user, also emits a DM_REACTION notification.
      */
-    fun addReaction(convKey: String, messageId: String, reaction: DmReaction) {
+    fun addReaction(convKey: String, messageId: String, reaction: DmReaction, expectedGeneration: Long? = null) {
         var updated: DmMessage? = null
         synchronized(lock) {
+            if (expectedGeneration != null && expectedGeneration != accountGeneration) return
             val messages = conversations.get(convKey) ?: return
             val idx = messages.indexOfFirst { it.rumorId == messageId || it.id == messageId }
             if (idx < 0) return
@@ -415,8 +418,8 @@ class DmRepository(
                     _dmNotifications.value = if (sorted.size > 200) sorted.take(200) else sorted
                 }
             }
+            updated?.let { msg -> myPubkey?.let { persistence?.queueMessage(it, msg) } }
         }
-        updated?.let { msg -> myPubkey?.let { persistence?.queueMessage(it, msg) } }
         updateConversationList()
     }
 
@@ -541,20 +544,15 @@ class DmRepository(
 
     /** Decrypt one pending kind-4 event through NIP-55; failed decryptions stay queued for a later retry. */
     suspend fun decryptNextPendingLegacyDm(signer: NostrSigner, muteRepository: MuteRepository? = null): Boolean {
+        val owner = signer.pubkeyHex
+        val generation = inboxGeneration(owner) ?: return false
         val pending = synchronized(pendingLock) {
+            if (generation != accountGeneration) return false
             val next = pendingLegacyDms.removeFirstOrNull()
             _pendingDecryptCount.value = pendingGiftWraps.size + pendingLegacyDms.size
             next
         } ?: return false
 
-        val owner = myPubkey
-        if (owner == null) {
-            synchronized(pendingLock) {
-                pendingLegacyDms.add(0, pending)
-                _pendingDecryptCount.value = pendingGiftWraps.size + pendingLegacyDms.size
-            }
-            return false
-        }
         try {
             val event = pending.event
             val taggedPeer = event.tags.firstOrNull { it.size >= 2 && it[0] == "p" }?.get(1)
@@ -577,25 +575,26 @@ class DmRepository(
                 encryptedFileMetadata = encryptedMedia,
                 protocol = DmProtocol.NIP04
             )
-            addMessage(msg, conversationKey(listOf(peerPubkey, owner)))
+            addMessage(msg, conversationKey(listOf(peerPubkey, owner)), generation)
         } catch (error: Exception) {
             // Keep the encrypted event for a later retry (e.g. signer approval/cancellation).
             // Returning false stops the current drain loop instead of retrying forever.
             synchronized(pendingLock) {
-                if (pendingLegacyDms.none { it.event.id == pending.event.id }) {
+                if (generation == accountGeneration && pendingLegacyDms.none { it.event.id == pending.event.id }) {
                     pendingLegacyDms.add(0, pending)
                 }
                 _pendingDecryptCount.value = pendingGiftWraps.size + pendingLegacyDms.size
             }
-            android.util.Log.w("DmRepository", "NIP-04 decrypt failed for ${pending.event.id.take(12)}: ${error.message}")
+            if (error is kotlinx.coroutines.CancellationException) throw error
             return false
         }
         return true
     }
 
     /** Pop a single pending gift wrap for decryption. Returns null when empty. */
-    fun takeNextPendingGiftWrap(): PendingGiftWrap? {
+    fun takeNextPendingGiftWrap(expectedGeneration: Long? = null): PendingGiftWrap? {
         return synchronized(pendingLock) {
+            if (expectedGeneration != null && expectedGeneration != accountGeneration) return null
             val wrap = pendingGiftWraps.removeFirstOrNull()
             _pendingDecryptCount.value = pendingGiftWraps.size + pendingLegacyDms.size
             wrap
