@@ -9,7 +9,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.material.icons.outlined.WifiTethering
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import coil3.compose.AsyncImage
@@ -238,7 +245,7 @@ fun StoryRail(
                 Column(Modifier.width(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     if (stream != null) {
                         AtelierStoryTile(stream.activity.image, profile?.picture, unseen = true, live = true,
-                            onClick = { liveTarget = stream }, description = label)
+                            onClick = { liveTarget = stream }, description = stringResource(R.string.tab_live) + " · " + label)
                     } else if (group != null) {
                         val media = group.stories.lastOrNull()?.media
                         AtelierStoryTile(media?.let { if (it.isVideo) it.previewUrl else it.url }, profile?.picture,
@@ -467,6 +474,30 @@ private val AtelierCutCorner = GenericShape { size, _ ->
     close()
 }
 
+/** Shape from signal 03, gold from 05. The dot and waves remain fully opaque. */
+@Composable
+private fun LiveSignal(modifier: Modifier) {
+    val gold = com.darkwisp.app.ui.theme.PostillaPalette.Gold
+    val halo by rememberInfiniteTransition(label = "live-signal").animateFloat(
+        initialValue = 0.04f, targetValue = 0.19f,
+        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+        label = "live-halo"
+    )
+    Canvas(modifier) {
+        val unit = size.minDimension / 54f
+        drawCircle(gold, radius = 26f * unit, alpha = halo)
+        drawCircle(gold, radius = 5f * unit)
+        val stroke = Stroke(width = 5.3f * unit, cap = StrokeCap.Round)
+        for (index in 0..1) {
+            val radius = (14f + 10f * index) * unit
+            val origin = Offset(center.x - radius, center.y - radius)
+            val bounds = Size(radius * 2f, radius * 2f)
+            drawArc(gold, -45f, 90f, false, origin, bounds, style = stroke)
+            drawArc(gold, 135f, 90f, false, origin, bounds, style = stroke)
+        }
+    }
+}
+
 @Composable
 private fun AtelierStoryTile(imageUrl: String?, avatarUrl: String?, unseen: Boolean, live: Boolean, onClick: () -> Unit,
     add: Boolean = false, description: String? = null) {
@@ -488,10 +519,7 @@ private fun AtelierStoryTile(imageUrl: String?, avatarUrl: String?, unseen: Bool
             }
         } else if (unseen) {
             if (live) {
-                Box(Modifier.align(Alignment.TopEnd).size(17.dp).background(orange, RoundedCornerShape(4.dp)),
-                    contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.WifiTethering, null, modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onPrimary)
-                }
+                LiveSignal(Modifier.align(Alignment.TopEnd).size(17.dp))
             } else {
                 Image(painterResource(R.drawable.forma_story_tab), null, modifier = Modifier.align(Alignment.TopEnd).size(17.dp))
             }

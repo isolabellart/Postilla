@@ -349,7 +349,6 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
     val eventCacheVersion: StateFlow<Int> = _eventCacheVersion
 
     // Reply count tracking
-    private val replyCounts = LruCache<String, Int>(15000)
     private val _replyCountVersion = MutableStateFlow(0)
     val replyCountVersion: StateFlow<Int> = _replyCountVersion
 
@@ -394,8 +393,6 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
     private val userReactionEventIds = LruCache<String, MutableSet<String>>(30000)
     private data class ReactionRecord(val targetKeys: List<String>, val authorPubkey: String, val emoji: String)
     private val reactionRecordsById = LruCache<String, ReactionRecord>(30000)
-    // Reply dedup: parentEventId -> set of counted reply event IDs (LRU so it evicts with replyCounts)
-    private val countedReplyIds = LruCache<String, MutableSet<String>>(15000)
     // Reply index: rootEventId -> set of reply event IDs (for thread cache seeding)
     private val rootReplyIds = ConcurrentHashMap<String, MutableSet<String>>()
 
@@ -702,6 +699,11 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
     }
 
     fun addEvent(event: NostrEvent) {
+        // A screen collector can run before the router has authenticated the receipt.
+        // Do not let it consume the event ID and suppress the authenticated delivery.
+        val checkedZap = if (event.kind == 9735) {
+            com.darkwisp.app.nostr.ZapReceipts.verifiedPayment(event) ?: return
+        } else null
         if (event.kind == Nip88.KIND_POLL_RESPONSE) {
             val isNew = event.id !in seenEventIds
             Log.d("POLL", "[EventRepo] addEvent kind=1018 id=${event.id.take(12)} isNew=$isNew pubkey=${event.pubkey.take(8)}")
@@ -922,7 +924,7 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
                 val targetId = Nip57.getZappedEventId(event)
                     ?: resolveAddressableTarget(event)
                     ?: return
-                val (paymentHash, msats) = com.darkwisp.app.nostr.ZapReceipts.verifiedPayment(event) ?: return
+                val (paymentHash, msats) = checkedZap ?: return
                 val sats = msats / 1000L
                 val detail = zapperPk?.let {
                     ZapDetail(it, sats, zapMessage, isPrivate = Nip57.isPrivateZap(event), receiptEventId = event.id)
@@ -1402,6 +1404,10 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
     }
 
     fun cacheEvent(event: NostrEvent) {
+        if (event.kind == 9735) {
+            addEvent(event)
+            return
+        }
         // Cache-only resolution must respect NIP-09 tombstones too; otherwise a stale
         // naddr/preview lookup could reintroduce a withdrawn addressable listing.
         if (!isVisible(event)) return
@@ -1955,19 +1961,16 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
     fun getZapDetails(eventId: String): List<ZapDetail> = zapLedger.details(eventId)
 
     fun addReplyCount(parentEventId: String, replyEventId: String): Boolean {
-        val seen = countedReplyIds.get(parentEventId)
-            ?: mutableSetOf<String>().also { countedReplyIds.put(parentEventId, it) }
-        if (!seen.add(replyEventId)) return false
-        rootReplyIds.getOrPut(parentEventId) { ConcurrentHashMap.newKeySet() }.add(replyEventId)
-        val current = replyCounts.get(parentEventId) ?: 0
-        replyCounts.put(parentEventId, current + 1)
+        // The thread index is the authority for both identity and count across collectors.
+        val replies = rootReplyIds.getOrPut(parentEventId) { ConcurrentHashMap.newKeySet() }
+        if (!replies.add(replyEventId)) return false
         replyCountDirtyFlag = true
         markEventVersionDirty(parentEventId)
         return true
     }
 
     fun getReplyCount(eventId: String): Int =
-        maxOf(replyCounts.get(eventId) ?: 0, dittoStats.get(eventId)?.replies ?: 0)
+        maxOf(rootReplyIds[eventId]?.size ?: 0, dittoStats.get(eventId)?.replies ?: 0)
 
     /** Returns the current user's most recent reply to [eventId], if cached. */
     fun getMyReplyTo(eventId: String, myPubkey: String): NostrEvent? {
@@ -2629,7 +2632,6 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
         _authorFilter.value = null
         clearFeed()
         clearRelayFeed()
-        replyCounts.evictAll()
         zapLedger.clear()
         eventRelays.evictAll()
         repostAuthors.evictAll()
@@ -2646,7 +2648,6 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
         countedMarketplaceReactionEmoji.evictAll()
         userReactionEventIds.evictAll()
         reactionRecordsById.evictAll()
-        countedReplyIds.evictAll()
         rootReplyIds.clear()
         _profileVersion.value = 0
         _quotedEventVersion.value = 0

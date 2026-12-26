@@ -191,13 +191,7 @@ class ArticleViewModel : ViewModel() {
                 if (!subId.startsWith("article-engage")) return@collect
                 when (event.kind) {
                     7, 6 -> eventRepo.addEvent(event)
-                    9735 -> {
-                        eventRepo.addEvent(event)
-                        val zapperPubkey = eventRepo.resolveZapSender(event).first
-                        if (zapperPubkey != null && eventRepo.getProfileData(zapperPubkey) == null) {
-                            metadataFetcher.addToPendingProfiles(zapperPubkey)
-                        }
-                    }
+                    // EventRouter admits kind 9735 only after provider and invoice checks.
                 }
             }
         }

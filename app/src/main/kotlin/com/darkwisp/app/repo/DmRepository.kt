@@ -264,7 +264,7 @@ class DmRepository(
                 }
             }
             for (zap in msg.zaps) {
-                val flatId = "dmzap:${zap.zapperPubkey}:${msg.rumorId.ifEmpty { msg.id }}"
+                val flatId = zap.notificationKey(msg.rumorId.ifEmpty { msg.id })
                 if (dmNotifIds.add(flatId)) {
                     val peerPubkey = if (msg.participants.size > 1) convKey
                                      else msg.participants.firstOrNull() ?: convKey
@@ -367,22 +367,23 @@ class DmRepository(
      * Add a zap receipt to the DM message identified by [messageId] (rumorId or internal id)
      * in conversation [convKey].
      */
-    fun addZap(convKey: String, messageId: String, zap: DmZap) {
+    fun addZap(convKey: String, messageId: String, zap: DmZap, expectedGeneration: Long) {
         var updated: DmMessage? = null
         synchronized(lock) {
+            if (expectedGeneration != accountGeneration) return
             val messages = conversations.get(convKey) ?: return
             val idx = messages.indexOfFirst { it.rumorId == messageId || it.id == messageId }
             if (idx < 0) return
             val existing = messages[idx]
-            // Dedupe by zapperPubkey + timestamp
-            if (existing.zaps.any { it.zapperPubkey == zap.zapperPubkey && it.timestamp == zap.timestamp }) return
-            messages[idx] = existing.copy(zaps = existing.zaps + zap)
+            val merged = zap.mergeInto(existing.zaps)
+            if (merged === existing.zaps) return
+            messages[idx] = existing.copy(zaps = merged)
             updated = messages[idx]
 
             // Notify if the original message was sent by the local user
             val isMine = myPubkey != null && existing.senderPubkey == myPubkey
-            if (isMine) {
-                val flatId = "dmzap:${zap.zapperPubkey}:${messageId}"
+            if (isMine && merged.size > existing.zaps.size) {
+                val flatId = zap.notificationKey(messageId)
                 if (dmNotifIds.add(flatId)) {
                     val peerPubkey = if (existing.participants.size > 1) convKey
                                      else existing.participants.firstOrNull() ?: convKey

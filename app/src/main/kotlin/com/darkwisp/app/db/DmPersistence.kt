@@ -54,7 +54,7 @@ class DmPersistence(context: android.content.Context) {
     private data class ReactionDto(val authorPubkey: String, val emoji: String, val timestamp: Long, val emojiUrl: String? = null)
 
     @Serializable
-    private data class ZapDto(val zapperPubkey: String, val sats: Long, val timestamp: Long)
+    private data class ZapDto(val zapperPubkey: String, val sats: Long, val timestamp: Long, val receiptKey: String? = null)
 
     @Serializable
     private data class FileMetadataDto(
@@ -161,7 +161,7 @@ class DmPersistence(context: android.content.Context) {
         )
         val zapsJson = json.encodeToString(
             ListSerializer(ZapDto.serializer()),
-            msg.zaps.map { ZapDto(it.zapperPubkey, it.sats, it.timestamp) }
+            msg.zaps.map { ZapDto(it.zapperPubkey, it.sats, it.timestamp, it.receiptKey) }
         )
         val fileJson = msg.encryptedFileMetadata?.let {
             json.encodeToString(FileMetadataDto.serializer(), FileMetadataDto(
@@ -221,7 +221,7 @@ class DmPersistence(context: android.content.Context) {
                 replyToId = replyToId,
                 participants = participants,
                 reactions = reactions.map { DmReaction(it.authorPubkey, it.emoji, it.timestamp, it.emojiUrl) },
-                zaps = zaps.map { DmZap(it.zapperPubkey, it.sats, it.timestamp) },
+                zaps = zaps.map { DmZap(it.zapperPubkey, it.sats, it.timestamp, it.receiptKey) },
                 emojiMap = emojiMap,
                 encryptedFileMetadata = fileMeta,
                 debugGiftWrapJson = debugGiftWrapJson,
