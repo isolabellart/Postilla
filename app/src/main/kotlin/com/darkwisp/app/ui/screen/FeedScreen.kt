@@ -258,7 +258,6 @@ fun FeedScreen(
     onGroupRoom: ((String, String) -> Unit)? = null,
     onLiveStreamClick: ((String, String, String?) -> Unit)? = null,
     fetchGroupPreview: (suspend (String, String) -> com.darkwisp.app.repo.GroupPreview?)? = null,
-    scrollToTopTrigger: Int = 0,
     onScanResult: (String) -> Unit = {},
     // Mini-wallet widget (wisp-ios #474 port). The drawer observes the
     // shared WalletViewModel's state via these; onWalletRefresh is the
@@ -316,15 +315,15 @@ fun FeedScreen(
         storyGroups.flatMap { group -> group.stories.map { it.id } }.toSet()
     )
     val trackedOwnStories by viewModel.trackedOwnStories.collectAsState()
-    val showStoriesStrip = (feedType != FeedType.WITH_REPLIES && contentFilter == FeedContentFilter.STORIES_ONLY) ||
-        (contentFilter == FeedContentFilter.ALL && !storiesHidden && feedType != FeedType.TRENDING)
-    val showLiveStreamsStrip = (feedType != FeedType.WITH_REPLIES && contentFilter == FeedContentFilter.LIVE_STREAMS_ONLY) ||
-        (contentFilter == FeedContentFilter.ALL && !liveStreamsHidden)
+    val (showStoriesStrip, showLiveStreamsStrip) = com.darkwisp.app.viewmodel.homeDiscovery(
+        feedType, contentFilter, storiesHidden, liveStreamsHidden
+    )
     var viewingStoryAuthorPubkey by remember { mutableStateOf<String?>(null) }
     var viewingStoryId by remember { mutableStateOf<String?>(null) }
-    var storyShareEvent by remember { mutableStateOf<NostrEvent?>(null) }
-    var showStoryComposer by remember { mutableStateOf(false) }
-    var storyComposerQuotedEvent by remember { mutableStateOf<NostrEvent?>(null) }
+    val storySession by viewModel.accountGeneration.collectAsState()
+    var storyShareEvent by remember(storySession) { mutableStateOf<NostrEvent?>(null) }
+    var showStoryComposer by remember(storySession) { mutableStateOf(false) }
+    var storyComposerQuotedEvent by remember(storySession) { mutableStateOf<NostrEvent?>(null) }
     var showStoryManager by remember { mutableStateOf(false) }
     val storyReplyPrefix = stringResource(R.string.story_reply_prefix)
     var autoHideFeedChrome by remember { mutableStateOf(interfacePrefs.isFeedChromeAutoHideEnabled()) }
@@ -383,12 +382,8 @@ fun FeedScreen(
         onFeedChromeVisibilityChanged(!autoHideFeedChrome || feedChromeVisible)
     }
 
-    var handledScrollTrigger by rememberSaveable { mutableStateOf(scrollToTopTrigger) }
-    LaunchedEffect(scrollToTopTrigger) {
-        if (scrollToTopTrigger != handledScrollTrigger) {
-            handledScrollTrigger = scrollToTopTrigger
-            listState.scrollToItem(0)
-        }
+    com.darkwisp.app.ui.component.OnSectionReselected(com.darkwisp.app.ui.component.BottomTab.HOME) {
+        listState.animateScrollToItem(0)
     }
     val userPubkey = viewModel.getUserPubkey()
     val switchingStartup by viewModel.accountSwitching.collectAsState()

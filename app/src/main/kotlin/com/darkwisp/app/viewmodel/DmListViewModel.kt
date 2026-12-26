@@ -85,7 +85,7 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
 
         // Remote signer mode: store raw gift wraps, decrypt later when user views DMs
         if (keyRepo.getSigningMode() == SigningMode.REMOTE) {
-            repo.addPendingGiftWrap(event, relayUrl)
+            repo.addPendingGiftWrap(event, relayUrl, repo.inboxGeneration(owner) ?: return)
             return
         }
 
@@ -201,6 +201,7 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
                 while (true) {
                     if (repo.inboxGeneration(myPubkey) != generation) break
                     val wrap = repo.takeNextPendingGiftWrap(generation) ?: break
+                    var retire = false
                     try {
                         if (!Nip17.addressedTo(wrap.event, myPubkey)) continue
                         val result = Nip17.unwrapGiftWrapWithDecrypt(wrap.event) { cipher, peer ->
@@ -208,8 +209,11 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         if (repo.inboxGeneration(myPubkey) != generation) break
                         val rumor = when (result) {
-                            is Nip17.GiftWrapUnwrapResult.Success -> result.rumor
-                            Nip17.GiftWrapUnwrapResult.Invalid -> continue
+                            is Nip17.GiftWrapUnwrapResult.Success -> result.rumor.also { retire = true }
+                            Nip17.GiftWrapUnwrapResult.Invalid -> {
+                                repo.finishNonMessage(wrap.event.id, generation)
+                                continue
+                            }
                             Nip17.GiftWrapUnwrapResult.DecryptionUnavailable -> {
                                 repo.deferWrap(wrap, generation)
                                 continue
@@ -251,10 +255,14 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
                             debugGiftWrapJson = wrap.event.toJson(),
                             debugRumorJson = Nip17.rumorToJson(rumor)
                         )
+                        retire = false
                         repo.addMessage(msg, convKey, generation)
                     } catch (error: Exception) {
+                        retire = false
                         repo.deferWrap(wrap, generation)
                         if (error is kotlinx.coroutines.CancellationException) throw error
+                    } finally {
+                        if (retire) repo.finishNonMessage(wrap.event.id, generation)
                     }
                 }
                 while (repo.inboxGeneration(myPubkey) == generation && InterfacePreferences(getApplication()).isLegacyDmEnabled() && repo.decryptNextPendingLegacyDm(signer, muteRepo)) {

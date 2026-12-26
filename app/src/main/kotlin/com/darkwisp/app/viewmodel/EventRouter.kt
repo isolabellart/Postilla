@@ -113,19 +113,54 @@ class EventRouter(
         return true
     }
 
+    private val pendingZapProfiles = PendingZapProfiles()
+
     fun clearSelfDataTimestamps() {
+        pendingZapProfiles.clear()
         selfDataTimestamps.clear()
     }
 
+    private fun recordDmZap(event: NostrEvent, sender: String?, generation: Long?) {
+        if (generation == null) return
+        val target = event.tags.singleOrNull { it.firstOrNull() == "e" }?.getOrNull(1) ?: return
+        val (conversation, message) = dmRepo.findByRumorId(target) ?: return
+        val (payment, msats) = com.darkwisp.app.nostr.ZapReceipts.verifiedPayment(event) ?: return
+        if (msats < 1000L) return
+        // A message-local identifier keeps the payment hash and invoice out of DM storage.
+        val key = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("dm-zap:$target:$payment".toByteArray()).toHex()
+        dmRepo.addZap(conversation, message,
+            DmZap(sender ?: event.pubkey, msats / 1000L, event.created_at, key), generation)
+    }
+
     suspend fun processRelayEvent(event: NostrEvent, relayUrl: String, subscriptionId: String) {
+        val zapGeneration = if (event.kind == 9735) getUserPubkey()?.let { dmRepo.inboxGeneration(it) } else null
         if (event.kind == 9735) {
             val recipient = event.tags.singleOrNull { it.firstOrNull() == "p" }?.getOrNull(1) ?: return
-            val address = eventRepo.getProfileData(recipient)?.lud16
-            if (address.isNullOrBlank()) {
+            val account = getUserPubkey()
+            val profile = eventRepo.getProfileData(recipient)
+            if (profile == null) {
+                if (account != null && zapGeneration != null) {
+                    pendingZapProfiles.offer(recipient, event, relayUrl, subscriptionId, account, zapGeneration)
+                }
                 metadataFetcher.addToPendingProfiles(recipient)
                 return
             }
-            if (!com.darkwisp.app.nostr.ZapReceipts.authenticate(event, recipient, address, recipient == getUserPubkey())) return
+            val address = profile.lud16?.takeIf { it.isNotBlank() } ?: return
+            if (!com.darkwisp.app.nostr.ZapReceipts.authenticate(event, recipient, address, recipient == account)) return
+            if (getUserPubkey() != account || eventRepo.getProfileData(recipient)?.lud16 != address ||
+                (account != null && dmRepo.inboxGeneration(account) != zapGeneration)) return
+            if (subscriptionId.startsWith("thread-reactions") ||
+                subscriptionId.startsWith("article-engage") ||
+                subscriptionId.startsWith("hashtag-engage-")) {
+                eventRepo.addEvent(event)
+                eventRepo.addEventRelay(event.id, relayUrl)
+                val sender = eventRepo.resolveZapSender(event).first
+                if (sender != null && eventRepo.getProfileData(sender) == null) {
+                    metadataFetcher.addToPendingProfiles(sender)
+                }
+                return
+            }
         }
         if (event.kind == Nip88.KIND_POLL_RESPONSE) {
             Log.d("POLL", "[EventRouter] received kind 1018 id=${event.id.take(12)} sub=$subscriptionId relay=$relayUrl")
@@ -152,19 +187,7 @@ class EventRouter(
                     9735 -> {
                         eventRepo.addEvent(event)
                         eventRepo.addEventRelay(event.id, relayUrl)
-                        // Associate with a DM message if the e-tag points to a known rumorId
-                        val eTagId = event.tags.firstOrNull { it.size >= 2 && it[0] == "e" }?.get(1)
-                        if (eTagId != null) {
-                            val (convKey, msgId) = dmRepo.findByRumorId(eTagId)
-                                ?.let { it.first to it.second } ?: (null to null)
-                            if (convKey != null && msgId != null) {
-                                val sats = Nip57.getZapAmountSats(event)
-                                if (sats > 0) {
-                                    val zapperPubkey = eventRepo.resolveZapSender(event).first ?: event.pubkey
-                                    dmRepo.addZap(convKey, msgId, DmZap(zapperPubkey, sats, event.created_at))
-                                }
-                            }
-                        }
+                        recordDmZap(event, eventRepo.resolveZapSender(event).first, zapGeneration)
                     }
                     1, Nip22.KIND_COMMENT -> {
                         eventRepo.cacheEvent(event)
@@ -250,18 +273,7 @@ class EventRouter(
                 if (zapperPubkey != null && eventRepo.getProfileData(zapperPubkey) == null) {
                     metadataFetcher.addToPendingProfiles(zapperPubkey)
                 }
-                // Associate with a DM message if the e-tag points to a known rumorId
-                val eTagId = event.tags.firstOrNull { it.size >= 2 && it[0] == "e" }?.get(1)
-                if (eTagId != null) {
-                    val found = dmRepo.findByRumorId(eTagId)
-                    if (found != null) {
-                        val sats = Nip57.getZapAmountSats(event)
-                        if (sats > 0) {
-                            val zapper = zapperPubkey ?: event.pubkey
-                            dmRepo.addZap(found.first, found.second, DmZap(zapper, sats, event.created_at))
-                        }
-                    }
-                }
+                recordDmZap(event, zapperPubkey, zapGeneration)
             }
         } else if (subscriptionId == "thread-root" || subscriptionId == "thread-replies" ||
                    subscriptionId.startsWith("thread-reactions")) {
@@ -603,6 +615,15 @@ class EventRouter(
                 if (myPubkey != null && event.pubkey == myPubkey) contactRepo.updateFromEvent(event)
             }
         }
+        // Delivery before metadata must still pass the complete provider, signature and invoice path.
+        if (event.kind == 0 && eventRepo.getProfileData(event.pubkey) != null) {
+            val owner = getUserPubkey()
+            val generation = owner?.let { dmRepo.inboxGeneration(it) }
+            for (item in pendingZapProfiles.take(event.pubkey, owner, generation)) {
+                if (getUserPubkey() != item.account || dmRepo.inboxGeneration(item.account) != item.generation) break
+                processRelayEvent(item.event, item.relay, item.subscription)
+            }
+        }
     }
 
     companion object {
@@ -657,7 +678,7 @@ class EventRouter(
         dmRepo.updateLatestGiftWrapTimestamp(event.created_at)
         // Remote signer mode: store raw gift wraps, decrypt later when user views DMs
         if (keyRepo.getSigningMode() == SigningMode.REMOTE) {
-            dmRepo.addPendingGiftWrap(event, relayUrl)
+            dmRepo.addPendingGiftWrap(event, relayUrl, generation)
             return
         }
 

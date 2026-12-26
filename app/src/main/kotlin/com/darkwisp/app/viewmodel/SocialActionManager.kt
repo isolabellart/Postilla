@@ -633,8 +633,7 @@ class SocialActionManager(
             _zapInProgress.value = _zapInProgress.value - event.id
             result.fold(
                 onSuccess = {
-                    val myPubkey = if (isAnonymous) "" else (getUserPubkey() ?: "")
-                    eventRepo.addOptimisticZap(event.id, myPubkey, amountMsats / 1000, message, isPrivate)
+                    // Wallet feedback is separate from the totals, which require a verified receipt.
                     _zapSuccess.tryEmit(event.id)
                 },
                 onFailure = { e ->

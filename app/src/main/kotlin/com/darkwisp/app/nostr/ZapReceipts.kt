@@ -42,7 +42,8 @@ internal object ZapReceipts {
     }
 
     @Synchronized fun amount(event: NostrEvent): Long = (verified[event.id]?.second ?: 0L) / 1000L
-    @Synchronized fun payment(event: NostrEvent): String? = verified[event.id]?.first
+    @Synchronized fun verifiedPayment(event: NostrEvent): Pair<String, Long>? = verified[event.id]
+    fun payment(event: NostrEvent): String? = verifiedPayment(event)?.first
 
     private fun NostrEvent.unique(name: String) =
         tags.singleOrNull { it.firstOrNull() == name }?.getOrNull(1)

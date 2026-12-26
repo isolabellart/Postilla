@@ -236,23 +236,29 @@ fun WispBottomBar(
                         modifier = Modifier.size(24.dp))
                     PostillaDropdownMenu(expanded = filterOpen, onDismissRequest = { filterOpen = false }) {
                         val filters = listOf(
-                            FeedContentFilter.ALL to R.string.tab_all,
-                            FeedContentFilter.ARTICLES_ONLY to R.string.tab_articles,
-                            FeedContentFilter.TEXT_ONLY to R.string.tab_text,
-                            FeedContentFilter.PHOTOS_ONLY to R.string.profile_gallery_photos,
-                            FeedContentFilter.VIDEOS_ONLY to R.string.media_category_videos,
-                            FeedContentFilter.AUDIO_ONLY to R.string.media_category_audio,
-                            FeedContentFilter.LINKS_ONLY to R.string.forma_filter_links,
-                            FeedContentFilter.GALLERY_ONLY to R.string.tab_gallery,
-                            FeedContentFilter.POLLS_ONLY to R.string.tab_polls,
-                            FeedContentFilter.MARKETPLACE_ONLY to R.string.tab_marketplace,
-                            FeedContentFilter.STORIES_ONLY to R.string.tab_stories,
-                            FeedContentFilter.LIVE_STREAMS_ONLY to R.string.tab_live
+                            Triple(FeedContentFilter.ALL, R.string.tab_all, R.drawable.studio01_i016),
+                            Triple(FeedContentFilter.TEXT_ONLY, R.string.tab_text, R.drawable.studio01_i017),
+                            Triple(FeedContentFilter.ARTICLES_ONLY, R.string.tab_articles, R.drawable.studio01_i018),
+                            Triple(FeedContentFilter.GALLERY_ONLY, R.string.tab_gallery, R.drawable.studio01_i019),
+                            Triple(FeedContentFilter.POLLS_ONLY, R.string.tab_polls, R.drawable.studio01_i020),
+                            Triple(FeedContentFilter.PHOTOS_ONLY, R.string.profile_gallery_photos, R.drawable.studio01_i021),
+                            Triple(FeedContentFilter.VIDEOS_ONLY, R.string.media_category_videos, R.drawable.studio01_i022),
+                            Triple(FeedContentFilter.AUDIO_ONLY, R.string.media_category_audio, R.drawable.studio01_i023),
+                            Triple(FeedContentFilter.LINKS_ONLY, R.string.forma_filter_links, R.drawable.studio01_i024),
+                            Triple(FeedContentFilter.MARKETPLACE_ONLY, R.string.tab_marketplace, R.drawable.studio01_i002),
+                            Triple(FeedContentFilter.STORIES_ONLY, R.string.tab_stories, R.drawable.studio01_i025),
+                            Triple(FeedContentFilter.LIVE_STREAMS_ONLY, R.string.tab_live, R.drawable.studio01_i026)
                         )
-                        filters.filter { allowSectionFilters || it.first in setOf(FeedContentFilter.ALL, FeedContentFilter.TEXT_ONLY) }
-                            .forEach { (filter, label) ->
-                                DropdownMenuItem(text = { Text(stringResource(label), color =
-                                    if (selectedFilter == filter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) },
+                        filters.filter { allowSectionFilters || it.first == FeedContentFilter.ALL || it.first == FeedContentFilter.TEXT_ONLY }
+                            .forEach { (filter, label, drawable) ->
+                                val active = selectedFilter == filter
+                                val color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(label), color = color) },
+                                    leadingIcon = { Icon(painterResource(drawable), null, Modifier.size(24.dp), tint = color) },
+                                    trailingIcon = {
+                                        if (active) Box(Modifier.size(6.dp).background(color, CircleShape))
+                                    },
                                     onClick = { filterOpen = false; onFilterSelected(filter) })
                             }
                     }

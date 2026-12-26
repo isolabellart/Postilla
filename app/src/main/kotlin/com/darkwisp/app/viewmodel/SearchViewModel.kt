@@ -195,6 +195,8 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun prepareAuthorSearch(profile: ProfileData) {
+        // Invalidate outstanding subscriptions and debounces before installing a new author.
+        clear()
         _filter.value = SearchFilter.NOTES
         _authorFilter.value = profile
         _authorSearchResults.value = emptyList()

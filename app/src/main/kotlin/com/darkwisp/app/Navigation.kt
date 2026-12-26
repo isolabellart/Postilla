@@ -35,6 +35,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.darkwisp.app.ui.component.LocalSectionTaps
+import com.darkwisp.app.ui.component.SectionChromeScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -454,7 +457,7 @@ fun WispNavHost(
 
     var replyTarget by remember { mutableStateOf<NostrEvent?>(null) }
     var quoteTarget by remember { mutableStateOf<NostrEvent?>(null) }
-    var scrollToTopTrigger by remember { mutableStateOf(0) }
+    val sectionTaps = remember { kotlinx.coroutines.flow.MutableSharedFlow<BottomTab>(extraBufferCapacity = 1) }
     var addToListEventId by remember { mutableStateOf<String?>(null) }
 
     // Multi-account state
@@ -670,8 +673,11 @@ fun WispNavHost(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     var feedChromeVisible by rememberSaveable { mutableStateOf(true) }
-    LaunchedEffect(currentRoute) {
-        if (currentRoute != Routes.FEED) feedChromeVisible = true
+    val chromeDensity = androidx.compose.ui.platform.LocalDensity.current
+    val autoHide = feedViewModel.interfacePrefs.isFeedChromeAutoHideEnabled()
+    var sectionVisible by remember(navBackStackEntry, autoHide, accountSwitching) { mutableStateOf(true) }
+    val chromeScroll = remember(navBackStackEntry, chromeDensity, autoHide, accountSwitching) {
+        SectionChromeScroll(chromeDensity) { sectionVisible = it }
     }
 
     // The normal feed already subscribes to NIP-99 kinds. Do not start a
@@ -977,7 +983,10 @@ fun WispNavHost(
                 )
             ) {
                 if (!imeVisible) FloatingAudioPlayer()
-                AnimatedVisibility(visible = shouldShowFloatingNavigation(showBottomBar, currentRoute == Routes.FEED, feedChromeVisible, imeVisible)) {
+                AnimatedVisibility(visible = shouldShowFloatingNavigation(
+                    showBottomBar && (!autoHide || currentRoute == Routes.FEED || sectionVisible),
+                    currentRoute == Routes.FEED, !autoHide || feedChromeVisible, imeVisible
+                )) {
                     WispBottomBar(
                         currentRoute = currentRoute,
                         hasUnreadHome = newNoteCount > 0,
@@ -998,7 +1007,8 @@ fun WispNavHost(
                         onAvatarClick = { atelierDrawerOpen = true },
                         onTabSelected = { tab ->
                             if (currentRoute == tab.route) {
-                                scrollToTopTrigger++
+                                sectionVisible = true
+                                sectionTaps.tryEmit(tab)
                             } else {
                                 if (tab == BottomTab.WALLET) walletViewModel.navigateHome()
                                 navController.navigate(tab.route) {
@@ -1023,7 +1033,10 @@ fun WispNavHost(
 
     // Consume the already reserved inset so nested Scaffold/IME padding cannot double it.
     val bottomSpace = PaddingValues(bottom = chromePadding.calculateBottomPadding())
-    Box(modifier = Modifier.fillMaxSize().padding(bottomSpace).consumeWindowInsets(bottomSpace)) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalSectionTaps provides sectionTaps) {
+    val scrollModifier = if (showBottomBar && autoHide && currentRoute != Routes.FEED && !imeVisible)
+        Modifier.nestedScroll(chromeScroll) else Modifier
+    Box(modifier = Modifier.fillMaxSize().padding(bottomSpace).consumeWindowInsets(bottomSpace).then(scrollModifier)) {
     NavHost(
         navController = navController,
         startDestination = startDestination,
@@ -1146,7 +1159,6 @@ fun WispNavHost(
                 viewModel = feedViewModel,
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
-                scrollToTopTrigger = scrollToTopTrigger,
                 startupHandoff = startupHandoff,
                 onStartupFrameReady = {
                     if (navController.currentDestination?.route == Routes.FEED) {
@@ -2026,10 +2038,10 @@ fun WispNavHost(
             val isOwnProfile = pubkey == feedViewModel.getUserPubkey()
             val userProfileViewModel: UserProfileViewModel = viewModel()
             val profileStoryDmViewModel: DmConversationViewModel = viewModel()
-            val profileStoryContacts by feedViewModel.contactRepo.followList.collectAsState()
-            var profileStoryShareEvent by remember { mutableStateOf<NostrEvent?>(null) }
-            var profileStoryComposerQuotedEvent by remember { mutableStateOf<NostrEvent?>(null) }
-            var showProfileStoryComposer by remember { mutableStateOf(false) }
+            var sharedSource by remember(npub) { mutableStateOf<NostrEvent?>(null) }
+            sharedSource?.let { source ->
+                SharePublicSource(source, feedViewModel, profileStoryDmViewModel, activeSigner) { sharedSource = null }
+            }
             LaunchedEffect(pubkey) {
                 userProfileViewModel.loadProfile(
                     pubkey = pubkey,
@@ -2167,19 +2179,17 @@ fun WispNavHost(
                 onOpenEmojiLibrary = { showProfileEmojiLibrary = true },
                 onSearchAuthor = {
                     val authorProfile = userProfileViewModel.profile.value
-                        ?: ProfileData(pubkey = pubkey, name = null, displayName = null, about = null, picture = null, nip05 = null, banner = null, lud16 = null, updatedAt = 0)
-                    searchViewModel.prepareAuthorSearch(authorProfile)
-                    navController.navigate(Routes.SEARCH) {
-                        popUpTo(Routes.FEED) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
+                    // Keep the exact profile entry and its scroll position under this search.
+                    searchViewModel.prepareAuthorSearch(authorProfile?.takeIf { it.pubkey == pubkey }
+                        ?: ProfileData(pubkey = pubkey, name = null, displayName = null, about = null,
+                            picture = null, nip05 = null, banner = null, lud16 = null, updatedAt = 0))
+                    navController.navigate(Routes.SEARCH) { launchSingleTop = true }
                 },
                 onPayInvoice = { bolt11 -> feedViewModel.payInvoice(bolt11) },
                 onOpenStorefront = { navController.navigate("marketplace/seller/$pubkey") },
                     onCatalog = launchCatalog,
                 onMarketplaceListingClick = { event -> navController.navigate(marketplaceAddressRoute(event)) },
-                onShareAsStory = { event -> profileStoryShareEvent = event },
+                onShareAsStory = { sharedSource = it },
                 storyRepo = feedViewModel.storyRepo,
                 onReactStory = { storyEvent, emoji -> feedViewModel.toggleReaction(storyEvent, emoji) },
                 onQuickReplyStory = { authorPubkey, message ->
@@ -2210,62 +2220,6 @@ fun WispNavHost(
                     feedViewModel.customEmojiRepo.userEmojiList.value?.setReferences?.contains(ref) ?: false
                 }
             )
-            profileStoryShareEvent?.let { sharedEvent ->
-                com.darkwisp.app.ui.component.StoryShareSheet(
-                    event = sharedEvent,
-                    contacts = profileStoryContacts,
-                    eventRepo = feedViewModel.eventRepo,
-                    onSendToRecipient = { recipientPubkey, message ->
-                        profileStoryDmViewModel.sendOneOffNip17(
-                            recipientPubkey = recipientPubkey,
-                            message = message,
-                            dmRepository = feedViewModel.dmRepo,
-                            relayListRepository = feedViewModel.relayListRepo,
-                            relayPool = feedViewModel.relayPool,
-                            powPreferences = feedViewModel.powPrefs,
-                            myPubkeyHex = feedViewModel.getUserPubkey(),
-                            signer = activeSigner
-                        )
-                    },
-                    onAddToOwnStory = {
-                        profileStoryComposerQuotedEvent = sharedEvent
-                        profileStoryShareEvent = null
-                        showProfileStoryComposer = true
-                    },
-                    onDismiss = { profileStoryShareEvent = null }
-                )
-            }
-            if (showProfileStoryComposer) {
-                com.darkwisp.app.ui.component.StoryComposerDialog(
-                    eventRepo = feedViewModel.eventRepo,
-                    defaultAutoDelete = feedViewModel.interfacePrefs.isAutoDeleteExpiredStories(),
-                    initialQuotedEvent = profileStoryComposerQuotedEvent,
-                    onPublish = { rawBytes, sourceMime, isVideo, dim, durationSeconds, caption, title, contentWarning, overlays, link, keepStory ->
-                        feedViewModel.publishStory(
-                            rawBytes = rawBytes,
-                            sourceMime = sourceMime,
-                            isVideo = isVideo,
-                            dim = dim,
-                            durationSeconds = durationSeconds,
-                            caption = caption,
-                            title = title,
-                            contentWarning = contentWarning,
-                            overlays = overlays,
-                            link = link,
-                            keepStory = keepStory
-                        )
-                    },
-                    onPublished = {
-                        showProfileStoryComposer = false
-                        profileStoryComposerQuotedEvent = null
-                        feedViewModel.refreshStories()
-                    },
-                    onDismiss = {
-                        showProfileStoryComposer = false
-                        profileStoryComposerQuotedEvent = null
-                    }
-                )
-            }
             if (showProfileEmojiLibrary) {
                 com.darkwisp.app.ui.component.EmojiLibrarySheet(
                     currentEmojis = profileUnicodeEmojis,
@@ -2940,7 +2894,12 @@ fun WispNavHost(
             val threadPinnedIds by feedViewModel.pinRepo.pinnedIds.collectAsState()
             val threadResolvedEmojis by feedViewModel.customEmojiRepo.resolvedEmojis.collectAsState()
             val threadUnicodeEmojis by feedViewModel.customEmojiRepo.sortedUnicodeEmojis.collectAsState()
+            var threadSource by remember(npub) { mutableStateOf<NostrEvent?>(null) }
+            threadSource?.let { source ->
+                SharePublicSource(source, feedViewModel, viewModel(), activeSigner) { threadSource = null }
+            }
             ThreadScreen(
+                onShareAsStory = { threadSource = it },
                 viewModel = threadViewModel,
                 eventRepo = feedViewModel.eventRepo,
                 contactRepo = feedViewModel.contactRepo,
@@ -3545,7 +3504,12 @@ fun WispNavHost(
                 )
             }
 
+            var articleSource by remember(npub) { mutableStateOf<NostrEvent?>(null) }
+            articleSource?.let { source ->
+                SharePublicSource(source, feedViewModel, viewModel(), activeSigner) { articleSource = null }
+            }
             ArticleScreen(
+                onShareAsStory = { articleSource = it },
                 viewModel = articleViewModel,
                 eventRepo = feedViewModel.eventRepo,
                 translationRepository = feedViewModel.translationRepo,
@@ -3722,6 +3686,7 @@ fun WispNavHost(
                 )?.id
             }
             LiveStreamScreen(
+                translations = feedViewModel.translationRepo,
                 viewModel = liveStreamViewModel,
                 eventRepo = feedViewModel.eventRepo,
                 signer = activeSigner,
@@ -3849,7 +3814,7 @@ fun WispNavHost(
                 application = app,
                 interfacePrefs = interfacePrefs,
                 onBack = { navController.popBackStack() },
-                onChanged = onInterfaceChanged,
+                onChanged = { feedViewModel.syncHomeDiscovery(); onInterfaceChanged() },
                 appearance = appearance,
                 onSelectAppearance = onSelectAppearance,
                 onLegacyDmChanged = { feedViewModel.refreshDmsAndNotifications() }
@@ -4399,7 +4364,6 @@ fun WispNavHost(
             NotificationsScreen(
                 viewModel = notificationsViewModel,
                 onHashtagClick = openHashtag,
-                scrollToTopTrigger = scrollToTopTrigger,
                 userPubkey = feedViewModel.getUserPubkey(),
                 notifSoundEnabled = notifSoundEnabled,
                 onToggleNotifSound = {
@@ -4643,6 +4607,7 @@ fun WispNavHost(
     )
     NsecPasteWarningOverlay()
     } // Box
+    } // LocalSectionTaps
 
     } // Scaffold
 
@@ -4769,4 +4734,70 @@ fun WispNavHost(
         )
     }
     } // Startup cover
+}
+
+@androidx.compose.runtime.Composable
+private fun SharePublicSource(
+    sharedEvent: com.darkwisp.app.nostr.NostrEvent,
+    feedViewModel: FeedViewModel,
+    profileStoryDmViewModel: DmConversationViewModel,
+    activeSigner: com.darkwisp.app.nostr.NostrSigner?,
+    dismiss: () -> Unit
+) {
+    var showProfileStoryComposer by remember(sharedEvent.id) { mutableStateOf(false) }
+    val profileStoryContacts by feedViewModel.contactRepo.followList.collectAsState()
+    if (!showProfileStoryComposer) {
+        com.darkwisp.app.ui.component.StoryShareSheet(
+            event = sharedEvent,
+            contacts = profileStoryContacts,
+            eventRepo = feedViewModel.eventRepo,
+            onSendToRecipient = { recipientPubkey, message ->
+                profileStoryDmViewModel.sendOneOffNip17(
+                    recipientPubkey = recipientPubkey,
+                    message = message,
+                    dmRepository = feedViewModel.dmRepo,
+                    relayListRepository = feedViewModel.relayListRepo,
+                    relayPool = feedViewModel.relayPool,
+                    powPreferences = feedViewModel.powPrefs,
+                    myPubkeyHex = feedViewModel.getUserPubkey(),
+                    signer = activeSigner
+                )
+            },
+            onAddToOwnStory = {
+                showProfileStoryComposer = true
+            },
+            onDismiss = dismiss
+        )
+    }
+    if (showProfileStoryComposer) {
+        com.darkwisp.app.ui.component.StoryComposerDialog(
+            eventRepo = feedViewModel.eventRepo,
+            defaultAutoDelete = feedViewModel.interfacePrefs.isAutoDeleteExpiredStories(),
+            initialQuotedEvent = sharedEvent,
+            onPublish = { rawBytes, sourceMime, isVideo, dim, durationSeconds, caption, title, contentWarning, overlays, link, keepStory ->
+                feedViewModel.publishStory(
+                    rawBytes = rawBytes,
+                    sourceMime = sourceMime,
+                    isVideo = isVideo,
+                    dim = dim,
+                    durationSeconds = durationSeconds,
+                    caption = caption,
+                    title = title,
+                    contentWarning = contentWarning,
+                    overlays = overlays,
+                    link = link,
+                    keepStory = keepStory
+                )
+            },
+            onPublished = {
+                showProfileStoryComposer = false
+                dismiss()
+                feedViewModel.refreshStories()
+            },
+            onDismiss = {
+                showProfileStoryComposer = false
+                dismiss()
+            }
+        )
+    }
 }

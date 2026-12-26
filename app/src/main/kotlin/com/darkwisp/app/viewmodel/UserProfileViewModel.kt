@@ -309,7 +309,6 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
                 if (subscriptionId.startsWith("user-engage")) {
                     when (event.kind) {
                         7 -> eventRepo.addEvent(event)
-                        9735 -> eventRepo.addEvent(event)
                         1, Nip22.KIND_COMMENT -> {
                             val parentId = Nip10.getReplyTarget(event)
                             if (parentId != null) eventRepo.addReplyCount(parentId, event.id)

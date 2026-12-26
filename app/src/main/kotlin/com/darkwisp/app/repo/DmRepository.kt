@@ -121,12 +121,25 @@ class DmRepository(
         }
     }
 
-    internal fun retryDeferred(generation: Long) {
+    internal fun finishNonMessage(id: String, generation: Long) {
+        synchronized(lock) {
+            if (generation == accountGeneration) myPubkey?.let { persistence?.forgetWrap(it, id) }
+        }
+    }
+
+    internal suspend fun retryDeferred(generation: Long) {
+        val owner = synchronized(lock) { myPubkey?.takeIf { generation == accountGeneration } } ?: return
+        val recovered = persistence?.restoredWraps(owner, seenGiftWraps.keys.toSet()).orEmpty()
+
         synchronized(pendingLock) {
             if (generation != accountGeneration) return
             val queued = pendingGiftWraps.mapTo(hashSetOf()) { it.event.id }
             deferredWraps.drain().filterTo(pendingGiftWraps) {
                 !seenGiftWraps.containsKey(it.event.id) && queued.add(it.event.id)
+            }
+            for (event in recovered) {
+                if (!seenGiftWraps.containsKey(event.id) && queued.add(event.id))
+                    pendingGiftWraps.add(PendingGiftWrap(event, ""))
             }
             _pendingDecryptCount.value = pendingGiftWraps.size + pendingLegacyDms.size
         }
@@ -184,6 +197,12 @@ class DmRepository(
             for ((persistedConversationKey, msg) in loaded) {
                 val convKey = storageKey(persistedConversationKey, msg.protocol)
                 if (seenGiftWraps.containsKey(msg.giftWrapId)) continue
+                val previous = rumorIdIndex[msg.rumorId]
+                if (msg.protocol == DmProtocol.NIP17 && msg.rumorId.isNotEmpty() && previous?.first == convKey) {
+                    seenGiftWraps[msg.giftWrapId] = previous.second
+                    mergeRelayUrlsLocked(convKey, previous.second, msg.relayUrls)
+                    continue
+                }
                 seenGiftWraps[msg.giftWrapId] = msg.id
                 if (msg.rumorId.isNotEmpty()) {
                     rumorIdIndex[msg.rumorId] = Pair(convKey, msg.id)
@@ -245,7 +264,7 @@ class DmRepository(
                 }
             }
             for (zap in msg.zaps) {
-                val flatId = "dmzap:${zap.zapperPubkey}:${msg.rumorId.ifEmpty { msg.id }}"
+                val flatId = zap.notificationKey(msg.rumorId.ifEmpty { msg.id })
                 if (dmNotifIds.add(flatId)) {
                     val peerPubkey = if (msg.participants.size > 1) convKey
                                      else msg.participants.firstOrNull() ?: convKey
@@ -284,6 +303,14 @@ class DmRepository(
                 if (msg.relayUrls.isNotEmpty()) {
                     mergeRelayUrlsLocked(keyedConversation, existingMsgId, msg.relayUrls)
                 }
+                return
+            }
+            val existingRumor = msg.rumorId.takeIf { it.isNotEmpty() && msg.protocol == DmProtocol.NIP17 }
+                ?.let { rumorIdIndex[it] }
+            if (existingRumor != null && existingRumor.first == keyedConversation) {
+                seenGiftWraps[msg.giftWrapId] = existingRumor.second
+                mergeRelayUrlsLocked(keyedConversation, existingRumor.second, msg.relayUrls)
+                myPubkey?.let { persistence?.forgetWrap(it, msg.giftWrapId) }
                 return
             }
             seenGiftWraps.put(msg.giftWrapId, msg.id)
@@ -340,22 +367,23 @@ class DmRepository(
      * Add a zap receipt to the DM message identified by [messageId] (rumorId or internal id)
      * in conversation [convKey].
      */
-    fun addZap(convKey: String, messageId: String, zap: DmZap) {
+    fun addZap(convKey: String, messageId: String, zap: DmZap, expectedGeneration: Long) {
         var updated: DmMessage? = null
         synchronized(lock) {
+            if (expectedGeneration != accountGeneration) return
             val messages = conversations.get(convKey) ?: return
             val idx = messages.indexOfFirst { it.rumorId == messageId || it.id == messageId }
             if (idx < 0) return
             val existing = messages[idx]
-            // Dedupe by zapperPubkey + timestamp
-            if (existing.zaps.any { it.zapperPubkey == zap.zapperPubkey && it.timestamp == zap.timestamp }) return
-            messages[idx] = existing.copy(zaps = existing.zaps + zap)
+            val merged = zap.mergeInto(existing.zaps)
+            if (merged === existing.zaps) return
+            messages[idx] = existing.copy(zaps = merged)
             updated = messages[idx]
 
             // Notify if the original message was sent by the local user
             val isMine = myPubkey != null && existing.senderPubkey == myPubkey
-            if (isMine) {
-                val flatId = "dmzap:${zap.zapperPubkey}:${messageId}"
+            if (isMine && merged.size > existing.zaps.size) {
+                val flatId = zap.notificationKey(messageId)
                 if (dmNotifIds.add(flatId)) {
                     val peerPubkey = if (existing.participants.size > 1) convKey
                                      else existing.participants.firstOrNull() ?: convKey
@@ -508,7 +536,9 @@ class DmRepository(
         updateConversationList()
     }
 
-    fun addPendingGiftWrap(event: NostrEvent, relayUrl: String) {
+    fun addPendingGiftWrap(event: NostrEvent, relayUrl: String, generation: Long) {
+        val owner = synchronized(lock) { myPubkey?.takeIf { generation == accountGeneration } } ?: return
+        if (!com.darkwisp.app.nostr.Nip17.addressedTo(event, owner)) return
         // Already-decrypted (and persisted) wraps must skip the queue — otherwise we'd
         // re-hit the signer for every wrap on every cold start.
         if (seenGiftWraps.containsKey(event.id)) {
@@ -527,7 +557,11 @@ class DmRepository(
             // Dedup by event id
             if (deferredWraps.containsKey(event.id)) return
             if (pendingGiftWraps.any { it.event.id == event.id }) return
-            pendingGiftWraps.add(PendingGiftWrap(event, relayUrl))
+            synchronized(lock) {
+                if (owner != myPubkey || generation != accountGeneration || seenGiftWraps.containsKey(event.id)) return
+                persistence?.rememberWrap(owner, event)
+                pendingGiftWraps.add(PendingGiftWrap(event, relayUrl))
+            }
             _pendingDecryptCount.value = pendingGiftWraps.size + pendingLegacyDms.size
         }
     }

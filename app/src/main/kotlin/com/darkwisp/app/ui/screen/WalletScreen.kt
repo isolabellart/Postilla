@@ -1895,7 +1895,7 @@ private fun WalletHomeContent(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(com.darkwisp.app.ui.component.walletScrollState())
                 .padding(top = 18.dp)
         ) {
             if (recentTransactions.isNotEmpty()) {
@@ -1939,7 +1939,7 @@ private fun WalletHomeContent(
                             )
                             Spacer(Modifier.width(4.dp))
                             Icon(
-                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                painterResource(R.drawable.studio01_i081),
                                 contentDescription = null,
                                 tint = accent,
                                 modifier = Modifier.size(18.dp)
@@ -3369,7 +3369,7 @@ private fun TransactionHistoryContent(
                 }
             }
             else -> {
-                LazyColumn {
+                LazyColumn(state = com.darkwisp.app.ui.component.sectionListState(com.darkwisp.app.ui.component.BottomTab.WALLET)) {
                     // Key by paymentHash + direction so a self-send's two legs
                     // (same hash, opposite type) keep distinct identities and
                     // both render. The list is deduped by (paymentHash, type)
@@ -4592,11 +4592,17 @@ private fun WalletSettingsContent(
 
         // ── Wallet Info expandable (Spark + NWC) ─────────────────
         Spacer(Modifier.height(24.dp))
-        Text(
-            if (walletMode == WalletMode.NWC) stringResource(R.string.wallet_connection) else stringResource(R.string.wallet_info),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (walletMode == WalletMode.NWC) {
+                Icon(painterResource(R.drawable.studio01_i082), contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                if (walletMode == WalletMode.NWC) stringResource(R.string.wallet_connection) else stringResource(R.string.wallet_info),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
         Spacer(Modifier.height(12.dp))
         WalletInfoCard(
             walletMode = walletMode,

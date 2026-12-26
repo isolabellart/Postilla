@@ -140,6 +140,7 @@ class StartupCoordinator(
         private set
 
     fun resetForAccountSwitch(clearPersisted: Boolean = false) {
+        liveRequested = false
         // Cancel all background jobs
         eventProcessingJob?.cancel()
         metadataSweepJob?.cancel()
@@ -882,7 +883,7 @@ class StartupCoordinator(
         }
 
         subscribeMarketplaceWatchlistNotifications(myPubkey)
-        subscribeLiveStreams(myPubkey)
+        syncLiveDiscovery(refresh = true)
     }
 
     /**
@@ -992,12 +993,23 @@ class StartupCoordinator(
         }
     }
 
-    private fun subscribeLiveStreams(myPubkey: String) {
+    private var liveRequested = false
+
+    @Synchronized
+    internal fun syncLiveDiscovery(refresh: Boolean = false) {
+        // Chat subscriptions for a specific open stream are independent of Home discovery.
+        if (refresh) relayPool.registerDedupBypass("live-chat-")
+        val wanted = feedSub.discovery().live
+        if (!refresh && wanted == liveRequested) return
+        liveRequested = wanted
+        if (!wanted) {
+            relayPool.closeOnAllRelays("live-activities")
+            relayPool.closeOnAllRelays("live-chat-discovery")
+            return
+        }
         // Bypass dedup for live chat subs — the discovery sub and per-stream sub both
         // receive kind 1311 events and must each reach EventRouter independently.
         // Without this, whichever sub wins the dedup race silently drops the other copy.
-        relayPool.registerDedupBypass("live-chat-")
-
         // Subscription 1: discover live activities
         val activityFilter = Filter(kinds = listOf(30311), limit = 50)
         relayPool.sendToReadRelays(ClientMessage.req("live-activities", activityFilter))

@@ -134,7 +134,7 @@ fun PostCard(
     event: NostrEvent,
     profile: ProfileData?,
     onReply: () -> Unit,
-    onProfileClick: () -> Unit = {},
+    onProfileClick: (() -> Unit)? = null,
     onNavigateToProfile: ((String) -> Unit)? = null,
     onNoteClick: () -> Unit = {},
     onReact: (String) -> Unit = {},
@@ -196,9 +196,16 @@ fun PostCard(
     showDivider: Boolean = true,
     onHashtagClick: ((String) -> Unit)? = null
 ) {
+    val openAuthor: () -> Unit = onProfileClick ?: { onNavigateToProfile?.invoke(event.pubkey) }
     val privateHashtags = isPrivate || eventRepo?.isPrivate(event.id) == true
-    val contentActions = remember(noteActions, privateHashtags) {
-        if (privateHashtags) noteActions?.copy(onHashtagClick = null) else noteActions
+    val sharePublicStory = onShareAsStory?.takeIf {
+        !privateHashtags && eventRepo?.canOfferStory(event) == true
+    }
+    val contentActions = remember(noteActions, privateHashtags, onNavigateToProfile, onHashtagClick) {
+        noteActions?.copy(
+            onProfileClick = onNavigateToProfile ?: noteActions.onProfileClick,
+            onHashtagClick = (onHashtagClick ?: noteActions.onHashtagClick).takeUnless { privateHashtags }
+        )
     }
     val displayName = remember(event.pubkey, profile?.displayString) {
         profile?.displayString
@@ -357,7 +364,7 @@ fun PostCard(
             ProfilePicture(
                 url = profile?.picture,
                 showFollowBadge = isFollowingAuthor && !isOwnEvent,
-                onClick = onProfileClick,
+                onClick = openAuthor,
                 onLongPress = if (!isOwnEvent) onFollowAuthor else null
             )
             Spacer(Modifier.width(10.dp))
@@ -371,7 +378,7 @@ fun PostCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .clickable(onClick = onProfileClick)
+                            .clickable(onClick = openAuthor)
                     )
                     profile?.nip05?.let { nip05 ->
                         Spacer(Modifier.width(4.dp))
@@ -379,7 +386,7 @@ fun PostCard(
                             nip05 = nip05,
                             pubkey = event.pubkey,
                             nip05Repo = nip05Repo,
-                            onClick = onProfileClick,
+                            onClick = openAuthor,
                             showHandle = false
                         )
                     }
@@ -543,13 +550,13 @@ fun PostCard(
                             onAddToList()
                         }
                     )
-                    if (onShareAsStory != null) {
+                    if (sharePublicStory != null) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.story_add_to_story)) },
                             leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i045), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                             onClick = {
                                 menuExpanded = false
-                                onShareAsStory()
+                                sharePublicStory()
                             }
                         )
                     }
@@ -852,7 +859,7 @@ fun PostCard(
                     onProfileClick = onNavigateToProfile,
                     onNoteClick = onQuotedNoteClick,
                     noteActions = contentActions,
-                    onHashtagClick = onHashtagClick.takeUnless { privateHashtags },
+                    onHashtagClick = (onHashtagClick ?: contentActions?.onHashtagClick).takeUnless { privateHashtags },
                     authorPubkey = event.pubkey,
                     quoteDepth = quoteDepth
                 )
@@ -888,7 +895,7 @@ fun PostCard(
                             onProfileClick = onNavigateToProfile,
                             onNoteClick = onQuotedNoteClick,
                             noteActions = contentActions,
-                    onHashtagClick = onHashtagClick.takeUnless { privateHashtags },
+                    onHashtagClick = (onHashtagClick ?: contentActions?.onHashtagClick).takeUnless { privateHashtags },
                             quoteDepth = quoteDepth
                         )
                     }
@@ -986,7 +993,7 @@ fun PostCard(
                 userReactionEmojis = userReactionEmojis,
                 onRepost = onRepost,
                 onQuote = onQuote,
-                onShareAsStory = onShareAsStory,
+                onShareAsStory = sharePublicStory,
                 hasUserReposted = hasUserReposted,
                 repostCount = repostCount,
                 onZap = onZap,

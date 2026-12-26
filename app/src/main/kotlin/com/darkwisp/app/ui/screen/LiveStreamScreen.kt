@@ -65,6 +65,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateMapOf
+import com.darkwisp.app.repo.TranslationRepository
+import com.darkwisp.app.repo.TranslationState
+import com.darkwisp.app.repo.TranslationStatus
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -107,6 +111,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LiveStreamScreen(
+    translations: TranslationRepository,
     viewModel: LiveStreamViewModel,
     eventRepo: EventRepository,
     signer: NostrSigner?,
@@ -135,6 +140,10 @@ fun LiveStreamScreen(
     val replyTarget by viewModel.replyTarget.collectAsState()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val translationNamespace = translations.getCacheNamespace()
+    val translated = remember(myPubkey, streamActivityEventId, translationNamespace) {
+        mutableStateMapOf<String, TranslationState>()
+    }
     // Auto-scroll to bottom when new messages arrive
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -247,6 +256,25 @@ fun LiveStreamScreen(
                         )
                     } else {
                         LiveChatBubble(
+                            translation = translated[msg.id],
+                            toggleTranslation = {
+                                val current = translated[msg.id]?.status
+                                if (current == TranslationStatus.DONE || current == TranslationStatus.SAME_LANGUAGE) {
+                                    translated.remove(msg.id)
+                                } else if (current == null || current == TranslationStatus.ERROR) {
+                                    // Only explicit taps can send a comment to the configured engine.
+                                    if (translated.size >= 64) {
+                                        translated.entries.firstOrNull { it.value.status != TranslationStatus.TRANSLATING }
+                                            ?.let { translated.remove(it.key) }
+                                    }
+                                    if (translated.size < 64) {
+                                        translated[msg.id] = TranslationState(status = TranslationStatus.TRANSLATING)
+                                        scope.launch {
+                                            translated[msg.id] = translations.translateTransient(msg.content)
+                                        }
+                                    }
+                                }
+                            },
                             message = msg,
                             allMessages = messages,
                             eventRepo = eventRepo,
@@ -587,6 +615,8 @@ private fun ZapAnnouncementBubble(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LiveChatBubble(
+    translation: TranslationState?,
+    toggleTranslation: () -> Unit,
     message: LiveChatMessage,
     allMessages: List<LiveChatMessage>,
     eventRepo: EventRepository,
@@ -823,15 +853,26 @@ private fun LiveChatBubble(
                     }
                 }
 
-                // Content
-                RichContent(
-                    content = message.content,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    emojiMap = message.emojiTags,
-                    eventRepo = eventRepo,
-                    onProfileClick = onProfileClick
-                )
+                if (translation?.status == TranslationStatus.DONE) {
+                    // Render provider output as text. Only the source may trigger rich embeds.
+                    Text(translation.translatedText, style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    RichContent(
+                        content = message.content,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        emojiMap = message.emojiTags,
+                        eventRepo = eventRepo,
+                        onProfileClick = onProfileClick
+                    )
+                    val hint = when (translation?.status) {
+                        TranslationStatus.TRANSLATING -> R.string.translate_translating
+                        TranslationStatus.SAME_LANGUAGE -> R.string.translate_same_language
+                        TranslationStatus.ERROR -> R.string.translation_test_error
+                        else -> null
+                    }
+                    if (hint != null) Text(stringResource(hint), style = MaterialTheme.typography.labelSmall)
+                }
 
                 // Per-emoji reaction badges with avatars
                 if (message.reactions.isNotEmpty()) {
@@ -909,6 +950,18 @@ private fun LiveChatBubble(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false }
                 ) {
+                    if (message.content.isNotBlank()) {
+                        val original = translation?.status == TranslationStatus.DONE ||
+                            translation?.status == TranslationStatus.SAME_LANGUAGE
+                        DropdownMenuItem(
+                            text = { Text(stringResource(if (original) R.string.translate_show_original else R.string.translate_translate)) },
+                            leadingIcon = { Icon(androidx.compose.ui.res.painterResource(
+                                if (original) R.drawable.studio01_i047 else R.drawable.studio01_i046
+                            ), contentDescription = null) },
+                            enabled = translation?.status != TranslationStatus.TRANSLATING,
+                            onClick = { menuExpanded = false; toggleTranslation() }
+                        )
+                    }
                     if (!isOwnMessage && onFollowAuthor != null) {
                         val following = isFollowing?.invoke(message.senderPubkey) ?: false
                         DropdownMenuItem(

@@ -115,6 +115,7 @@ import com.darkwisp.app.viewmodel.thread.ThreadItem
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ArticleScreen(
+    onShareAsStory: (NostrEvent) -> Unit,
     viewModel: ArticleViewModel,
     eventRepo: EventRepository,
     onBack: () -> Unit,
@@ -652,6 +653,9 @@ fun ArticleScreen(
                                 userReactionEmojis = userEmojis,
                                 onRepost = { onRepost(articleEvent) },
                                 onQuote = { onQuote(articleEvent) },
+                                onShareAsStory = if (eventRepo.canOfferStory(articleEvent)) {
+                                    { onShareAsStory(articleEvent) }
+                                } else null,
                                 hasUserReposted = hasUserReposted,
                                 onZap = { onZap(articleEvent) },
                                 hasUserZapped = hasUserZapped,
@@ -745,6 +749,7 @@ fun ArticleScreen(
                                 userReactionEmojis = commentUserEmojis,
                                 onRepost = { onRepost(event) },
                                 onQuote = { onQuote(event) },
+                                onShareAsStory = { onShareAsStory(event) },
                                 hasUserReposted = commentHasUserReposted,
                                 repostCount = commentRepostCount,
                                 onZap = { onZap(event) },

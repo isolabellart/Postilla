@@ -464,6 +464,7 @@ fun MarketplaceScreen(
         }
     ) { padding ->
         LazyColumn(
+            state = com.darkwisp.app.ui.component.sectionListState(com.darkwisp.app.ui.component.BottomTab.MARKETPLACE),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
@@ -568,7 +569,7 @@ fun MarketplaceScreen(
                                         viewModel.setHideSold(!hideSold)
                                         moreMenuExpanded = false
                                     },
-                                    leadingIcon = { Icon(Icons.Filled.VisibilityOff, contentDescription = null) },
+                                    leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i075), contentDescription = null) },
                                     trailingIcon = {
                                         if (hideSold) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     }
@@ -580,7 +581,7 @@ fun MarketplaceScreen(
                                             viewModel.setHideHidden(!hideHidden)
                                             moreMenuExpanded = false
                                         },
-                                        leadingIcon = { Icon(Icons.Filled.VisibilityOff, contentDescription = null) },
+                                        leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i073), contentDescription = null) },
                                         trailingIcon = {
                                             if (hideHidden) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                         }
@@ -718,7 +719,7 @@ fun MarketplaceScreen(
                                         viewModel.setHideSold(!hideSold)
                                         moreMenuExpanded = false
                                     },
-                                    leadingIcon = { Icon(Icons.Filled.VisibilityOff, contentDescription = null) },
+                                    leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i075), contentDescription = null) },
                                     trailingIcon = {
                                         if (hideSold) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     }
@@ -730,7 +731,7 @@ fun MarketplaceScreen(
                                             viewModel.setHideHidden(!hideHidden)
                                             moreMenuExpanded = false
                                         },
-                                        leadingIcon = { Icon(Icons.Filled.VisibilityOff, contentDescription = null) },
+                                        leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i073), contentDescription = null) },
                                         trailingIcon = {
                                             if (hideHidden) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                         }

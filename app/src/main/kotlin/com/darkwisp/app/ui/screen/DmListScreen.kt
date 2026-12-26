@@ -345,7 +345,8 @@ private fun DmListContent(
             )
         }
     } else {
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
+        LazyColumn(state = com.darkwisp.app.ui.component.sectionListState(com.darkwisp.app.ui.component.BottomTab.MESSAGES),
+            modifier = Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
             items(items = visibleConversations, key = { "${it.protocol.key}:${it.conversationKey}" }, contentType = { "conversation" }) { convo ->
                 val key = "${convo.protocol.key}:${convo.conversationKey}"
                 ConversationRow(

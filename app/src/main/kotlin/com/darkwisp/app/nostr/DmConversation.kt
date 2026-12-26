@@ -20,8 +20,22 @@ data class DmReaction(
 data class DmZap(
     val zapperPubkey: String,
     val sats: Long,
-    val timestamp: Long
-)
+    val timestamp: Long,
+    val receiptKey: String? = null
+) {
+    fun notificationKey(messageId: String): String =
+        receiptKey?.let { "dmzap:$it" } ?: "dmzap:$zapperPubkey:$messageId"
+
+    /** Older local rows have no payment identity. Upgrade a matching row only once. */
+    fun mergeInto(previous: List<DmZap>): List<DmZap> {
+        if (receiptKey == null || previous.any { it.receiptKey == receiptKey }) return previous
+        val legacy = previous.indexOfFirst {
+            it.receiptKey == null && it.zapperPubkey == zapperPubkey &&
+                it.timestamp == timestamp && it.sats == sats
+        }
+        return if (legacy < 0) previous + this else previous.toMutableList().also { it[legacy] = this }
+    }
+}
 
 data class DmMessage(
     val id: String,

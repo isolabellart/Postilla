@@ -62,6 +62,11 @@ fun StoryShareSheet(
     onAddToOwnStory: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val verified by androidx.compose.runtime.produceState(false, event, eventRepo) {
+        value = eventRepo.verifyStorySource(event)
+        if (!value) onDismiss()
+    }
+    if (!verified || !eventRepo.canOfferStory(event)) return
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val isStory = remember(event) { Stories.isStoryEvent(event) }

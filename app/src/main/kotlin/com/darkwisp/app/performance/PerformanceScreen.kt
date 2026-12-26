@@ -89,6 +89,11 @@ internal fun PerformanceScreen(back: () -> Unit, images: () -> Unit, relayHealth
                             scope.launch(Dispatchers.IO) { PerformanceMode.save(app, value) }
                         }), verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected == value, onClick = null)
+                        if (value == Mode.SAVE) {
+                            com.darkwisp.app.ui.component.FormaIcon(
+                                androidx.compose.ui.res.painterResource(R.drawable.studio01_i099), null
+                            )
+                        }
                         Spacer(Modifier.width(12.dp))
                         Text(stringResource(label))
                     }
