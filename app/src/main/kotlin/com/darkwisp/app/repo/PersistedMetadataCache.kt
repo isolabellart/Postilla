@@ -61,11 +61,19 @@ internal class PersistedMetadataCache<T>(
     }
 
     /** Consult disk metadata even after LRU eviction; pending records take precedence over disk. */
-    fun update(key: String, value: T, timestamp: Long): Boolean = synchronized(lock) {
+    fun update(
+        key: String, value: T, timestamp: Long,
+        preferOnTie: ((current: T, candidate: T) -> Boolean)? = null
+    ): Boolean = synchronized(lock) {
         check(!closed) { "Metadata cache is closed" }
         val existing = dirty[key]?.timestamp ?: cache[key]?.timestamp
             ?: if (prefs.contains("$timestampPrefix$key")) prefs.getLong("$timestampPrefix$key", 0) else null
-        if (existing != null && timestamp <= existing) return@synchronized false
+        if (existing != null && timestamp < existing) return@synchronized false
+        if (existing == timestamp) {
+            val compare = preferOnTie ?: return@synchronized false
+            val previous = get(key)
+            if (previous != null && !compare(previous, value)) return@synchronized false
+        }
         val record = Record(value, timestamp)
         cache[key] = record
         dirty[key] = record

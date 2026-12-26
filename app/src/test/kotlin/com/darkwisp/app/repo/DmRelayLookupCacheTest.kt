@@ -53,6 +53,13 @@ class DmRelayLookupCacheTest {
         assertNull(selected)
     }
 
+    @Test fun relayTagsAreSpecificToTheEventKind() {
+        val event = com.darkwisp.app.nostr.NostrEvent("11".repeat(32), "aa".repeat(32), 6L, 10050,
+            listOf(listOf("r", "wss://legacy.example"), listOf("relay", "wss://dm.example")), "", "")
+        assertEquals(listOf("wss://dm.example"), com.darkwisp.app.nostr.Nip51.parseRelaySet(event))
+        assertEquals(2, com.darkwisp.app.nostr.Nip51.parseRelaySet(event.copy(kind = 10007)).size)
+    }
+
     @Test fun lookupRequiresPeerAndKindAndRetainsLatestRevocation() {
         val peer = "aa".repeat(32)
         val old = com.darkwisp.app.nostr.NostrEvent("ff".repeat(32), peer, 5L, 10050,

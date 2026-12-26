@@ -7,7 +7,6 @@ import com.darkwisp.app.relay.RelayConfig
 import com.darkwisp.app.nostr.NostrEvent
 import com.darkwisp.app.relay.RelayPool
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
@@ -33,8 +32,8 @@ object DmRelayLookup {
         relayListRepo: RelayListRepository? = null
     ): List<String> {
         val dmCached = dmRepo.getCachedDmRelays(pubkey)
-        val relayListHasEvent = relayListRepo?.hasDmRelays(pubkey) == true
-        val relayListCached = if (relayListHasEvent) relayListRepo?.getDmRelays(pubkey) else null
+        val relayListCached = relayListRepo?.getDmRelays(pubkey)
+        val relayListHasEvent = relayListCached != null
         val cached = selectCachedDmRelaySet(relayListHasEvent, relayListCached, dmCached)
 
         // EventRouter persists kind 10050 in RelayListRepository. A one-off Story
@@ -69,12 +68,14 @@ object DmRelayLookup {
                 // across indexers and already-connected relays.
                 delay(4000L)
             } finally {
-                collector.cancelAndJoin()
+                // Always close even if the calling account scope has been cancelled.
+                collector.cancel()
                 val closeMsg = ClientMessage.close(subId)
                 for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
                     relayPool.sendToRelay(url, closeMsg)
                 }
                 relayPool.sendToAll(closeMsg)
+                collector.join()
             }
         }
 
@@ -83,10 +84,10 @@ object DmRelayLookup {
         val best = newest
         if (best != null) relayListRepo?.updateDmRelaysFromEvent(best)
         val urls = when {
-            relayListRepo?.hasDmRelays(pubkey) == true -> relayListRepo.getDmRelays(pubkey).orEmpty()
-            best != null -> Nip51.parseRelaySet(best)
+            relayListRepo != null -> relayListRepo.getDmRelays(pubkey) ?: return cached.orEmpty()
+            best != null -> Nip51.parseRelaySet(best).distinct()
             else -> return cached.orEmpty()
-        }.distinct()
+        }
         dmRepo.cacheDmRelays(pubkey, urls)
         return urls
     }

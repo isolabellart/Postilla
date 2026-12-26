@@ -333,7 +333,8 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
             pubkey = authorPubkey,
             relayPool = relayPool,
             dmRepo = dmRepo,
-            forceRefresh = true
+            forceRefresh = true,
+            relayListRepo = relayListRepo
         )
         if (deliveryRelays.isEmpty()) return false
         val currentSigner = signer?.takeIf { it.pubkeyHex == myPubkey }
@@ -357,6 +358,10 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                 rumorKind = StoryViewReceipt.KIND
             )
         }
+        // The account or the author's inbox may have changed while the signer was open.
+        if (getUserPubkey() != myPubkey || storyRepo.currentUserPubkey != myPubkey ||
+            !interfacePrefs.isStoryViewReceiptsEnabled() ||
+            relayListRepo.getDmRelays(authorPubkey) != deliveryRelays) return false
         var sentRelays = emptySet<String>()
         val outcome = relayPool.publishWithConfirmation(giftWrap.id, timeoutMs = 12_000L) {
             val accepted = mutableSetOf<String>()
@@ -367,7 +372,8 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                         accepted.add(url)
                     }
                 } catch (error: Exception) {
-                    Log.w("StoryViews", "Receipt relay send failed: ${url.take(48)}", error)
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    Log.w("StoryViews", "Receipt relay send failed")
                 }
             }
             sentRelays = accepted
@@ -981,34 +987,10 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
      * Returns true if the pubkey has DM relays (from cache or fresh fetch).
      */
     suspend fun fetchDmRelaysIfMissing(pubkey: String): Boolean {
-        if (relayListRepo.hasDmRelays(pubkey)) return true
-
-        val subId = "zap_dm_relay_${pubkey.take(8)}"
-        val filter = Filter(
-            kinds = listOf(Nip51.KIND_DM_RELAYS),
-            authors = listOf(pubkey),
-            limit = 1
+        relayListRepo.getDmRelays(pubkey)?.let { return it.isNotEmpty() }
+        com.darkwisp.app.repo.DmRelayLookup.fetch(
+            pubkey, relayPool, dmRepo, forceRefresh = true, relayListRepo = relayListRepo
         )
-        val reqMsg = ClientMessage.req(subId, filter)
-        for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
-            relayPool.sendToRelayOrEphemeral(url, reqMsg, skipBadCheck = true)
-        }
-        relayPool.sendToAll(reqMsg)
-
-        val result = withTimeoutOrNull(4000L) {
-            relayPool.relayEvents.first { it.subscriptionId == subId }
-        }
-
-        val closeMsg = ClientMessage.close(subId)
-        for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
-            relayPool.sendToRelay(url, closeMsg)
-        }
-        relayPool.sendToAll(closeMsg)
-
-        if (result != null) {
-            relayListRepo.updateDmRelaysFromEvent(result.event)
-        }
-
         return relayListRepo.hasDmRelays(pubkey)
     }
 

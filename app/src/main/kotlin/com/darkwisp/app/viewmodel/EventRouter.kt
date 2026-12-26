@@ -411,8 +411,10 @@ class EventRouter(
             if (event.kind == Nip51.KIND_DM_RELAYS) {
                 relayListRepo.updateDmRelaysFromEvent(event)
                 val myPubkey = getUserPubkey()
-                if (myPubkey != null && event.pubkey == myPubkey && isNewestSelfData(event)) {
-                    val urls = Nip51.parseRelaySet(event)
+                if (myPubkey != null && event.pubkey == myPubkey && keyRepo.getPubkeyHex() == myPubkey) {
+                    // A replayed older event must not overwrite a newer persisted revocation.
+                    val urls = relayListRepo.getDmRelays(myPubkey) ?: return
+                    if (getUserPubkey() != myPubkey) return
                     keyRepo.saveDmRelays(urls)
                     relayPool.updateDmRelays(urls)
                     appContext?.let { NotificationServiceController.updateDmRelays(it, myPubkey, urls) }

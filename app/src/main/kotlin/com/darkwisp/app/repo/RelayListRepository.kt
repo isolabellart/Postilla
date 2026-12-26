@@ -30,12 +30,20 @@ class RelayListRepository internal constructor(private val prefs: SharedPreferen
         onFailure = { Log.w("RelayListRepository", "Relay metadata write failed", it) }
     )
 
-    // DM relay cache (kind 10050): pubkey -> list of relay URLs
-    private val dmRelayCache = PersistedMetadataCache<List<String>>(
+    // Keep the winning id across restarts for equal-second replacements (NIP-01).
+    // Old arrays cannot prove which tags were used. Preserve their timestamp and
+    // require a new observation before using them as private delivery targets.
+    @Serializable
+    private data class Inbox(val eventId: String, val urls: List<String>)
+
+    private val dmRelayCache = PersistedMetadataCache<Inbox>(
         prefs, "dm_",
         encode = { json.encodeToString(it) },
-        decode = { json.decodeFromString<List<String>>(it) },
-        onFailure = { Log.w("RelayListRepository", "DM relay metadata write failed", it) }
+        decode = { encoded ->
+            if (encoded.trimStart().startsWith("[")) Inbox("", emptyList())
+            else json.decodeFromString<Inbox>(encoded)
+        },
+        onFailure = { Log.w("RelayListRepository", "DM relay metadata write failed") }
     )
 
     fun updateFromEvent(event: NostrEvent) {
@@ -60,15 +68,17 @@ class RelayListRepository internal constructor(private val prefs: SharedPreferen
 
     fun updateDmRelaysFromEvent(event: NostrEvent) {
         if (event.kind != Nip51.KIND_DM_RELAYS) return
-        val relays = Nip51.parseRelaySet(event)
-        // An explicitly empty kind-10050 event clears the previous inbox list.
-        dmRelayCache.update(event.pubkey, relays, event.created_at)
+        val inbox = Inbox(event.id, Nip51.parseRelaySet(event).distinct())
+        dmRelayCache.update(event.pubkey, inbox, event.created_at) { current, candidate ->
+            current.eventId.isEmpty() || candidate.eventId < current.eventId
+        }
     }
 
+    /** null means unknown. A known empty list explicitly prevents delivery. */
     fun getDmRelays(pubkey: String): List<String>? =
-        dmRelayCache.get(pubkey)?.ifEmpty { null }
+        dmRelayCache.get(pubkey)?.takeIf { it.eventId.isNotEmpty() }?.urls
 
-    fun hasDmRelays(pubkey: String): Boolean = dmRelayCache.get(pubkey) != null
+    fun hasDmRelays(pubkey: String): Boolean = !getDmRelays(pubkey).isNullOrEmpty()
 
     fun getMissingPubkeys(pubkeys: List<String>): List<String> =
         pubkeys.filter { cache.get(it) == null }

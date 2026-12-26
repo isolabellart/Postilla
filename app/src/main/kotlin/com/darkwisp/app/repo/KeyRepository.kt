@@ -343,8 +343,18 @@ class KeyRepository(private val context: Context) {
         }
     }
 
+    /** Only the local sign-up path can request initial provisioning. Never infer it from silence. */
+    internal fun markNewInboxPending(owner: String) {
+        if (getPubkeyHex() == owner && !prefs.contains("dm_relays")) {
+            prefs.edit().putString("pending_dm_owner", owner).apply()
+        }
+    }
+
+    internal fun isNewInboxPending(owner: String): Boolean =
+        prefs.getString("pending_dm_owner", null) == owner && !prefs.contains("dm_relays")
+
     fun saveDmRelays(urls: List<String>) {
-        prefs.edit().putString("dm_relays", json.encodeToString(urls)).apply()
+        prefs.edit().remove("pending_dm_owner").putString("dm_relays", json.encodeToString(urls)).apply()
         _dmRelays.value = urls
     }
 
