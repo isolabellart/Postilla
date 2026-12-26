@@ -38,6 +38,7 @@ import com.darkwisp.app.repo.WalletTransaction
 import com.darkwisp.app.repo.ZapSender
 import com.darkwisp.app.relay.RelayPool
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.filter
@@ -226,7 +227,10 @@ class WalletViewModel(
     // Fee estimation
     private val _feeState = MutableStateFlow<FeeState>(FeeState.Idle)
     val feeState: StateFlow<FeeState> = _feeState
-    private var _preparedPaymentData: Any? = null
+    private class Prepared(val page: WalletPage.SendConfirm, val data: Any)
+    private var preparedPayment: Prepared? = null
+    private var quoteGeneration = 0L
+    private var confirmationProvider: WalletProvider? = null
 
     private val _isLoadingMore = MutableStateFlow(false)
     val isLoadingMore: StateFlow<Boolean> = _isLoadingMore
@@ -568,6 +572,10 @@ class WalletViewModel(
     // --- Navigation ---
 
     fun navigateTo(page: WalletPage) {
+        if (page is WalletPage.SendConfirm) {
+            clearFeeState()
+            confirmationProvider = activeProvider
+        }
         pageStack.add(page)
         _currentPage.value = page
         if (_walletMode.value == WalletMode.SPARK && page is WalletPage.LightningAddressSetup) {
@@ -592,6 +600,8 @@ class WalletViewModel(
     }
 
     fun navigateHome() {
+        clearFeeState()
+        confirmationProvider = null
         stopSyncPolling()
         pageStack.clear()
         pageStack.add(WalletPage.Home)
@@ -1584,7 +1594,7 @@ class WalletViewModel(
                 }
             }
             trimmed.lowercase().startsWith("lnbc") -> {
-                val decoded = Bolt11.decode(trimmed)
+                val decoded = Bolt11.payable(trimmed)
                 if (decoded == null) {
                     _sendError.value = "Invalid BOLT11 invoice"
                     return
@@ -1611,6 +1621,10 @@ class WalletViewModel(
     }
 
     fun resolveLightningAddress(address: String, amountSats: Long) {
+        if (amountSats <= 0 || amountSats > Long.MAX_VALUE / 1000L || accountSuspended) {
+            _sendError.value = "Invalid BOLT11 invoice"
+            return
+        }
         // The SendAmount page is shared between lightning addresses and CLINK
         // offers — route noffer-shaped input through the kind-21001 RPC.
         if (Noffer.isNofferString(address)) {
@@ -1622,6 +1636,8 @@ class WalletViewModel(
             resolveNofferInvoice(noffer, amountSats)
             return
         }
+        val origin = _currentPage.value
+        val wallet = activeProvider
         _isLoading.value = true
         accountScope.launch {
             try {
@@ -1646,12 +1662,18 @@ class WalletViewModel(
                     return@launch
                 }
 
-                val decoded = Bolt11.decode(invoice)
+                coroutineContext.ensureActive()
+                if (accountSuspended || _currentPage.value !== origin || wallet !== activeProvider) return@launch
+                val decoded = Bolt11.payable(invoice, amountSats)
+                if (decoded == null) {
+                    _sendError.value = "Invalid BOLT11 invoice"
+                    return@launch
+                }
                 navigateTo(WalletPage.SendConfirm(
                     invoice = invoice,
-                    amountSats = decoded?.amountSats ?: amountSats,
-                    paymentHash = decoded?.paymentHash,
-                    description = decoded?.description ?: address
+                    amountSats = decoded.amountSats,
+                    paymentHash = decoded.paymentHash,
+                    description = address
                 ))
             } catch (e: Exception) {
                 _sendError.value = e.message ?: "Failed to resolve address"
@@ -1667,6 +1689,9 @@ class WalletViewModel(
      * service knows the price).
      */
     private fun resolveNofferInvoice(noffer: NofferData, amountSats: Long?) {
+        if (accountSuspended) return
+        val origin = _currentPage.value
+        val wallet = activeProvider
         _isLoading.value = true
         accountScope.launch {
             try {
@@ -1675,16 +1700,22 @@ class WalletViewModel(
                     _sendError.value = "Sign in with a key that can sign to pay an offer"
                     return@launch
                 }
-                val invoice = NofferClient.requestInvoice(noffer, signer, amountSats)
-                val decoded = Bolt11.decode(invoice)
+                val invoice = NofferClient.requestInvoice(noffer, signer, amountSats, requiresConfirmation = true)
+                coroutineContext.ensureActive()
+                if (accountSuspended || _currentPage.value !== origin || wallet !== activeProvider) return@launch
+                val decoded = Bolt11.payable(invoice)
+                if (decoded == null) {
+                    _sendError.value = "Invalid BOLT11 invoice"
+                    return@launch
+                }
                 // Map the payment hash to the offer's service pubkey so the
                 // transaction history resolves the payee's profile, same as zaps.
                 decoded?.paymentHash?.let { ZapSender.persistRecipient(it, noffer.pubkey) }
                 val payeeName = eventRepo.getProfileData(noffer.pubkey)?.displayString
                 navigateTo(WalletPage.SendConfirm(
                     invoice = invoice,
-                    amountSats = decoded?.amountSats ?: amountSats,
-                    paymentHash = decoded?.paymentHash,
+                    amountSats = decoded.amountSats,
+                    paymentHash = decoded.paymentHash,
                     description = decoded?.description?.takeIf { it.isNotBlank() }
                         ?: payeeName?.let { "CLINK offer to $it" }
                         ?: "CLINK offer"
@@ -1704,41 +1735,63 @@ class WalletViewModel(
     }
 
     fun prepareFee(invoice: String) {
+        val page = _currentPage.value as? WalletPage.SendConfirm ?: return
+        if (page.invoice != invoice || accountSuspended || confirmationProvider !== activeProvider) return
+        clearFeeState()
         if (_walletMode.value != WalletMode.SPARK) {
             _feeState.value = FeeState.Unavailable
             return
         }
+        val generation = quoteGeneration
         _feeState.value = FeeState.Loading
         accountScope.launch {
-            sparkRepo.prepareSendPayment(invoice).fold(
+            val estimate = sparkRepo.prepareSendPayment(invoice)
+            coroutineContext.ensureActive()
+            if (generation != quoteGeneration || page !== _currentPage.value ||
+                accountSuspended || _walletMode.value != WalletMode.SPARK) return@launch
+            estimate.fold(
                 onSuccess = { (feeSats, prepareData) ->
-                    _preparedPaymentData = prepareData
+                    preparedPayment = Prepared(page, prepareData)
                     _feeState.value = if (feeSats != null) FeeState.Estimated(feeSats) else FeeState.Unavailable
                 },
-                onFailure = {
-                    _feeState.value = FeeState.Unavailable
-                }
+                onFailure = { _feeState.value = FeeState.Unavailable }
             )
         }
     }
 
     private fun clearFeeState() {
+        quoteGeneration++
         _feeState.value = FeeState.Idle
-        _preparedPaymentData = null
+        preparedPayment = null
     }
 
     fun payInvoice(invoice: String) {
-        navigateTo(WalletPage.Sending(invoice))
+        val page = _currentPage.value as? WalletPage.SendConfirm ?: return
+        if (page.invoice != invoice || accountSuspended) return
+        val provider = activeProvider
+        val checked = Bolt11.payable(invoice, page.amountSats)
+        val prepared = preparedPayment?.takeIf { it.page === page }
+        clearFeeState()
+        if (checked == null || checked.paymentHash != page.paymentHash ||
+            provider !== confirmationProvider || _walletMode.value == WalletMode.NONE) {
+            navigateBack()
+            _sendError.value = "Invalid BOLT11 invoice"
+            return
+        }
+        confirmationProvider = null
+        // Consume this confirmation once. Back must never present the paid request again.
+        pageStack.removeAt(pageStack.lastIndex)
+        val sending = WalletPage.Sending(invoice)
+        navigateTo(sending)
         accountScope.launch {
-            val preparedData = _preparedPaymentData
-            clearFeeState()
-
-            val result = if (preparedData != null && _walletMode.value == WalletMode.SPARK) {
-                sparkRepo.sendPreparedPayment(preparedData)
+            if (_currentPage.value !== sending || provider !== activeProvider || accountSuspended) return@launch
+            val result = if (prepared != null && provider === sparkRepo) {
+                sparkRepo.sendPreparedPayment(prepared.data)
             } else {
-                activeProvider.payInvoice(invoice)
+                provider.payInvoice(invoice)
             }
-
+            coroutineContext.ensureActive()
+            if (_currentPage.value !== sending || accountSuspended || pageStack.lastOrNull() !== sending) return@launch
             result.fold(
                 onSuccess = {
                     pageStack.removeAt(pageStack.lastIndex)

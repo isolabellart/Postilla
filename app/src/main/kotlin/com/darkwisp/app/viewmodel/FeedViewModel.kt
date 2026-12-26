@@ -409,7 +409,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
             else -> nwcRepo
         }
 
-    val zapSender = ZapSender(keyRepo, { activeWalletProvider }, relayPool, relayListRepo, { HttpClientFactory.getGeneralClient() }, interfacePrefs)
+    val zapSender = ZapSender(keyRepo, { activeWalletProvider }, relayPool, relayListRepo, { HttpClientFactory.getGeneralClient() }, interfacePrefs) { accountGeneration.value }
     val powManager = PowManager(powPrefs, relayPool, outboxRouter, eventRepo, accountScope)
 
     // -- Manager classes --
