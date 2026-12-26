@@ -113,7 +113,10 @@ class EventRouter(
         return true
     }
 
+    private val pendingZapProfiles = PendingZapProfiles()
+
     fun clearSelfDataTimestamps() {
+        pendingZapProfiles.clear()
         selfDataTimestamps.clear()
     }
 
@@ -134,14 +137,19 @@ class EventRouter(
         val zapGeneration = if (event.kind == 9735) getUserPubkey()?.let { dmRepo.inboxGeneration(it) } else null
         if (event.kind == 9735) {
             val recipient = event.tags.singleOrNull { it.firstOrNull() == "p" }?.getOrNull(1) ?: return
-            val address = eventRepo.getProfileData(recipient)?.lud16
-            if (address.isNullOrBlank()) {
+            val account = getUserPubkey()
+            val profile = eventRepo.getProfileData(recipient)
+            if (profile == null) {
+                if (account != null && zapGeneration != null) {
+                    pendingZapProfiles.offer(recipient, event, relayUrl, subscriptionId, account, zapGeneration)
+                }
                 metadataFetcher.addToPendingProfiles(recipient)
                 return
             }
-            val account = getUserPubkey()
+            val address = profile.lud16?.takeIf { it.isNotBlank() } ?: return
             if (!com.darkwisp.app.nostr.ZapReceipts.authenticate(event, recipient, address, recipient == account)) return
-            if (getUserPubkey() != account || eventRepo.getProfileData(recipient)?.lud16 != address) return
+            if (getUserPubkey() != account || eventRepo.getProfileData(recipient)?.lud16 != address ||
+                (account != null && dmRepo.inboxGeneration(account) != zapGeneration)) return
             if (subscriptionId.startsWith("thread-reactions") ||
                 subscriptionId.startsWith("article-engage") ||
                 subscriptionId.startsWith("hashtag-engage-")) {
@@ -605,6 +613,15 @@ class EventRouter(
             if (event.kind == 3) {
                 val myPubkey = getUserPubkey()
                 if (myPubkey != null && event.pubkey == myPubkey) contactRepo.updateFromEvent(event)
+            }
+        }
+        // Delivery before metadata must still pass the complete provider, signature and invoice path.
+        if (event.kind == 0 && eventRepo.getProfileData(event.pubkey) != null) {
+            val owner = getUserPubkey()
+            val generation = owner?.let { dmRepo.inboxGeneration(it) }
+            for (item in pendingZapProfiles.take(event.pubkey, owner, generation)) {
+                if (getUserPubkey() != item.account || dmRepo.inboxGeneration(item.account) != item.generation) break
+                processRelayEvent(item.event, item.relay, item.subscription)
             }
         }
     }

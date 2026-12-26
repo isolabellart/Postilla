@@ -486,14 +486,14 @@ private fun LiveSignal(modifier: Modifier) {
     Canvas(modifier) {
         val unit = size.minDimension / 54f
         drawCircle(gold, radius = 26f * unit, alpha = halo)
-        drawCircle(gold, radius = 5f * unit)
+        drawCircle(gold, radius = 5.22f * unit)
         val stroke = Stroke(width = 5.3f * unit, cap = StrokeCap.Round)
         for (index in 0..1) {
-            val radius = (14f + 10f * index) * unit
+            val radius = (if (index == 0) 13.24f else 23.93f) * unit
             val origin = Offset(center.x - radius, center.y - radius)
             val bounds = Size(radius * 2f, radius * 2f)
-            drawArc(gold, -45f, 90f, false, origin, bounds, style = stroke)
-            drawArc(gold, 135f, 90f, false, origin, bounds, style = stroke)
+            drawArc(gold, -44.3f, 88.6f, false, origin, bounds, style = stroke)
+            drawArc(gold, 135.7f, 88.6f, false, origin, bounds, style = stroke)
         }
     }
 }
