@@ -9,7 +9,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DraftTranslationTest {
-    private val draft = DraftSource("author", "Cielo")
+    private val draft = DraftSource("author", "Cielo", privateReply = false)
     private val result = TranslationState(TranslationStatus.DONE, "Sky")
 
     @Test fun cloudIsExplicitAndPrivateDraftsNeverLeave() = runBlocking {

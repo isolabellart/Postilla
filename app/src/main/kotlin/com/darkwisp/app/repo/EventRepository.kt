@@ -354,7 +354,7 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
     val replyCountVersion: StateFlow<Int> = _replyCountVersion
 
     // Zap tracking
-    private val zapSats = LruCache<String, Long>(15000)
+    private val zapLedger = ZapLedger(15000)
     private val _zapVersion = MutableStateFlow(0)
     val zapVersion: StateFlow<Int> = _zapVersion
 
@@ -394,7 +394,6 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
     private val userReactionEventIds = LruCache<String, MutableSet<String>>(30000)
     private data class ReactionRecord(val targetKeys: List<String>, val authorPubkey: String, val emoji: String)
     private val reactionRecordsById = LruCache<String, ReactionRecord>(30000)
-    private val countedZapIds = LruCache<String, MutableSet<String>>(15000)
     // Reply dedup: parentEventId -> set of counted reply event IDs (LRU so it evicts with replyCounts)
     private val countedReplyIds = LruCache<String, MutableSet<String>>(15000)
     // Reply index: rootEventId -> set of reply event IDs (for thread cache seeding)
@@ -404,13 +403,6 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
     private val reactionDetails = LruCache<String, ConcurrentHashMap<String, MutableList<String>>>(15000)
     // Custom emoji URL tracking for reactions: target eventId -> (":shortcode:" -> url)
     private val reactionEmojiUrls = LruCache<String, ConcurrentHashMap<String, String>>(15000)
-
-    // Detailed zap tracking: eventId -> synchronized list of ZapDetail
-    private val zapDetails = LruCache<String, MutableList<ZapDetail>>(15000)
-    // Track which events the current user has zapped: eventId -> true
-    private val userZaps = LruCache<String, Boolean>(15000)
-    // Events where we optimistically added the user's own zap (to avoid double-counting receipts)
-    private val optimisticZaps = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     // Poll vote tracking: pollId -> (optionId -> count)
     private val pollVoteCounts = LruCache<String, ConcurrentHashMap<String, Int>>(15000)
@@ -930,38 +922,17 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
                 val targetId = Nip57.getZappedEventId(event)
                     ?: resolveAddressableTarget(event)
                     ?: return
-                // Per-target dedup — atomic get-or-create under lock to prevent
-                // concurrent threads from creating separate sets for the same target
-                val dedupSet = synchronized(countedZapIds) {
-                    countedZapIds.get(targetId)
-                        ?: mutableSetOf<String>().also { countedZapIds.put(targetId, it) }
+                val (paymentHash, msats) = com.darkwisp.app.nostr.ZapReceipts.verifiedPayment(event) ?: return
+                val sats = msats / 1000L
+                val detail = zapperPk?.let {
+                    ZapDetail(it, sats, zapMessage, isPrivate = Nip57.isPrivateZap(event), receiptEventId = event.id)
                 }
-                val paymentHash = com.darkwisp.app.nostr.ZapReceipts.payment(event) ?: return
-                synchronized(dedupSet) { if (!dedupSet.add(paymentHash)) return }
-                val sats = Nip57.getZapAmountSats(event)
-                if (sats > 0) {
-                    // Skip if this is our own zap and we already added it optimistically
-                    val isOwnOptimistic = zapperPk == currentUserPubkey && optimisticZaps.remove(targetId)
-                    if (!isOwnOptimistic) {
-                        addZapSats(targetId, sats)
-                        if (zapperPk != null) {
-                            val isPrivateZap = Nip57.isPrivateZap(event)
-                            val zaps = zapDetails.get(targetId)
-                                ?: java.util.Collections.synchronizedList(mutableListOf<ZapDetail>()).also {
-                                    zapDetails.put(targetId, it)
-                                }
-                            zaps.add(ZapDetail(zapperPk, sats, zapMessage, isPrivate = isPrivateZap, receiptEventId = event.id))
-                        }
-                    }
-                    // Always mark user zap flag from receipts
-                    if (zapperPk == currentUserPubkey) {
-                        userZaps.put(targetId, true)
-                    }
-                    // Check if this zap is a zap poll vote (kind 6969)
-                    val targetEvent = eventCache[targetId]
-                    if (targetEvent?.kind == Nip69.KIND_ZAP_POLL && sats > 0) {
-                        addZapPollVote(event, targetId, sats, zapperPk)
-                    }
+                if (!zapLedger.record(targetId, paymentHash, msats, detail,
+                        zapperPk != null && zapperPk == currentUserPubkey)) return
+                zapDirty = true
+                markEventVersionDirty(targetId)
+                if (eventCache[targetId]?.kind == Nip69.KIND_ZAP_POLL && sats > 0) {
+                    addZapPollVote(event, targetId, sats, zapperPk)
                 }
             }
         }
@@ -1966,14 +1937,7 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
         reactionDirty = true
     }
 
-    fun addZapSats(eventId: String, sats: Long) {
-        val current = zapSats.get(eventId) ?: 0L
-        zapSats.put(eventId, current + sats)
-        zapDirty = true
-        markEventVersionDirty(eventId)
-    }
-
-    fun getZapSats(eventId: String): Long = zapSats.get(eventId) ?: 0L
+    fun getZapSats(eventId: String): Long = zapLedger.sats(eventId)
 
     fun getReactionEmojiUrl(eventId: String, emojiKey: String): String? {
         return reactionEmojiUrls.get(eventId)?.get(emojiKey)
@@ -1988,10 +1952,7 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
         return details.mapValues { (_, pubkeys) -> synchronized(pubkeys) { pubkeys.toList() } }
     }
 
-    fun getZapDetails(eventId: String): List<ZapDetail> {
-        val list = zapDetails.get(eventId) ?: return emptyList()
-        return synchronized(list) { list.toList() }
-    }
+    fun getZapDetails(eventId: String): List<ZapDetail> = zapLedger.details(eventId)
 
     fun addReplyCount(parentEventId: String, replyEventId: String): Boolean {
         val seen = countedReplyIds.get(parentEventId)
@@ -2228,25 +2189,7 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
 
     fun hasUserReposted(eventId: String): Boolean = userReposts.get(eventId) == true
 
-    /**
-     * Optimistically record the current user's zap so the UI updates immediately
-     * without waiting for the 9735 receipt from relays.
-     */
-    fun addOptimisticZap(eventId: String, zapperPubkey: String, sats: Long, message: String = "", isPrivate: Boolean = false) {
-        // If the 9735 receipt already arrived and was counted, skip the optimistic add
-        // to avoid double-counting (receipt can beat the NWC confirmation)
-        if (userZaps.get(eventId) == true) return
-        userZaps.put(eventId, true)
-        optimisticZaps.add(eventId)
-        addZapSats(eventId, sats)
-        val zaps = zapDetails.get(eventId)
-            ?: java.util.Collections.synchronizedList(mutableListOf<ZapDetail>()).also {
-                zapDetails.put(eventId, it)
-            }
-        zaps.add(ZapDetail(zapperPubkey, sats, message, isPrivate))
-    }
-
-    fun hasUserZapped(eventId: String): Boolean = userZaps.get(eventId) == true
+    fun hasUserZapped(eventId: String): Boolean = zapLedger.hasOwn(eventId)
 
     fun setAuthorFilter(pubkeys: Set<String>?) {
         _authorFilter.value = pubkeys
@@ -2687,7 +2630,7 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
         clearFeed()
         clearRelayFeed()
         replyCounts.evictAll()
-        zapSats.evictAll()
+        zapLedger.clear()
         eventRelays.evictAll()
         repostAuthors.evictAll()
         repostEvents.evictAll()
@@ -2697,15 +2640,12 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
         userReactions.evictAll()
         reactionDetails.evictAll()
         reactionEmojiUrls.evictAll()
-        zapDetails.evictAll()
         userReposts.evictAll()
-        userZaps.evictAll()
         countedReactionIds.evictAll()
         countedMarketplaceReactionAuthors.evictAll()
         countedMarketplaceReactionEmoji.evictAll()
         userReactionEventIds.evictAll()
         reactionRecordsById.evictAll()
-        countedZapIds.evictAll()
         countedReplyIds.evictAll()
         rootReplyIds.clear()
         _profileVersion.value = 0
