@@ -1,0 +1,36 @@
+name: Postilla R8 public certificate preflight
+on:
+  push:
+    branches: ['checks/postilla-v25-r8-20261226']
+    paths: ['.github/workflows/postilla-r8-preflight.yml']
+
+permissions: {}
+
+jobs:
+  public-recipient:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Validate recipient with a synthetic record
+        env:
+          RECIPIENT: ${{ vars.POSTILLA_R8_RECIPIENT_CERT_PEM }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$RECIPIENT" ]]; then
+            echo "::error::R8 public recipient unavailable"
+            exit 1
+          fi
+          umask 077
+          dest="$(mktemp -d)"
+          trap 'rm -rf -- "$dest"' EXIT
+          if [[ "$RECIPIENT" != *"-----BEGIN CERTIFICATE-----"* || "$RECIPIENT" == *"PRIVATE KEY"* ]]; then
+            echo "::error::Expected a public certificate only"
+            exit 1
+          fi
+          printf '%s\n' "$RECIPIENT" > "$dest/recipient.pem"
+          unset RECIPIENT
+          openssl x509 -in "$dest/recipient.pem" -noout -checkend 0 >/dev/null 2>&1
+          printf 'Postilla synthetic preflight\n' | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$dest/probe.cms" "$dest/recipient.pem" 2>/dev/null
+          test -s "$dest/probe.cms"
+          echo "Public recipient accepted for synthetic encryption"
