@@ -122,7 +122,7 @@ fun GalleryCard(
     event: NostrEvent,
     profile: ProfileData?,
     onReply: () -> Unit = {},
-    onProfileClick: () -> Unit = {},
+    onProfileClick: (() -> Unit)? = null,
     onNavigateToProfile: ((String) -> Unit)? = null,
     onNoteClick: () -> Unit = {},
     onReact: (String) -> Unit = {},
@@ -173,6 +173,7 @@ fun GalleryCard(
     showDivider: Boolean = true,
     onHashtagClick: ((String) -> Unit)? = null
 ) {
+    val openAuthor: () -> Unit = onProfileClick ?: { onNavigateToProfile?.invoke(event.pubkey) }
     val privateHashtags = eventRepo?.isPrivate(event.id) == true
     val contentActions = remember(noteActions, privateHashtags) {
         if (privateHashtags) noteActions?.copy(onHashtagClick = null) else noteActions
@@ -207,7 +208,7 @@ fun GalleryCard(
             event = event,
             profile = profile,
             onReply = onReply,
-            onProfileClick = onProfileClick,
+            onProfileClick = openAuthor,
             onNavigateToProfile = onNavigateToProfile,
             onNoteClick = onNoteClick,
             onReact = onReact,
@@ -243,7 +244,7 @@ fun GalleryCard(
             nip05Repo = nip05Repo,
             onQuotedNoteClick = onQuotedNoteClick,
             noteActions = contentActions,
-                    onHashtagClick = onHashtagClick.takeUnless { privateHashtags },
+                    onHashtagClick = (onHashtagClick ?: contentActions?.onHashtagClick).takeUnless { privateHashtags },
             onAddToList = onAddToList,
             isInList = isInList,
             onPin = onPin,
@@ -349,7 +350,7 @@ fun GalleryCard(
             ProfilePicture(
                 url = profile?.picture,
                 showFollowBadge = isFollowingAuthor && !isOwnEvent,
-                onClick = onProfileClick,
+                onClick = openAuthor,
                 onLongPress = if (!isOwnEvent) onFollowAuthor else null
             )
             Spacer(Modifier.width(10.dp))
@@ -363,7 +364,7 @@ fun GalleryCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .clickable(onClick = onProfileClick)
+                            .clickable(onClick = openAuthor)
                     )
                     profile?.nip05?.let { nip05 ->
                         Spacer(Modifier.width(4.dp))
@@ -371,7 +372,7 @@ fun GalleryCard(
                             nip05 = nip05,
                             pubkey = event.pubkey,
                             nip05Repo = nip05Repo,
-                            onClick = onProfileClick,
+                            onClick = openAuthor,
                             showHandle = false
                         )
                     }
@@ -708,7 +709,7 @@ fun GalleryCard(
                 onProfileClick = onNavigateToProfile,
                 onNoteClick = onQuotedNoteClick,
                 noteActions = contentActions,
-                    onHashtagClick = onHashtagClick.takeUnless { privateHashtags },
+                    onHashtagClick = (onHashtagClick ?: contentActions?.onHashtagClick).takeUnless { privateHashtags },
                 quoteDepth = quoteDepth,
                 authorPubkey = event.pubkey,
                 modifier = Modifier,

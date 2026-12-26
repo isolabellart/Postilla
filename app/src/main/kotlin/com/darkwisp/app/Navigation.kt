@@ -35,6 +35,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.darkwisp.app.ui.component.LocalSectionTaps
+import com.darkwisp.app.ui.component.SectionChromeScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -454,7 +457,7 @@ fun WispNavHost(
 
     var replyTarget by remember { mutableStateOf<NostrEvent?>(null) }
     var quoteTarget by remember { mutableStateOf<NostrEvent?>(null) }
-    var scrollToTopTrigger by remember { mutableStateOf(0) }
+    val sectionTaps = remember { kotlinx.coroutines.flow.MutableSharedFlow<BottomTab>(extraBufferCapacity = 1) }
     var addToListEventId by remember { mutableStateOf<String?>(null) }
 
     // Multi-account state
@@ -670,8 +673,11 @@ fun WispNavHost(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     var feedChromeVisible by rememberSaveable { mutableStateOf(true) }
-    LaunchedEffect(currentRoute) {
-        if (currentRoute != Routes.FEED) feedChromeVisible = true
+    val chromeDensity = androidx.compose.ui.platform.LocalDensity.current
+    val autoHide = feedViewModel.interfacePrefs.isFeedChromeAutoHideEnabled()
+    var sectionVisible by remember(navBackStackEntry, autoHide, accountSwitching) { mutableStateOf(true) }
+    val chromeScroll = remember(navBackStackEntry, chromeDensity, autoHide, accountSwitching) {
+        SectionChromeScroll(chromeDensity) { sectionVisible = it }
     }
 
     // The normal feed already subscribes to NIP-99 kinds. Do not start a
@@ -977,7 +983,10 @@ fun WispNavHost(
                 )
             ) {
                 if (!imeVisible) FloatingAudioPlayer()
-                AnimatedVisibility(visible = shouldShowFloatingNavigation(showBottomBar, currentRoute == Routes.FEED, feedChromeVisible, imeVisible)) {
+                AnimatedVisibility(visible = shouldShowFloatingNavigation(
+                    showBottomBar && (!autoHide || currentRoute == Routes.FEED || sectionVisible),
+                    currentRoute == Routes.FEED, !autoHide || feedChromeVisible, imeVisible
+                )) {
                     WispBottomBar(
                         currentRoute = currentRoute,
                         hasUnreadHome = newNoteCount > 0,
@@ -998,7 +1007,8 @@ fun WispNavHost(
                         onAvatarClick = { atelierDrawerOpen = true },
                         onTabSelected = { tab ->
                             if (currentRoute == tab.route) {
-                                scrollToTopTrigger++
+                                sectionVisible = true
+                                sectionTaps.tryEmit(tab)
                             } else {
                                 if (tab == BottomTab.WALLET) walletViewModel.navigateHome()
                                 navController.navigate(tab.route) {
@@ -1023,7 +1033,10 @@ fun WispNavHost(
 
     // Consume the already reserved inset so nested Scaffold/IME padding cannot double it.
     val bottomSpace = PaddingValues(bottom = chromePadding.calculateBottomPadding())
-    Box(modifier = Modifier.fillMaxSize().padding(bottomSpace).consumeWindowInsets(bottomSpace)) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalSectionTaps provides sectionTaps) {
+    val scrollModifier = if (showBottomBar && autoHide && currentRoute != Routes.FEED && !imeVisible)
+        Modifier.nestedScroll(chromeScroll) else Modifier
+    Box(modifier = Modifier.fillMaxSize().padding(bottomSpace).consumeWindowInsets(bottomSpace).then(scrollModifier)) {
     NavHost(
         navController = navController,
         startDestination = startDestination,
@@ -1146,7 +1159,6 @@ fun WispNavHost(
                 viewModel = feedViewModel,
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
-                scrollToTopTrigger = scrollToTopTrigger,
                 startupHandoff = startupHandoff,
                 onStartupFrameReady = {
                     if (navController.currentDestination?.route == Routes.FEED) {
@@ -2167,13 +2179,11 @@ fun WispNavHost(
                 onOpenEmojiLibrary = { showProfileEmojiLibrary = true },
                 onSearchAuthor = {
                     val authorProfile = userProfileViewModel.profile.value
-                        ?: ProfileData(pubkey = pubkey, name = null, displayName = null, about = null, picture = null, nip05 = null, banner = null, lud16 = null, updatedAt = 0)
-                    searchViewModel.prepareAuthorSearch(authorProfile)
-                    navController.navigate(Routes.SEARCH) {
-                        popUpTo(Routes.FEED) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
+                    // Keep the exact profile entry and its scroll position under this search.
+                    searchViewModel.prepareAuthorSearch(authorProfile?.takeIf { it.pubkey == pubkey }
+                        ?: ProfileData(pubkey = pubkey, name = null, displayName = null, about = null,
+                            picture = null, nip05 = null, banner = null, lud16 = null, updatedAt = 0))
+                    navController.navigate(Routes.SEARCH) { launchSingleTop = true }
                 },
                 onPayInvoice = { bolt11 -> feedViewModel.payInvoice(bolt11) },
                 onOpenStorefront = { navController.navigate("marketplace/seller/$pubkey") },
@@ -4399,7 +4409,6 @@ fun WispNavHost(
             NotificationsScreen(
                 viewModel = notificationsViewModel,
                 onHashtagClick = openHashtag,
-                scrollToTopTrigger = scrollToTopTrigger,
                 userPubkey = feedViewModel.getUserPubkey(),
                 notifSoundEnabled = notifSoundEnabled,
                 onToggleNotifSound = {
@@ -4643,6 +4652,7 @@ fun WispNavHost(
     )
     NsecPasteWarningOverlay()
     } // Box
+    } // LocalSectionTaps
 
     } // Scaffold
 

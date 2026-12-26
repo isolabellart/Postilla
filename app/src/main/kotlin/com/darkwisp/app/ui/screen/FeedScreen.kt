@@ -258,7 +258,6 @@ fun FeedScreen(
     onGroupRoom: ((String, String) -> Unit)? = null,
     onLiveStreamClick: ((String, String, String?) -> Unit)? = null,
     fetchGroupPreview: (suspend (String, String) -> com.darkwisp.app.repo.GroupPreview?)? = null,
-    scrollToTopTrigger: Int = 0,
     onScanResult: (String) -> Unit = {},
     // Mini-wallet widget (wisp-ios #474 port). The drawer observes the
     // shared WalletViewModel's state via these; onWalletRefresh is the
@@ -383,12 +382,8 @@ fun FeedScreen(
         onFeedChromeVisibilityChanged(!autoHideFeedChrome || feedChromeVisible)
     }
 
-    var handledScrollTrigger by rememberSaveable { mutableStateOf(scrollToTopTrigger) }
-    LaunchedEffect(scrollToTopTrigger) {
-        if (scrollToTopTrigger != handledScrollTrigger) {
-            handledScrollTrigger = scrollToTopTrigger
-            listState.scrollToItem(0)
-        }
+    com.darkwisp.app.ui.component.OnSectionReselected(com.darkwisp.app.ui.component.BottomTab.HOME) {
+        listState.animateScrollToItem(0)
     }
     val userPubkey = viewModel.getUserPubkey()
     val switchingStartup by viewModel.accountSwitching.collectAsState()

@@ -69,7 +69,19 @@ fun ImageOptimizationDialog(uris: List<Uri>, onDismiss: () -> Unit,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AsyncImage(model = first, contentDescription = null, modifier = Modifier.fillMaxWidth().height(110.dp), contentScale = ContentScale.Fit)
-                Text(stringResource(label), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
+                androidx.compose.foundation.layout.Row(
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val asset = when (mode) {
+                        ImageOptimizationMode.ORIGINAL -> R.drawable.studio01_i093
+                        ImageOptimizationMode.BALANCED -> R.drawable.studio01_i094
+                        ImageOptimizationMode.STORY_SIZE -> null
+                    }
+                    if (asset != null) FormaIcon(androidx.compose.ui.res.painterResource(asset), null,
+                        tint = MaterialTheme.colorScheme.primary)
+                    Text(stringResource(label), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
+                }
                 Slider(value = mode.ordinal.toFloat(), onValueChange = { mode = modes[it.roundToInt().coerceIn(0, modes.lastIndex)] }, valueRange = 0f..modes.lastIndex.toFloat(), steps = modes.size - 2)
                 val measured = preview
                 Text(when {
