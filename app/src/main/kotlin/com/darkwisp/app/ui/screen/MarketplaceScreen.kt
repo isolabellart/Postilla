@@ -177,7 +177,8 @@ private data class MarketplaceWatchlistSnapshot(
 
 @Composable
 private fun MarketplaceNavigationButton(
-    icon: ImageVector,
+    icon: ImageVector? = null,
+    studioIcon: Int? = null,
     label: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
@@ -189,12 +190,13 @@ private fun MarketplaceNavigationButton(
         modifier = modifier,
         onClick = onClick
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            modifier = Modifier.size(24.dp),
-            tint = MaterialTheme.colorScheme.primary
-        )
+        if (studioIcon != null) {
+            Icon(androidx.compose.ui.res.painterResource(studioIcon), contentDescription = label,
+                modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+        } else if (icon != null) {
+            Icon(icon, contentDescription = label,
+                modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+        }
     }
 }
 
@@ -457,7 +459,7 @@ fun MarketplaceScreen(
         },
         floatingActionButton = {
             if (canCreateListing) FloatingActionButton(onClick = onCreateListing, modifier = Modifier.padding(bottom = 0.dp)) {
-                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.marketplace_new))
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i071), contentDescription = stringResource(R.string.marketplace_new))
             }
         }
     ) { padding ->
@@ -503,7 +505,7 @@ fun MarketplaceScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         MarketplaceNavigationButton(
-                            icon = Icons.Filled.BookmarkBorder,
+                            studioIcon = R.drawable.studio01_i069,
                             label = stringResource(R.string.marketplace_mine),
                             selected = selectedScope == MarketplaceScope.MINE,
                             modifier = Modifier.weight(1f),
@@ -911,7 +913,7 @@ fun MarketplaceScreen(
                                 )
                                 if (inventorySeller != null && canCreateListing && searchQuery.isBlank() && selectedCategory == null) {
                                     OutlinedButton(onClick = onCreateListing) {
-                                        Icon(Icons.Default.Add, contentDescription = null)
+                                        Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i071), contentDescription = null)
                                         Spacer(Modifier.width(8.dp))
                                         Text(stringResource(R.string.marketplace_add_listing))
                                     }

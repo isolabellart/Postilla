@@ -40,6 +40,7 @@ fun PostillaNavigationTab(
     forcePrimary: Boolean = false,
     dotIndicator: Boolean = false,
     onClick: () -> Unit,
+    circleIndicator: Boolean = false,
     icon: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
@@ -52,7 +53,7 @@ fun PostillaNavigationTab(
             .clip(shape)
             .then(if (!showLabel) Modifier.semantics { contentDescription = label } else Modifier)
             .background(
-                color = if (selected && !dotIndicator) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha) else androidx.compose.ui.graphics.Color.Transparent,
+                color = if (selected && !dotIndicator && !circleIndicator) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha) else androidx.compose.ui.graphics.Color.Transparent,
                 shape = shape
             )
             .then(
@@ -62,12 +63,17 @@ fun PostillaNavigationTab(
                     Modifier.selectable(selected = selected, role = Role.Tab, onClick = { HapticHelper.blip(); onClick() })
                 }
             )
-            .padding(horizontal = 2.dp, vertical = 8.dp),
+            .padding(horizontal = 2.dp, vertical = if (circleIndicator) 4.dp else 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Box(
-            modifier = Modifier.size(24.dp),
+            modifier = if (circleIndicator) Modifier.size(40.dp).background(
+                if (selected) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(
+                    alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha
+                ) else androidx.compose.ui.graphics.Color.Transparent,
+                CircleShape
+            ) else Modifier.size(24.dp),
             contentAlignment = Alignment.Center
         ) {
             icon()

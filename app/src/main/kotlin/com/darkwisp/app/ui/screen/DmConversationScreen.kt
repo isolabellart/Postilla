@@ -591,7 +591,7 @@ fun DmConversationScreen(
                             ) {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Icon(
-                                        Icons.Filled.Add,
+                                        androidx.compose.ui.res.painterResource(R.drawable.studio01_i058),
                                         contentDescription = stringResource(R.string.cd_attach_media),
                                         tint = if (uploadProgress == null && !sending) MaterialTheme.colorScheme.onSurfaceVariant
                                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),

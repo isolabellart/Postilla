@@ -154,12 +154,23 @@ fun SettingsHubScreen(
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp)
-                    )
+                    val studioAsset = when (labelRes) {
+                        R.string.perf_title -> R.drawable.studio01_i098
+                        R.string.living_mark_title -> R.drawable.studio01_i034
+                        R.string.drawer_media_center -> R.drawable.studio01_i028
+                        R.string.drawer_proof_of_work -> R.drawable.studio01_i068
+                        else -> null
+                    }
+                    if (studioAsset != null) {
+                        Icon(
+                            androidx.compose.ui.res.painterResource(studioAsset),
+                            contentDescription = null, modifier = Modifier.size(24.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp),
+                            tint = MaterialTheme.colorScheme.primary)
+                    }
                     Spacer(Modifier.width(14.dp))
                     Text(
                         text = stringResource(labelRes),

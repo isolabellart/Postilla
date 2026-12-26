@@ -13,7 +13,6 @@ import com.darkwisp.app.nostr.Keys
 import com.darkwisp.app.nostr.LocalSigner
 import com.darkwisp.app.nostr.NostrEvent
 import com.darkwisp.app.nostr.NostrSigner
-import com.darkwisp.app.util.AnonNameGenerator
 import com.darkwisp.app.relay.Relay
 import com.darkwisp.app.relay.RelayLifecycleManager
 import com.darkwisp.app.relay.OutboxRouter
@@ -137,11 +136,6 @@ sealed class InitLoadingState {
     data object Done : InitLoadingState()
 }
 
-data class AnonSession(
-    val keypair: Keys.Keypair,
-    val name: String
-)
-
 class FeedViewModel(app: Application) : AndroidViewModel(app) {
     private val accountScope = AccountSessionScope(viewModelScope)
     private val _accountSwitching = MutableStateFlow(false)
@@ -161,15 +155,9 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     var signer: NostrSigner? = null
         private set
 
-    private var savedSigner: NostrSigner? = null
-
-    private val _anonMode = MutableStateFlow<AnonSession?>(null)
-    val anonMode: StateFlow<AnonSession?> = _anonMode.asStateFlow()
-
     fun setSigner(s: NostrSigner) {
         if (_accountSwitching.value) return
-        // Anon sessions sign with an ephemeral key that differs from the stored account pubkey.
-        if (_anonMode.value == null && s.pubkeyHex != getUserPubkey()) return
+        if (s.pubkeyHex != getUserPubkey()) return
         signer = s
         zapSender.signer = s
         registerAuthSigner()
@@ -179,28 +167,6 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         signer = null
         zapSender.signer = null
         relayPool.setAuthSigner(null)
-    }
-
-    fun enterAnonMode() {
-        if (_anonMode.value != null) return
-        val anonKeypair = Keys.generate()
-        val anonName = AnonNameGenerator.generate()
-        if (savedSigner == null) {
-            savedSigner = signer
-        }
-        val anonSigner = LocalSigner(anonKeypair.privkey, anonKeypair.pubkey)
-        setSigner(anonSigner)
-        _anonMode.value = AnonSession(anonKeypair, anonName)
-        keyRepo.setAnonSessionActive(anonKeypair.pubkey.toHex(), anonName)
-    }
-
-    fun exitAnonMode() {
-        val session = _anonMode.value ?: return
-        session.keypair.wipe()
-        _anonMode.value = null
-        keyRepo.clearAnonSession()
-        savedSigner?.let { setSigner(it) }
-        savedSigner = null
     }
 
     private fun registerAuthSigner() {
@@ -241,7 +207,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         it.nspamFeedbackRepository = com.darkwisp.app.repo.NSpamFeedbackRepository(app, pubkeyHex)
         it.nspamReportPublisher = reportPublisher@{ target, reason ->
             val activeSigner = signer
-            if (activeSigner == null || _anonMode.value != null ||
+            if (activeSigner == null ||
                 activeSigner.pubkeyHex != getUserPubkey()
             ) {
                 return@reportPublisher false
@@ -296,7 +262,6 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                 // may be stale. Re-fetch self-data so they're up to date.
                 startup.refreshSelfData()
             }
-            onGroupReconnect?.invoke()
         }
     )
     val socialGraphDb = SocialGraphDb(app, pubkeyHex)
@@ -566,11 +531,6 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         groupRepo.clear()
         liveStreamRepo.clear()
     }
-    fun resetForAnonSwitch() {
-        startup.resetForAnonSwitch()
-        groupRepo.clear()
-        liveStreamRepo.clear()
-    }
     fun reloadForNewAccount() {
         // Keep local NSpam feedback isolated when the active Nostr account changes.
         eventRepo.nspamFeedbackRepository =
@@ -632,7 +592,6 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun awaitAccountSwitch() { pendingSwitchJob?.join() }
     /** Called after relay reconnect to re-subscribe notified group channels. */
-    var onGroupReconnect: (() -> Unit)? = null
     fun onAppPause() = startup.onAppPause()
     fun onAppResume(pausedMs: Long) = startup.onAppResume(pausedMs)
     fun refreshRelays() = startup.refreshRelays()

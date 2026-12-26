@@ -259,6 +259,8 @@ fun AuthScreen(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    Icon(painterResource(R.drawable.studio01_i084), contentDescription = null, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.auth_login_with_signer))
                 }
             }

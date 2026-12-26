@@ -523,10 +523,10 @@ fun UserProfileScreen(
 
     val followers by viewModel.followers.collectAsState()
     val followersLoading by viewModel.followersLoading.collectAsState()
-    val groups by viewModel.groups.collectAsState()
-    val groupsLoading by viewModel.groupsLoading.collectAsState()
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    // Normalize the saved index from the old eight-tab profile before rendering.
+    var savedTab by rememberSaveable { mutableIntStateOf(0) }
+    val selectedTab = savedTab.coerceIn(0, 6)
     val swipeHapticView = LocalView.current
     var galleryFilter by rememberSaveable { mutableIntStateOf(0) }
 
@@ -545,7 +545,6 @@ fun UserProfileScreen(
         stringResource(R.string.profile_tab_media),
         stringResource(R.string.profile_tab_following),
         stringResource(R.string.profile_tab_followers),
-        stringResource(R.string.profile_tab_groups),
         stringResource(R.string.profile_tab_relays)
     )
 
@@ -838,7 +837,7 @@ fun UserProfileScreen(
                 .horizontalSectionSwipe(
                     selectedIndex = selectedTab,
                     itemCount = tabTitles.size,
-                    onSelectionChanged = { selectedTab = it },
+                    onSelectionChanged = { savedTab = it },
                     onHaptic = { swipeHapticView.performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE) }
                 )
         ) {
@@ -889,7 +888,7 @@ fun UserProfileScreen(
                     tabTitles.forEachIndexed { index, title ->
                         Tab(
                             selected = selectedTab == index,
-                            onClick = { selectedTab = index },
+                            onClick = { savedTab = index },
                             text = { Text(title) }
                         )
                     }
@@ -1402,31 +1401,6 @@ fun UserProfileScreen(
                     }
                 }
                 6 -> {
-                    if (groupsLoading && groups.isEmpty()) {
-                        item {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(32.dp)) {
-                                CircularProgressIndicator()
-                            }
-                        }
-                    } else if (groups.isEmpty()) {
-                        item { EmptyTabContent(stringResource(R.string.profile_no_groups)) }
-                    } else {
-                        items(items = groups, key = { "${it.relayUrl}|${it.groupId}" }) { entry ->
-                            Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                                com.darkwisp.app.ui.component.GroupCard(
-                                    relayUrl = entry.relayUrl,
-                                    groupId = entry.groupId,
-                                    onClick = if (onGroupRoom != null) {
-                                        { onGroupRoom.invoke(entry.relayUrl, entry.groupId) }
-                                    } else null,
-                                    onFetchPreview = fetchGroupPreview,
-                                    eventRepo = eventRepo
-                                )
-                            }
-                        }
-                    }
-                }
-                7 -> {
                     if (relayList.isEmpty() && relayHints.isEmpty()) {
                         item { EmptyTabContent(stringResource(R.string.profile_no_relays)) }
                     } else {

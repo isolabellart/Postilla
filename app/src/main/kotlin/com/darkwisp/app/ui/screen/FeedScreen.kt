@@ -220,7 +220,6 @@ fun FeedScreen(
     onPresenceMessage: ((String) -> Unit)? = null,
     onMyStorefront: () -> Unit = {},
     onMarketplaceWatchlist: () -> Unit = {},
-    onCommunities: () -> Unit = {},
     marketplaceWatchlistPriceTracker: com.darkwisp.app.repo.MarketplaceWatchlistPriceTracker? = null,
     onListingClick: (NostrEvent) -> Unit = {},
     onDms: () -> Unit = {},
@@ -261,8 +260,6 @@ fun FeedScreen(
     fetchGroupPreview: (suspend (String, String) -> com.darkwisp.app.repo.GroupPreview?)? = null,
     scrollToTopTrigger: Int = 0,
     onScanResult: (String) -> Unit = {},
-    onEnterAnonMode: () -> Unit = {},
-    onExitAnonMode: () -> Unit = {},
     // Mini-wallet widget (wisp-ios #474 port). The drawer observes the
     // shared WalletViewModel's state via these; onWalletRefresh is the
     // startIfConfigured analog fired each time the drawer opens.
@@ -330,7 +327,6 @@ fun FeedScreen(
     var storyComposerQuotedEvent by remember { mutableStateOf<NostrEvent?>(null) }
     var showStoryManager by remember { mutableStateOf(false) }
     val storyReplyPrefix = stringResource(R.string.story_reply_prefix)
-    val anonMode by viewModel.anonMode.collectAsState()
     var autoHideFeedChrome by remember { mutableStateOf(interfacePrefs.isFeedChromeAutoHideEnabled()) }
     var feedChromeVisible by rememberSaveable { mutableStateOf(true) }
     val listState = rememberLazyListState()
@@ -408,7 +404,7 @@ fun FeedScreen(
             snapshotFlow {
                 feedPlaced && (latestFeed.isEmpty() || latestSectionOnly ||
                     (listState.layoutInfo.visibleItemsInfo.isNotEmpty() &&
-                        (readingRestored || userPubkey == null || anonMode != null)))
+                        (readingRestored || userPubkey == null)))
             }.first { it }
         }
         // Two frame boundaries; never await media downloads or relay completion.
@@ -911,7 +907,7 @@ fun FeedScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            Icon(Icons.Outlined.Person, modifier = Modifier.size(24.dp), contentDescription = stringResource(R.string.online_in_network, onlinePubkeys.size),
+                            Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i006), modifier = Modifier.size(24.dp), contentDescription = stringResource(R.string.online_in_network, onlinePubkeys.size),
                                 tint = if (showOnlineSheet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                             Box(Modifier.width(with(androidx.compose.ui.platform.LocalDensity.current) { 24.sp.toDp() }), contentAlignment = Alignment.Center) {
                                 Text(if (onlinePubkeys.size > 99) "99+" else onlinePubkeys.size.toString(), color = MaterialTheme.colorScheme.primary,
@@ -971,7 +967,7 @@ fun FeedScreen(
                                                 }
                                                 if (onPresenceMessage != null && pubkey != viewModel.getUserPubkey()) {
                                                     IconButton(onClick = { showOnlineSheet = false; onPresenceMessage(pubkey) }, modifier = Modifier.size(48.dp)) {
-                                                        Icon(Icons.Outlined.Forum, contentDescription = stringResource(R.string.nav_messages), modifier = Modifier.size(24.dp))
+                                                        Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i003), contentDescription = stringResource(R.string.nav_messages), modifier = Modifier.size(24.dp))
                                                     }
                                                 }
                                             }
@@ -1132,7 +1128,7 @@ fun FeedScreen(
                                 )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.tab_hashtags)) },
-                                    leadingIcon = { Icon(Icons.Outlined.Tag, contentDescription = null) },
+                                    leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i064), contentDescription = null) },
                                     onClick = {
                                         showFeedTypeDropdown = false
                                         showHashtagPicker = true
@@ -1189,7 +1185,7 @@ fun FeedScreen(
                         .offset(y = -(navigationBarBottomInset + 72.dp))
                         .graphicsLayer { alpha = fabAlpha }
                 ) {
-                    Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.postilla_new_post))
+                    Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i055), contentDescription = stringResource(R.string.postilla_new_post))
                 }
             }
         ) { padding ->
@@ -1359,40 +1355,6 @@ fun FeedScreen(
                             state = listState,
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            if (anonMode != null) {
-                                item(key = "anon-banner", contentType = "anon-banner") {
-                                    val anonAccent = MaterialTheme.colorScheme.primary
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .clickable { onExitAnonMode() }
-                                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("🕶️", fontSize = MaterialTheme.typography.bodyLarge.fontSize)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = stringResource(R.string.postilla_anon_mode),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = anonAccent
-                                            )
-                                            val anonName = anonMode?.name ?: ""
-                                            Text(
-                                                text = stringResource(R.string.postilla_anon_mode_exit, anonName),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        TextButton(onClick = {
-                                            onExitAnonMode()
-                                        }) {
-                                            Text(stringResource(R.string.postilla_exit), color = anonAccent)
-                                        }
-                                    }
-                                }
-                            }
                             if (contentFilter == FeedContentFilter.STORIES_ONLY && storyGroups.isEmpty() && userPubkey == null) {
                                 item(key = "stories-empty", contentType = "empty-state") {
                                     Text(
@@ -1458,7 +1420,7 @@ fun FeedScreen(
                                 } else {
                                     androidx.compose.runtime.CompositionLocalProvider(
                                         com.darkwisp.app.performance.LocalPublicVideo provides
-                                            (anonMode == null && !viewModel.eventRepo.isPrivate(event.id))
+                                            !viewModel.eventRepo.isPrivate(event.id)
                                     ) {
                                         FeedItem(
                                             event = event,
@@ -1521,9 +1483,9 @@ fun FeedScreen(
                             }
                         }
 
-                        val headerCount = if (anonMode != null) 1 else 0
+                        val headerCount = 0
                         val switchingOwner by viewModel.accountSwitching.collectAsState()
-                        if (!sectionOnlyFilter && !switchingOwner && userPubkey != null && anonMode == null) {
+                        if (!sectionOnlyFilter && !switchingOwner && userPubkey != null) {
                             com.darkwisp.app.performance.ReadingPosition(
                                 listState, userPubkey, listOf(feedType.name, contentFilter.name, selectedList?.dTag,
                                     selectedRelay, selectedRelaySet?.name, trendingMetric.name, trendingTimeframe.name,
@@ -3132,7 +3094,7 @@ private fun TrendingFilterBar(
             TrendingMetric.REACTIONS -> Icon(Icons.Outlined.FavoriteBorder, contentDescription = m.label, modifier = Modifier.size(16.dp))
             TrendingMetric.REPLIES -> Icon(Icons.AutoMirrored.Outlined.Reply, contentDescription = m.label, modifier = Modifier.size(16.dp))
             TrendingMetric.REPOSTS -> Icon(Icons.Outlined.Repeat, contentDescription = m.label, modifier = Modifier.size(16.dp))
-            TrendingMetric.ZAPS -> Icon(painter = androidx.compose.ui.res.painterResource(com.darkwisp.app.R.drawable.ic_bolt), contentDescription = m.label, modifier = Modifier.size(14.dp))
+            TrendingMetric.ZAPS -> Icon(painter = androidx.compose.ui.res.painterResource(com.darkwisp.app.R.drawable.studio01_i043), contentDescription = m.label, modifier = Modifier.size(14.dp))
         }
     }
 
@@ -3840,11 +3802,11 @@ fun BroadcastStatusBar(
     }
 }
 
-private enum class PostillaFeedGlyph {
-    PERSON,
-    FOLLOWING,
-    CONVERSATIONS,
-    GRID
+private enum class PostillaFeedGlyph(val drawable: Int) {
+    PERSON(R.drawable.studio01_i014),
+    FOLLOWING(R.drawable.studio01_i015),
+    CONVERSATIONS(R.drawable.studio01_i102),
+    GRID(R.drawable.studio01_i103)
 }
 
 @Composable
@@ -3855,124 +3817,20 @@ private fun PostillaFeedModeTab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val tint = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
     PostillaNavigationTab(
         label = label,
         selected = selected,
         modifier = modifier,
         showLabel = false,
-        dotIndicator = true,
+        circleIndicator = true,
         onClick = onClick
     ) {
-        Canvas(Modifier.size(24.dp)) {
-            val u = size.minDimension / 28f
-            val stroke = Stroke(
-                width = 1.75f.dp.toPx(),
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round
-            )
-
-            when (glyph) {
-                PostillaFeedGlyph.PERSON -> {
-                    val sparkle = Path().apply {
-                        moveTo(14f * u, 1f * u)
-                        lineTo(18f * u, 10f * u)
-                        lineTo(27f * u, 14f * u)
-                        lineTo(18f * u, 18f * u)
-                        lineTo(14f * u, 27f * u)
-                        lineTo(10f * u, 18f * u)
-                        lineTo(1f * u, 14f * u)
-                        lineTo(10f * u, 10f * u)
-                        close()
-                    }
-                    drawPath(sparkle, tint, style = stroke)
-                }
-
-                PostillaFeedGlyph.FOLLOWING -> {
-                    drawCircle(tint, 3f * u, Offset(7.2f * u, 6.7f * u), style = stroke)
-                    drawCircle(tint, 3f * u, Offset(20.2f * u, 6.7f * u), style = stroke)
-
-                    val leftPerson = Path().apply {
-                        moveTo(1.2f * u, 22f * u)
-                        cubicTo(1.2f * u, 17.1f * u, 3.8f * u, 14.7f * u, 7.2f * u, 14.7f * u)
-                        cubicTo(10.6f * u, 14.7f * u, 12.4f * u, 17f * u, 12.4f * u, 21.4f * u)
-                    }
-                    val rightPerson = Path().apply {
-                        moveTo(15.2f * u, 21.4f * u)
-                        cubicTo(15.2f * u, 17f * u, 17f * u, 14.7f * u, 20.2f * u, 14.7f * u)
-                        cubicTo(23.5f * u, 14.7f * u, 26f * u, 17.2f * u, 26f * u, 22f * u)
-                    }
-                    drawPath(leftPerson, tint, style = stroke)
-                    drawPath(rightPerson, tint, style = stroke)
-
-                    val connection = Path().apply {
-                        moveTo(9.2f * u, 18f * u)
-                        cubicTo(11.4f * u, 21f * u, 15f * u, 21f * u, 17.7f * u, 18f * u)
-                    }
-                    drawPath(connection, tint, style = stroke)
-                }
-
-                PostillaFeedGlyph.CONVERSATIONS -> {
-                    drawRoundRect(
-                        color = tint.copy(alpha = 0.8f),
-                        topLeft = Offset(1.8f * u, 2f * u),
-                        size = Size(16f * u, 11.5f * u),
-                        cornerRadius = CornerRadius(4f * u),
-                        style = stroke
-                    )
-                    val rearTail = Path().apply {
-                        moveTo(5f * u, 13.4f * u)
-                        lineTo(3.2f * u, 17f * u)
-                        lineTo(9f * u, 13.4f * u)
-                    }
-                    drawPath(rearTail, tint.copy(alpha = 0.8f), style = stroke)
-
-                    drawRoundRect(
-                        color = tint,
-                        topLeft = Offset(9.5f * u, 10f * u),
-                        size = Size(16.5f * u, 12.5f * u),
-                        cornerRadius = CornerRadius(4.5f * u),
-                        style = stroke
-                    )
-                    val frontTail = Path().apply {
-                        moveTo(20f * u, 22.1f * u)
-                        lineTo(22.6f * u, 26f * u)
-                        lineTo(22.2f * u, 22f * u)
-                    }
-                    drawPath(frontTail, tint, style = stroke)
-
-                    listOf(5.4f, 9.6f, 13.8f).forEach { x ->
-                        drawCircle(tint, 0.9f * u, Offset(x * u, 7.8f * u))
-                    }
-                    listOf(14f, 18f, 22f).forEach { x ->
-                        drawCircle(tint, 0.95f * u, Offset(x * u, 16.1f * u))
-                    }
-                }
-
-                PostillaFeedGlyph.GRID -> {
-                    val positions = listOf(
-                        Offset(2.1f * u, 2.1f * u),
-                        Offset(14.4f * u, 2.1f * u),
-                        Offset(2.1f * u, 14.4f * u),
-                        Offset(14.4f * u, 14.4f * u)
-                    )
-                    positions.forEach { topLeft ->
-                        drawRoundRect(
-                            color = tint,
-                            topLeft = topLeft,
-                            size = Size(9.4f * u, 9.4f * u),
-                            cornerRadius = CornerRadius(2.4f * u),
-                            style = stroke
-                        )
-                    }
-                }
-            }
-        }
+        Icon(
+            painter = androidx.compose.ui.res.painterResource(glyph.drawable),
+            contentDescription = null,
+            modifier = Modifier.size(24.dp),
+            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

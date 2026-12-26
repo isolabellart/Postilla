@@ -65,7 +65,6 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         private const val PREF_NOTIFICATION_FILTER = "notification_filter"
         private const val PREF_ENABLED_NOTIF_TYPES = "enabled_notif_types"
-        private const val PREF_CHAT_ROOMS_NOTIF_ENABLED = "chat_rooms_notif_enabled"
         private val ALL_TYPES = NotificationFilter.entries.toSet()
     }
 
@@ -105,8 +104,6 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
     private val _enabledTypes = MutableStateFlow(loadEnabledTypes())
     val enabledTypes: StateFlow<Set<NotificationFilter>> = _enabledTypes
 
-    private val _chatRoomsEnabled = MutableStateFlow(settingsPrefs.getBoolean(PREF_CHAT_ROOMS_NOTIF_ENABLED, true))
-    val chatRoomsEnabled: StateFlow<Boolean> = _chatRoomsEnabled
 
     private val _filteredNotifications = MutableStateFlow<List<NotificationGroup>>(emptyList())
     val filteredNotifications: StateFlow<List<NotificationGroup>> = _filteredNotifications
@@ -290,10 +287,10 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
         NotificationType.MARKETPLACE_BOOKMARK -> null
     }
 
-    private fun isItemEnabled(item: FlatNotificationItem, enabled: Set<NotificationFilter>, chatEnabled: Boolean): Boolean {
+    private fun isItemEnabled(item: FlatNotificationItem, enabled: Set<NotificationFilter>): Boolean {
+        if (item.groupChatId != null) return false
         val filter = notifTypeToFilter(item.type) ?: return true
         if (filter !in enabled) return false
-        if (item.groupChatId != null && !chatEnabled) return false
         return true
     }
 
@@ -327,24 +324,12 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
                 dmNotifications,
                 _enabledTypes
             ) { items: List<FlatNotificationItem>, dmItems: List<FlatNotificationItem>, enabled: Set<NotificationFilter> ->
-                val chatEnabled = _chatRoomsEnabled.value
                 collapseSameActorZapSpam(
                     (items + dmItems)
-                        .filter { isItemEnabled(it, enabled, chatEnabled) }
+                        .filter { isItemEnabled(it, enabled) }
                         .sortedByDescending { it.timestamp }
                 )
             }.collect { filtered -> _filteredFlatNotifications.value = filtered }
-        }
-        // Re-filter when chat rooms toggle changes
-        viewModelScope.launch {
-            _chatRoomsEnabled.collect { chatEnabled ->
-                val enabled = _enabledTypes.value
-                _filteredFlatNotifications.value = collapseSameActorZapSpam(
-                    (flatNotifications.value + dmNotifications.value)
-                        .filter { isItemEnabled(it, enabled, chatEnabled) }
-                        .sortedByDescending { it.timestamp }
-                )
-            }
         }
     }
 
@@ -399,12 +384,6 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
         saveEnabledTypes(current)
     }
 
-    fun toggleChatRooms() {
-        val newValue = !_chatRoomsEnabled.value
-        _chatRoomsEnabled.value = newValue
-        settingsPrefs.edit().putBoolean(PREF_CHAT_ROOMS_NOTIF_ENABLED, newValue).apply()
-    }
-
     /** Show only this notification type (single atomic update, no intermediate empty state). */
     fun isolateType(type: NotificationFilter) {
         _enabledTypes.value = setOf(type)
@@ -413,16 +392,12 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun enableAll() {
         _enabledTypes.value = ALL_TYPES
-        _chatRoomsEnabled.value = true
         saveEnabledTypes(ALL_TYPES)
-        settingsPrefs.edit().putBoolean(PREF_CHAT_ROOMS_NOTIF_ENABLED, true).apply()
     }
 
     fun disableAll() {
         _enabledTypes.value = emptySet()
-        _chatRoomsEnabled.value = false
         saveEnabledTypes(emptySet())
-        settingsPrefs.edit().putBoolean(PREF_CHAT_ROOMS_NOTIF_ENABLED, false).apply()
     }
 
     private fun saveEnabledTypes(types: Set<NotificationFilter>) {

@@ -108,7 +108,7 @@ fun DraftsScreen(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     text = { Text(stringResource(R.string.scheduled_tab)) },
-                    icon = { Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    icon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i033), contentDescription = null, modifier = Modifier.size(18.dp)) }
                 )
             }
 
@@ -172,7 +172,7 @@ private fun ScheduledTab(
         }
         posts.isEmpty() -> {
             EmptyState(
-                icon = { Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)) },
+                icon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i033), contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)) },
                 message = stringResource(R.string.no_scheduled_posts)
             )
         }

@@ -146,7 +146,7 @@ fun DmListScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                Icons.Outlined.Forum,
+                                androidx.compose.ui.res.painterResource(R.drawable.studio01_i003),
                                 contentDescription = null,
                                 modifier = Modifier.size(24.dp),
                                 tint = MaterialTheme.colorScheme.primary

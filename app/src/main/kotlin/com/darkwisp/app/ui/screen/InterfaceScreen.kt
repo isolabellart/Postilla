@@ -195,6 +195,16 @@ fun InterfaceScreen(
                         ) {
                             RadioButton(selected = appearance == option, onClick = null)
                             Spacer(Modifier.width(10.dp))
+                            Icon(
+                                painterResource(when (option) {
+                                    FormaAppearance.LIGHT -> R.drawable.studio01_i095
+                                    FormaAppearance.SEMI_DARK -> R.drawable.studio01_i101
+                                    FormaAppearance.DARK -> R.drawable.studio01_i096
+                                }),
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
                             Text(stringResource(label), style = MaterialTheme.typography.bodyMedium)
                         }
                     }

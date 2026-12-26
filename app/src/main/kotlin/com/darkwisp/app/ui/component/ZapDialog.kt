@@ -620,7 +620,7 @@ fun ZapDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_bolt),
+                            painter = painterResource(R.drawable.studio01_i043),
                             contentDescription = null,
                             tint = if (instantZapsEnabled) accent else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(16.dp)
@@ -758,7 +758,7 @@ fun ZapDialog(
                 ) {
                     Icon(
                         painter = painterResource(
-                            if (fiatMode) R.drawable.ic_coin_stack else R.drawable.ic_bolt
+                            if (fiatMode) R.drawable.ic_coin_stack else R.drawable.studio01_i043
                         ),
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
@@ -1193,7 +1193,7 @@ private fun EditPresetsSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_bolt),
+                        painter = painterResource(R.drawable.studio01_i043),
                         contentDescription = null,
                         tint = if (instantEnabled) accent else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(16.dp)

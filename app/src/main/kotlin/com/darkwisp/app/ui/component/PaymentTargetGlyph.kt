@@ -39,7 +39,7 @@ fun paymentTargetIcon(type: String): Int? = when (type) {
     "solana" -> R.drawable.ic_pt_solana
     "zcash" -> R.drawable.ic_pt_zcash
     // Lightning reuses the in-repo bolt so it matches zap affordances elsewhere.
-    "lightning" -> R.drawable.ic_bolt
+    "lightning" -> R.drawable.studio01_i078
     // BIP-352 (silent payments) and BIP-353 (DNS payment instructions) are Bitcoin
     // address formats, so they carry the Bitcoin mark; the label disambiguates them.
     "bip352", "bip353" -> R.drawable.ic_pt_bitcoin
