@@ -657,7 +657,7 @@ class EventRouter(
         dmRepo.updateLatestGiftWrapTimestamp(event.created_at)
         // Remote signer mode: store raw gift wraps, decrypt later when user views DMs
         if (keyRepo.getSigningMode() == SigningMode.REMOTE) {
-            dmRepo.addPendingGiftWrap(event, relayUrl)
+            dmRepo.addPendingGiftWrap(event, relayUrl, generation)
             return
         }
 

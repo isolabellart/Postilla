@@ -50,6 +50,11 @@ internal object DmVault {
         } finally { bytes.fill(0) }
     }
 
+    fun openPending(row: DmMessageEntity): String {
+        require(row.protocol == "pending-1059" && row.conversationKey == "pending-1059")
+        return open(row.copy(participantsJson = MARKER)).content
+    }
+
     fun open(r: DmMessageEntity): DmMessageEntity {
         if (!isSealed(r)) return r
         val data = Base64.decode(r.content, Base64.NO_WRAP)

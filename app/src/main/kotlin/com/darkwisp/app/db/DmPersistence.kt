@@ -16,7 +16,30 @@ import kotlinx.serialization.json.Json
  * Persists decrypted NIP-17 DMs so we don't re-decrypt every gift wrap on each cold start.
  * Critical for remote signer (Amber) mode where each unwrap requires two IPC round-trips.
  */
-class DmPersistence {
+class DmPersistence(context: android.content.Context) {
+    private val pending = PendingWrapStore(root = { context.noBackupFilesDir })
+
+    internal fun rememberWrap(owner: String, event: com.darkwisp.app.nostr.NostrEvent) {
+        disk.execute {
+            try {
+                if (!pending.enqueue(owner, event)) Log.w("DmPersistence", "Deferred envelope not persisted")
+            } catch (_: Exception) {
+                Log.w("DmPersistence", "Deferred storage unavailable")
+            }
+        }
+    }
+
+    internal fun forgetWrap(owner: String, id: String) {
+        disk.execute { runCatching { pending.complete(owner, id) } }
+    }
+
+    internal suspend fun restoredWraps(owner: String, skip: Set<String>): List<com.darkwisp.app.nostr.NostrEvent> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            disk.submit<List<com.darkwisp.app.nostr.NostrEvent>> {
+                try { pending.restore(owner, skip) } catch (_: Exception) { emptyList() }
+            }.get()
+        }
+
     private val box: Box<DmMessageEntity> = WispObjectBox.store.boxFor(DmMessageEntity::class.java)
     // One FIFO for reads, upserts, migrations and deletion across account changes.
     private companion object {
@@ -58,6 +81,9 @@ class DmPersistence {
                 // Do not overwrite history if a device key is unavailable or changed.
                 if (existing != null && DmVault.isSealed(existing)) DmVault.open(existing)
                 box.put(entity.copy(dbId = existing?.dbId ?: 0L))
+                // Only retire a DM envelope once the encrypted upsert succeeded.
+                if (msg.protocol == com.darkwisp.app.nostr.DmProtocol.NIP17)
+                    pending.complete(ownerPubkey, msg.giftWrapId)
             } catch (_: Exception) {
                 Log.w("DmPersistence", "Encrypted write failed")
             }
@@ -84,6 +110,8 @@ class DmPersistence {
                                 Log.w("DmPersistence", "Migration deferred, original row preserved")
                             }
                         }
+                        if (message.protocol == com.darkwisp.app.nostr.DmProtocol.NIP17)
+                            pending.complete(ownerPubkey, message.giftWrapId)
                         clear.conversationKey to message
                     } catch (_: Exception) {
                         Log.w("DmPersistence", "Encrypted message unavailable, row preserved")
@@ -104,6 +132,7 @@ class DmPersistence {
             try {
                 box.query(DmMessageEntity_.ownerPubkey.equal(ownerPubkey))
                     .build().use { it.remove() }
+                pending.clear(ownerPubkey)
             } catch (e: Exception) {
                 Log.w("DmPersistence", "deleteAllForOwner failed")
             }

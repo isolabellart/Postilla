@@ -196,7 +196,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         EventPersistence(pubkeyHex)
     } else null
     val dmPersistence: com.darkwisp.app.db.DmPersistence? = if (WispObjectBox.isInitialized) {
-        com.darkwisp.app.db.DmPersistence()
+        com.darkwisp.app.db.DmPersistence(app)
     } else null
     val eventRepo = EventRepository(profileRepo, muteRepo, relayHintStore).also {
         it.currentUserPubkey = pubkeyHex
