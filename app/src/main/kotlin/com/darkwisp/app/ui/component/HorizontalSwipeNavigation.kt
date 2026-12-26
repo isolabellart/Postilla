@@ -12,6 +12,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.abs
 import kotlinx.coroutines.Job
@@ -55,10 +56,10 @@ fun Modifier.horizontalSectionSwipe(
         expected = null
     }
 
-    this.clipToBounds().graphicsLayer { translationX = offset }
-        .pointerInput(selectedIndex, itemCount, thresholdDp) {
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
+    this.clipToBounds()
+        .pointerInput(selectedIndex, itemCount, thresholdDp, direction) {
             if (itemCount < 2) return@pointerInput
-            val direction = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 var dx = 0f
@@ -100,4 +101,5 @@ fun Modifier.horizontalSectionSwipe(
                 }
             }
         }
+        .graphicsLayer { translationX = offset }
 }
