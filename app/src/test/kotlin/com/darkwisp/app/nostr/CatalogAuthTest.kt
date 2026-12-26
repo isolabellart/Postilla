@@ -27,4 +27,11 @@ class CatalogAuthTest {
         assertNull(catalogTags("$origin/path", challenge))
         assertNull(catalogTags("http://shop.example", challenge))
     }
+
+    @Test fun previousSessionDoesNotAuthorizeSigning() {
+        assertFalse(CatalogConsent(false).consume())
+        val grant = CatalogConsent(true)
+        assertTrue(grant.consume())
+        assertFalse(grant.consume())
+    }
 }

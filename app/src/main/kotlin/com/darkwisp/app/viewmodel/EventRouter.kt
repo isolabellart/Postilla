@@ -411,8 +411,10 @@ class EventRouter(
             if (event.kind == Nip51.KIND_DM_RELAYS) {
                 relayListRepo.updateDmRelaysFromEvent(event)
                 val myPubkey = getUserPubkey()
-                if (myPubkey != null && event.pubkey == myPubkey && isNewestSelfData(event)) {
-                    val urls = Nip51.parseRelaySet(event)
+                if (myPubkey != null && event.pubkey == myPubkey && keyRepo.getPubkeyHex() == myPubkey) {
+                    // A replayed older event must not overwrite a newer persisted revocation.
+                    val urls = relayListRepo.getDmRelays(myPubkey) ?: return
+                    if (getUserPubkey() != myPubkey) return
                     keyRepo.saveDmRelays(urls)
                     relayPool.updateDmRelays(urls)
                     appContext?.let { NotificationServiceController.updateDmRelays(it, myPubkey, urls) }
@@ -632,6 +634,7 @@ class EventRouter(
     @OptIn(kotlin.ExperimentalStdlibApi::class)
     private suspend fun processLegacyDm(event: NostrEvent, relayUrl: String) {
         val myPubkey = getUserPubkey() ?: return
+        val generation = dmRepo.inboxGeneration(myPubkey) ?: return
         val taggedPeer = event.tags.firstOrNull { it.size >= 2 && it[0] == "p" }?.get(1)
         val peerPubkey = Nip04DmRouting.peerPubkey(myPubkey, event.pubkey, taggedPeer) ?: return
         if (muteRepo.isBlocked(peerPubkey)) return
@@ -645,7 +648,7 @@ class EventRouter(
             val sharedSecret = Nip04.computeSharedSecret(keypair.privkey, peerPubkey.hexToByteArray())
             try { Nip04.decrypt(event.content, sharedSecret) } finally { sharedSecret.wipe() }
         } catch (error: Exception) {
-            Log.w("EventRouter", "Failed to decrypt NIP-04 event ${event.id.take(12)}: ${error.message}")
+            Log.w("EventRouter", "Failed to decrypt NIP-04 event")
             return
         }
         val (displayText, encryptedMedia) = EncryptedMedia.decodeNip04Content(plaintext)
@@ -660,10 +663,13 @@ class EventRouter(
             encryptedFileMetadata = encryptedMedia,
             protocol = DmProtocol.NIP04
         )
-        dmRepo.addMessage(msg, DmRepository.conversationKey(listOf(peerPubkey, myPubkey)))
+        dmRepo.addMessage(msg, DmRepository.conversationKey(listOf(peerPubkey, myPubkey)), generation)
     }
 
     private fun processGiftWrap(event: NostrEvent, relayUrl: String) {
+        val owner = getUserPubkey() ?: return
+        if (!Nip17.addressedTo(event, owner)) return
+        val generation = dmRepo.inboxGeneration(owner) ?: return
         dmRepo.updateLatestGiftWrapTimestamp(event.created_at)
         // Remote signer mode: store raw gift wraps, decrypt later when user views DMs
         if (keyRepo.getSigningMode() == SigningMode.REMOTE) {
@@ -674,13 +680,15 @@ class EventRouter(
         val keypair = keyRepo.getKeypair() ?: return
         val myPubkey = keypair.pubkey.toHex()
 
+        if (myPubkey != owner) return
         val rumor = try {
             Nip17.unwrapGiftWrap(keypair.privkey, event)
         } catch (e: Exception) {
-            Log.w("EventRouter", "Failed to unwrap gift wrap ${event.id}: ${e.message}")
+            Log.w("EventRouter", "Failed to unwrap gift wrap")
             null
         } ?: return
 
+        if (dmRepo.inboxGeneration(owner) != generation) return
         if (rumor.kind == Stories.KIND_STORY_VIEW_RECEIPT) {
             if (!muteRepo.isBlocked(rumor.pubkey)) storyRepo?.ingestStoryView(rumor)
             return
@@ -705,7 +713,7 @@ class EventRouter(
             val emojiUrl = if (emojiContent.startsWith(":") && emojiContent.endsWith(":")) {
                 Nip30.parseEmojiTags(rumor.tags)[emojiContent.removeSurrounding(":")]
             } else null
-            dmRepo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, emojiContent, rumor.createdAt, emojiUrl))
+            dmRepo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, emojiContent, rumor.createdAt, emojiUrl), generation)
             return
         }
 
@@ -741,7 +749,7 @@ class EventRouter(
             debugGiftWrapJson = event.toJson(),
             debugRumorJson = Nip17.rumorToJson(rumor)
         )
-        dmRepo.addMessage(msg, convKey)
+        dmRepo.addMessage(msg, convKey, generation)
     }
 
     private fun handlePrivateReplyReaction(rumor: Nip17.Rumor, myPubkey: String) {

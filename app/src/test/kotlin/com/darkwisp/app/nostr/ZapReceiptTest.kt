@@ -6,14 +6,14 @@ import java.security.MessageDigest
 
 class ZapReceiptTest {
     // Synthetic BOLT11 fields, checksum and empty signature area. No payable invoice.
-    private fun fixture(description: String, prefix: String): String {
+    private fun fixture(description: String, prefix: String, extra: List<Int> = emptyList()): String {
         fun words(input: ByteArray): List<Int> {
             val bits = input.joinToString("") { (it.toInt() and 255).toString(2).padStart(8, '0') }
             return bits.chunked(5).map { it.padEnd(5, '0').toInt(2) }
         }
         val h = MessageDigest.getInstance("SHA-256")
         val data = List(7) { 0 } + listOf(1,1,20) + words(h.digest(ByteArray(32))) +
-            listOf(23,1,20) + words(h.digest(description.toByteArray())) + List(104) { 0 }
+            listOf(23,1,20) + words(h.digest(description.toByteArray())) + extra + List(104) { 0 }
         val generator = intArrayOf(0x3b6a57b2,0x26508e6d,0x1ea119fa,0x3d4233dd,0x2a1462b3)
         var acc = 1
         val expanded = prefix.map { it.code shr 5 } + 0 + prefix.map { it.code and 31 }
@@ -42,5 +42,23 @@ class ZapReceiptTest {
         assertNull(ZapReceipts.checkReceipt(event,signer,signer))
         assertNull(ZapReceipts.checkReceipt(receipt(fixture(raw,"lnbc1251n")),recipient,signer))
         assertNull(ZapReceipts.checkReceipt(receipt(fixture(raw+" ","lnbc1250n")),recipient,signer))
+    }
+
+    @Test fun payableRequiresExactWholeSatsAndAValidTimeWindow() {
+        val secret = listOf(16, 1, 20) + List(52) { 0 }
+        fun sample(hrp: String, extra: List<Int> = secret) = fixture("test", hrp, extra)
+        val invoice = sample("lnbc1250n")
+        assertEquals(125000L, Bolt11.payable(invoice, 125L, 3599L)?.amountMsats)
+        assertNull(Bolt11.payable(invoice, 124L, 3599L))
+        assertNull(Bolt11.payable(invoice, 125L, 3600L))
+        assertNull(Bolt11.payable(sample("lnbc1251n"), 125L, 1L))
+        assertNull(Bolt11.payable(sample("lnbc1250n", emptyList()), 125L, 1L))
+        assertNull(Bolt11.payable(sample("lntb1250n"), 125L, 1L))
+        assertNull(Bolt11.payable(sample("lnbc"), null, 1L))
+        assertNull(Bolt11.decode(sample("lnbc9223372036854775807m")))
+        assertNull(Bolt11.decode(sample("lnbc1250n", secret + secret)))
+        assertNull(Bolt11.decode(sample("lnbc1250n", secret + listOf(1, 1, 20) + List(52) { 0 })))
+        assertNull(Bolt11.decode(sample("lnbc1250n", secret + listOf(13, 0, 0))))
+        assertNull(Bolt11.decode(sample("lnbc1250n", secret + listOf(6, 0, 2, 1))))
     }
 }

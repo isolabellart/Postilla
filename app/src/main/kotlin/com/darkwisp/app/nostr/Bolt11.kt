@@ -2,7 +2,7 @@ package com.darkwisp.app.nostr
 
 object Bolt11 {
     private val bech32Charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
-    private val hrpAmountRegex = Regex("""ln\w+?(\d+)([munp]?)$""")
+    private val hrpAmountRegex = Regex("""^ln(?:bcrt|bc|tb|tbs|sb)([1-9]\d*)([munp]?)$""")
 
     data class DecodedInvoice(
         val amountSats: Long?,
@@ -11,14 +11,27 @@ object Bolt11 {
         val expiry: Long,
         val timestamp: Long,
         val amountMsats: Long? = amountSats?.times(1000),
-        val descriptionHash: String? = null
+        val descriptionHash: String? = null,
+        val hasPaymentSecret: Boolean = false
     ) {
         fun isExpired(nowSeconds: Long = System.currentTimeMillis() / 1000): Boolean {
-            return nowSeconds > timestamp + expiry
+            return expiry <= 0 || timestamp < 0 || expiry > Long.MAX_VALUE - timestamp || nowSeconds >= timestamp + expiry
         }
     }
 
+    // Only whole sats can be displayed in the current wallet confirmation.
+    // Final Lightning signature and routing checks remain with the wallet.
+    internal fun payable(invoice: String, expectedSats: Long? = null, now: Long = System.currentTimeMillis() / 1000): DecodedInvoice? {
+        if (!invoice.startsWith("lnbc", ignoreCase = true) || invoice != invoice.trim()) return null
+        val decoded = decode(invoice) ?: return null
+        val msats = decoded.amountMsats ?: return null
+        if (!decoded.hasPaymentSecret || decoded.isExpired(now) || msats <= 0L || msats % 1000L != 0L) return null
+        if (expectedSats != null && msats / 1000L != expectedSats) return null
+        return decoded
+    }
+
     fun decode(invoice: String): DecodedInvoice? {
+        if (invoice.length > 16384) return null
         val trimmed = invoice.trim()
         val normalized = if (trimmed.startsWith("lightning:", ignoreCase = true)) trimmed.substring("lightning:".length) else trimmed
         if (normalized.any { it.isLowerCase() } && normalized.any { it.isUpperCase() }) return null
@@ -44,7 +57,9 @@ object Bolt11 {
         if (dataLen < 7 + 104) return null
 
         // Parse amount from HRP
-        val amountSats = parseHrpAmount(hrp)
+        val msats = parseHrpAmountMsats(hrp)
+        if (msats == null && hrp !in setOf("lnbc", "lntb", "lntbs", "lnbcrt", "lnsb")) return null
+        val amountSats = msats?.div(1000L)
 
         // Timestamp: first 7 x 5-bit values = 35-bit big-endian unix timestamp
         var timestamp = 0L
@@ -58,36 +73,42 @@ object Bolt11 {
         var paymentHash: String? = null
         var description: String? = null
         var descriptionHash: String? = null
+        var seenExpiry = false
+        var hasPaymentSecret = false
         var expiry = 3600L // default 1 hour
 
         while (offset < sigStart) {
-            if (offset + 3 > sigStart) break
+            if (offset + 3 > sigStart) return null
             val tag = data5[offset]
             val dataLength = (data5[offset + 1] shl 5) or data5[offset + 2]
             offset += 3
 
-            if (offset + dataLength > sigStart) break
+            if (offset + dataLength > sigStart) return null
 
             when (tag) {
-                1 -> { // payment hash: 52 x 5-bit = 260 bits = 32 bytes + 4 padding bits
-                    if (dataLength == 52) {
-                        paymentHash = convert5to8(data5, offset, dataLength)?.toHex()
-                    }
+                1 -> {
+                    if (paymentHash != null || dataLength != 52) return null
+                    paymentHash = convert5to8(data5, offset, dataLength)?.toHex() ?: return null
                 }
-                13 -> { // description: variable length UTF-8
-                    val bytes = convert5to8(data5, offset, dataLength)
-                    if (bytes != null) {
-                        description = String(bytes, Charsets.UTF_8)
-                    }
+                16 -> {
+                    if (hasPaymentSecret || dataLength != 52 || convert5to8(data5, offset, dataLength) == null) return null
+                    hasPaymentSecret = true
                 }
-                23 -> { // description_hash: 32-byte SHA-256 digest
-                    if (dataLength == 52) {
-                        descriptionHash = convert5to8(data5, offset, dataLength)?.toHex()
-                    }
+                13 -> {
+                    if (description != null || descriptionHash != null) return null
+                    val bytes = convert5to8(data5, offset, dataLength) ?: return null
+                    description = String(bytes, Charsets.UTF_8)
                 }
-                6 -> { // expiry: variable length integer
+                23 -> {
+                    if (description != null || descriptionHash != null || dataLength != 52) return null
+                    descriptionHash = convert5to8(data5, offset, dataLength)?.toHex() ?: return null
+                }
+                6 -> {
+                    if (seenExpiry || dataLength !in 1..13) return null
+                    seenExpiry = true
                     var exp = 0L
                     for (i in 0 until dataLength) {
+                        if (exp > (Long.MAX_VALUE ushr 5)) return null
                         exp = (exp shl 5) or data5[offset + i].toLong()
                     }
                     expiry = exp
@@ -96,29 +117,17 @@ object Bolt11 {
             offset += dataLength
         }
 
+        if (paymentHash == null || (description == null && descriptionHash == null)) return null
         return DecodedInvoice(
             amountSats = amountSats,
             paymentHash = paymentHash,
             description = description,
             expiry = expiry,
             timestamp = timestamp,
-            amountMsats = parseHrpAmountMsats(hrp),
+            amountMsats = msats,
+            hasPaymentSecret = hasPaymentSecret,
             descriptionHash = descriptionHash
         )
-    }
-
-    private fun parseHrpAmount(hrp: String): Long? {
-        val match = hrpAmountRegex.find(hrp) ?: return null
-        val amount = match.groupValues[1].toLongOrNull() ?: return null
-        val multiplier = match.groupValues[2]
-        return when (multiplier) {
-            "m" -> amount * 100_000
-            "u" -> amount * 100
-            "n" -> amount / 10
-            "p" -> amount / 10_000
-            "" -> amount * 100_000_000
-            else -> null
-        }
     }
 
     private fun parseHrpAmountMsats(hrp: String): Long? {

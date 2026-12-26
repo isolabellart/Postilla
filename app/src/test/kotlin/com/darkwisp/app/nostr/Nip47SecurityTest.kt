@@ -94,4 +94,23 @@ class Nip47SecurityTest {
         assertFalse(Nip47.isValidPreimageForPaymentHash("01".repeat(32), correctHash))
         assertFalse(Nip47.isValidPreimageForPaymentHash("not-hex", correctHash))
     }
+
+    @Test fun rejectsAmbiguousSignedCorrelationAndUnexpectedResponseTypes() {
+        val service = Keys.generate()
+        val client = Keys.generate()
+        try {
+            val conn = Nip47.NwcConnection(service.pubkey, "wss://relay.example", client.privkey)
+            val id = "11".repeat(32)
+            val tags = listOf(listOf("e", id), listOf("p", client.pubkey.toHex()))
+            for (extra in listOf(listOf("e", "22".repeat(32)), listOf("p", "33".repeat(32)), listOf("e"))) {
+                val signed = NostrEvent.create(service.privkey, service.pubkey, 23195, "", tags + listOf(extra))
+                assertFalse(Nip47.isValidResponseEnvelope(conn, signed, id))
+            }
+            assertFalse(Nip47.matchesRequest(Nip47.NwcRequest.GetInfo, Nip47.NwcResponse.Balance(0L)))
+            assertTrue(Nip47.matchesRequest(Nip47.NwcRequest.GetBalance, Nip47.NwcResponse.Balance(0L)))
+        } finally {
+            client.privkey.fill(0)
+            service.privkey.fill(0)
+        }
+    }
 }

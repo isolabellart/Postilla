@@ -79,7 +79,8 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun processGiftWrap(event: NostrEvent, relayUrl: String = "") {
-        if (event.kind != 1059) return
+        val owner = keyRepo.getPubkeyHex() ?: return
+        if (!Nip17.addressedTo(event, owner)) return
         val repo = dmRepo ?: return
 
         // Remote signer mode: store raw gift wraps, decrypt later when user views DMs
@@ -91,10 +92,12 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
         val keypair = keyRepo.getKeypair() ?: return
         val myPubkey = keypair.pubkey.toHex()
 
+        if (myPubkey != owner) return
+        val generation = repo.inboxGeneration(myPubkey) ?: return
         viewModelScope.launch(Dispatchers.Default) {
             val rumor = Nip17.unwrapGiftWrap(keypair.privkey, event) ?: return@launch
 
-            // NIP-17 private reply (kind 1 rumor) or a reaction on one (k=1) — belongs in threads, not DMs
+            if (repo.inboxGeneration(myPubkey) != generation) return@launch
             if (routePrivateRumor(rumor, myPubkey)) return@launch
 
             // Private DM reaction — associate with the target message
@@ -103,7 +106,7 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
                     ?: return@launch
                 val participants = Nip17.getConversationParticipants(rumor, myPubkey)
                 val convKey = DmRepository.conversationKey(participants + myPubkey)
-                repo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, rumor.content.trim(), rumor.createdAt))
+                repo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, rumor.content.trim(), rumor.createdAt), generation)
                 return@launch
             }
 
@@ -130,7 +133,7 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
                 debugGiftWrapJson = event.toJson(),
                 debugRumorJson = Nip17.rumorToJson(rumor)
             )
-            repo.addMessage(msg, convKey)
+            repo.addMessage(msg, convKey, generation)
         }
     }
 
@@ -197,8 +200,9 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 while (true) {
                     if (repo.inboxGeneration(myPubkey) != generation) break
-                    val wrap = repo.takeNextPendingGiftWrap() ?: break
+                    val wrap = repo.takeNextPendingGiftWrap(generation) ?: break
                     try {
+                        if (!Nip17.addressedTo(wrap.event, myPubkey)) continue
                         val result = Nip17.unwrapGiftWrapWithDecrypt(wrap.event) { cipher, peer ->
                             if (repo.inboxGeneration(myPubkey) == generation) signer.nip44Decrypt(cipher, peer) else null
                         }
@@ -220,7 +224,7 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
                                 ?: continue
                             val participants = Nip17.getConversationParticipants(rumor, myPubkey)
                             val convKey = DmRepository.conversationKey(participants + myPubkey)
-                            repo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, rumor.content.trim(), rumor.createdAt))
+                            repo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, rumor.content.trim(), rumor.createdAt), generation)
                             continue
                         }
 
@@ -247,9 +251,10 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
                             debugGiftWrapJson = wrap.event.toJson(),
                             debugRumorJson = Nip17.rumorToJson(rumor)
                         )
-                        repo.addMessage(msg, convKey)
-                    } catch (_: Exception) {
+                        repo.addMessage(msg, convKey, generation)
+                    } catch (error: Exception) {
                         repo.deferWrap(wrap, generation)
+                        if (error is kotlinx.coroutines.CancellationException) throw error
                     }
                 }
                 while (repo.inboxGeneration(myPubkey) == generation && InterfacePreferences(getApplication()).isLegacyDmEnabled() && repo.decryptNextPendingLegacyDm(signer, muteRepo)) {
