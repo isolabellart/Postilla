@@ -179,7 +179,9 @@ class PostillaNotificationService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val next = NotificationServiceController.load(this)
+        // Ignore legacy NIP-29 subscriptions even on a cold background start.
+        // Only the runtime copy changes. Never erase the owner's saved settings.
+        val next = NotificationServiceController.load(this).copy(notifiedNip29Groups = emptyList())
         // Repeated kind 10050 and settings refreshes must not interrupt silent signing.
         if (!stopped && next == config && sockets.isNotEmpty() &&
             config.dmRelays.none { inboxRecovery[it]?.exhausted == true }) return START_STICKY

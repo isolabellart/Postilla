@@ -15,7 +15,6 @@ import com.darkwisp.app.nostr.Nip23
 import com.darkwisp.app.nostr.Nip51
 import com.darkwisp.app.nostr.Nip65
 import com.darkwisp.app.nostr.NipA3
-import com.darkwisp.app.nostr.SimpleGroupEntry
 import com.darkwisp.app.nostr.LocalSigner
 import com.darkwisp.app.nostr.NostrEvent
 import com.darkwisp.app.nostr.NostrSigner
@@ -103,11 +102,7 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
     private val _galleryPosts = MutableStateFlow<List<NostrEvent>>(emptyList())
     val galleryPosts: StateFlow<List<NostrEvent>> = _galleryPosts
 
-    private val _groups = MutableStateFlow<List<SimpleGroupEntry>>(emptyList())
-    val groups: StateFlow<List<SimpleGroupEntry>> = _groups
 
-    private val _groupsLoading = MutableStateFlow(false)
-    val groupsLoading: StateFlow<Boolean> = _groupsLoading
 
     private var targetPubkey: String = ""
     private var eventRepoRef: EventRepository? = null
@@ -143,7 +138,7 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
     private val pinListRevisionTracker = PinListRevisionTracker()
 
     companion object {
-        private val SUB_IDS = setOf("userprofile", "userposts", "userarticles", "usergallery", "userfollows", "userrelays", "userpins", "usergroups", "userpaytargets", "followprofiles")
+        private val SUB_IDS = setOf("userprofile", "userposts", "userarticles", "usergallery", "userfollows", "userrelays", "userpins", "userpaytargets", "followprofiles")
         private val PROFILE_CACHE_KINDS = setOf(
             1, 6, 20, 21, 22, Nip71.KIND_VIDEO_ADDRESSABLE_HORIZONTAL,
             Nip71.KIND_VIDEO_ADDRESSABLE_VERTICAL, 1068, 6969, Nip22.KIND_COMMENT, 30023
@@ -207,8 +202,6 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
         _followers.value = emptyList()
         _followersLoading.value = false
         _galleryPosts.value = emptyList()
-        _groups.value = emptyList()
-        _groupsLoading.value = false
         _profile.value = eventRepo.getProfileData(pubkey)
         paymentTargetRepoRef = paymentTargetRepo
         _paymentTargets.value = paymentTargetRepo?.getTargets(pubkey) ?: emptyList()
@@ -269,7 +262,6 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
         val followFilter = Filter(kinds = listOf(3), authors = listOf(pubkey), limit = 1)
         val relayFilter = Filter(kinds = listOf(10002), authors = listOf(pubkey), limit = 1)
         val pinFilter = Filter(kinds = listOf(10001), authors = listOf(pubkey), limit = 1)
-        val groupsFilter = Filter(kinds = listOf(Nip51.KIND_SIMPLE_GROUPS), authors = listOf(pubkey), limit = 1)
         val payTargetsFilter = Filter(kinds = listOf(NipA3.KIND), authors = listOf(pubkey), limit = 1)
 
         // After posts EOSE, subscribe for engagement data
@@ -280,14 +272,6 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 subscribeEngagementForProfile(relayPool)
             }
-        }
-
-        // Stop groups loading after EOSE or timeout
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withTimeoutOrNull(8_000) {
-                relayPool.eoseSignals.first { it == "usergroups" }
-            }
-            _groupsLoading.value = false
         }
 
         val initialPages = mutableMapOf<Pair<String, String>, MutableMap<String, Long>>()
@@ -526,13 +510,6 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
                                 router.subscribeToUserWriteRelays("userfollows", pubkey, followFilter)
                             }
                         }
-                        Nip51.KIND_SIMPLE_GROUPS -> {
-                            val parsed = Nip51.parseSimpleGroups(event)
-                            if (parsed.isNotEmpty()) {
-                                _groups.value = parsed
-                            }
-                            _groupsLoading.value = false
-                        }
                     }
                 } else if (event.kind == 0) {
                     // Profile for a followed user
@@ -549,7 +526,6 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
             outboxRouter.subscribeToUserWriteRelays("userfollows", pubkey, followFilter)
             outboxRouter.subscribeToUserWriteRelays("userrelays", pubkey, relayFilter)
             outboxRouter.subscribeToUserWriteRelays("userpins", pubkey, pinFilter)
-            outboxRouter.subscribeToUserWriteRelays("usergroups", pubkey, groupsFilter)
             outboxRouter.subscribeToUserWriteRelays("userpaytargets", pubkey, payTargetsFilter)
         } else {
             relayPool.sendToAll(ClientMessage.req("userprofile", profileFilter))
@@ -559,7 +535,6 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
             relayPool.sendToAll(ClientMessage.req("userfollows", followFilter))
             relayPool.sendToAll(ClientMessage.req("userrelays", relayFilter))
             relayPool.sendToAll(ClientMessage.req("userpins", pinFilter))
-            relayPool.sendToAll(ClientMessage.req("usergroups", groupsFilter))
             relayPool.sendToAll(ClientMessage.req("userpaytargets", payTargetsFilter))
         }
         // Also query top scored relays as safety net
@@ -570,13 +545,6 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
             relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("userprofile", profileFilter))
             relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("userfollows", followFilter))
         }
-        // Query indexer relays for groups list (kind 10009)
-        _groupsLoading.value = true
-        for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
-            relayPool.sendToRelayOrEphemeral(url, ClientMessage.req("usergroups", groupsFilter))
-        }
-
-
     }
 
     private fun subscribeEngagementForProfile(relayPool: RelayPool) {

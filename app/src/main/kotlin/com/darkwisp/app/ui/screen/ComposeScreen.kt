@@ -923,7 +923,7 @@ fun ComposeScreen(
                             },
                             enabled = uploadProgress == null && countdownSeconds == null
                         ) {
-                            Icon(Icons.Outlined.Image, contentDescription = stringResource(R.string.postilla_compose_add_media))
+                            Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i058), contentDescription = stringResource(R.string.postilla_compose_add_media))
                         }
 
                         IconButton(onClick = {

@@ -209,7 +209,6 @@ fun NotificationsScreen(
     val notifications by viewModel.filteredFlatNotifications.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val enabledTypes by viewModel.enabledTypes.collectAsState()
-    val chatRoomsEnabled by viewModel.chatRoomsEnabled.collectAsState()
     val summary by viewModel.summary24h.collectAsState()
     val eventRepo = viewModel.eventRepository
     val listState = rememberLazyListState()
@@ -226,7 +225,7 @@ fun NotificationsScreen(
         )
     }
     val allNotificationFiltersEnabled =
-        enabledTypes == NotificationFilter.entries.toSet() && chatRoomsEnabled
+        enabledTypes == NotificationFilter.entries.toSet()
     val selectedNotificationSwipeIndex = when {
         allNotificationFiltersEnabled -> 0
         enabledTypes.size == 1 -> notificationSwipeFilters.indexOf(enabledTypes.single())
@@ -389,7 +388,7 @@ fun NotificationsScreen(
                                                  else stringResource(R.string.cd_notif_style_expanded)
                         )
                     }
-                    val allEnabled = enabledTypes.size == NotificationFilter.entries.size && chatRoomsEnabled
+                    val allEnabled = enabledTypes.size == NotificationFilter.entries.size
                     IconButton(onClick = { showFilterSheet = true }) {
                         Icon(
                             Icons.Outlined.Tune,
@@ -542,9 +541,7 @@ fun NotificationsScreen(
     if (showFilterSheet) {
         NotificationFilterSheet(
             enabledTypes = enabledTypes,
-            chatRoomsEnabled = chatRoomsEnabled,
             onToggleType = { viewModel.toggleType(it) },
-            onToggleChatRooms = { viewModel.toggleChatRooms() },
             onEnableAll = { viewModel.enableAll() },
             onDisableAll = { viewModel.disableAll() },
             onDismiss = { showFilterSheet = false }
@@ -568,9 +565,7 @@ private fun NotificationFilter.icon(): androidx.compose.ui.graphics.vector.Image
 @Composable
 private fun NotificationFilterSheet(
     enabledTypes: Set<NotificationFilter>,
-    chatRoomsEnabled: Boolean,
     onToggleType: (NotificationFilter) -> Unit,
-    onToggleChatRooms: () -> Unit,
     onEnableAll: () -> Unit,
     onDisableAll: () -> Unit,
     onDismiss: () -> Unit
@@ -638,41 +633,6 @@ private fun NotificationFilterSheet(
                         colors = wispSwitchColors()
                     )
                 }
-            }
-
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
-
-            // Chat rooms toggle
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onToggleChatRooms() }
-                    .padding(horizontal = 24.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Outlined.Forum,
-                    contentDescription = null,
-                    tint = if (chatRoomsEnabled) MaterialTheme.colorScheme.primary
-                           else MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(Modifier.width(14.dp))
-                Text(
-                    stringResource(R.string.notif_chat_rooms),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (chatRoomsEnabled) MaterialTheme.colorScheme.onSurface
-                           else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.weight(1f))
-                androidx.compose.material3.Switch(
-                    checked = chatRoomsEnabled,
-                    onCheckedChange = { onToggleChatRooms() },
-                    colors = wispSwitchColors()
-                )
             }
 
             HorizontalDivider(

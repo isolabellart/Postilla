@@ -362,11 +362,6 @@ internal fun parseContent(content: String, emojiMap: Map<String, String> = empty
                 ext in imageExtensions -> segments.add(ContentSegment.ImageSegment(meta ?: MediaMeta(url)))
                 ext in videoExtensions -> segments.add(ContentSegment.VideoSegment(meta ?: MediaMeta(url)))
                 ext in audioExtensions -> segments.add(ContentSegment.AudioSegment(meta ?: MediaMeta(url)))
-                isWebSocket && '\'' in url -> {
-                    val parsed = Nip29.parseGroupIdentifier(url)
-                    if (parsed != null) segments.add(ContentSegment.GroupInviteSegment(parsed.first, parsed.second))
-                    else segments.add(ContentSegment.InlineLinkSegment(url))
-                }
                 isWebSocket -> segments.add(ContentSegment.InlineLinkSegment(url))
                 isBlossomUrl(url) -> segments.add(ContentSegment.UnknownMediaSegment(meta ?: MediaMeta(url)))
                 isStandaloneUrl(content, match.range) -> segments.add(ContentSegment.LinkSegment(url))

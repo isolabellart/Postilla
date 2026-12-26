@@ -16,12 +16,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.CurrencyBitcoin
 import androidx.compose.material.icons.outlined.Storefront
-import androidx.compose.material.icons.filled.ArrowDropUp
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -62,9 +60,9 @@ enum class BottomTab(
     val unselectedIconRes: Int? = null
 ) {
     HOME(Routes.FEED, R.string.nav_home, Icons.Outlined.Home, Icons.Outlined.Home),
-    WALLET(Routes.WALLET, R.string.nav_wallet, null, null, R.drawable.forma_wallet, R.drawable.forma_wallet),
+    WALLET(Routes.WALLET, R.string.nav_wallet, null, null, R.drawable.studio01_i029, R.drawable.studio01_i029),
     MARKETPLACE(Routes.MARKETPLACE, R.string.marketplace_title, Icons.Outlined.Storefront, Icons.Outlined.Storefront),
-    MESSAGES(Routes.DM_LIST, R.string.nav_messages, Icons.Outlined.Forum, Icons.Outlined.Forum),
+    MESSAGES(Routes.DM_LIST, R.string.nav_messages, null, null, R.drawable.studio01_i003, R.drawable.studio01_i003),
     NOTIFICATIONS(Routes.NOTIFICATIONS, R.string.nav_notifications, Icons.Outlined.Notifications, Icons.Outlined.Notifications)
 }
 
@@ -141,7 +139,7 @@ fun WispBottomBar(
                             else MaterialTheme.colorScheme.onSurfaceVariant
                         if (tab == BottomTab.NOTIFICATIONS && isZapAnimating) {
                             Icon(
-                                painter = painterResource(R.drawable.forma_lightning),
+                                painter = painterResource(R.drawable.studio01_i043),
                                 contentDescription = stringResource(tab.labelResId),
                                 modifier = Modifier.size(24.dp),
                                 tint = zapTint
@@ -234,7 +232,7 @@ fun WispBottomBar(
             colors = NavigationBarItemDefaults.colors(indicatorColor = Color.Transparent),
             icon = {
                 Box {
-                    Icon(Icons.Default.ArrowDropUp, contentDescription = stringResource(R.string.tab_filters),
+                    Icon(painterResource(R.drawable.studio01_i104), contentDescription = stringResource(R.string.tab_filters),
                         modifier = Modifier.size(24.dp))
                     PostillaDropdownMenu(expanded = filterOpen, onDismissRequest = { filterOpen = false }) {
                         val filters = listOf(

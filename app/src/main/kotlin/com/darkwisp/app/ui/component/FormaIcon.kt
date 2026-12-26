@@ -21,101 +21,112 @@ import com.darkwisp.app.ui.theme.FormaTokens
  * Explicit sizes remain possible for noninteractive inline indicators and artwork.
  */
 private fun formaResource(name: String): Int? = when (name.substringAfterLast('.')) {
-    "Home" -> R.drawable.forma_home
-    "AccountBalanceWallet" -> R.drawable.forma_wallet
-    "Storefront" -> R.drawable.forma_store
+    "Home" -> R.drawable.studio01_i001
+    "AccountBalanceWallet" -> R.drawable.studio01_i029
+    "Storefront" -> R.drawable.studio01_i002
     "Forum" -> R.drawable.forma_chat
-    "ChatBubbleOutline" -> R.drawable.forma_chat
-    "Notifications" -> R.drawable.forma_bell
-    "Search" -> R.drawable.forma_search
-    "FilterList" -> R.drawable.forma_filter
+    "ChatBubbleOutline" -> R.drawable.studio01_i040
+    "Notifications" -> R.drawable.studio01_i004
+    "Search" -> R.drawable.studio01_i008
+    "FilterList" -> R.drawable.studio01_i104
     "Hub" -> R.drawable.forma_relays
     "People" -> R.drawable.forma_people
     "Person" -> R.drawable.forma_person
     "PersonAdd" -> R.drawable.forma_person_add
     "PersonRemove" -> R.drawable.forma_person_remove
     "GridView" -> R.drawable.forma_grid
-    "MoreVert" -> R.drawable.forma_more
+    "MoreVert" -> R.drawable.studio01_i050
     "ArrowBack" -> R.drawable.forma_back
     "Close" -> R.drawable.forma_close
-    "Add" -> R.drawable.forma_add
+    "Add" -> R.drawable.studio01_i056
     "Check" -> R.drawable.forma_check
-    "KeyboardArrowDown" -> R.drawable.forma_down
-    "ExpandMore" -> R.drawable.forma_down
+    "KeyboardArrowDown" -> R.drawable.studio01_i013
+    "ExpandMore" -> R.drawable.studio01_i013
     "KeyboardArrowUp" -> R.drawable.forma_up
     "ExpandLess" -> R.drawable.forma_up
     "KeyboardArrowRight" -> R.drawable.forma_right
     "KeyboardArrowLeft" -> R.drawable.forma_left
     "Warning" -> R.drawable.forma_warning
     "ReportProblem" -> R.drawable.forma_warning
-    "Report" -> R.drawable.forma_warning
-    "Block" -> R.drawable.forma_block
+    "Report" -> R.drawable.studio01_i051
+    "Block" -> R.drawable.studio01_i053
     "VolumeOff" -> R.drawable.forma_mute
     "PlaylistAdd" -> R.drawable.forma_list_add
     "AddPhotoAlternate" -> R.drawable.forma_story
     "PushPin" -> R.drawable.forma_pin
     "Podcasts" -> R.drawable.forma_broadcast
     "WifiTethering" -> R.drawable.forma_broadcast
-    "Share" -> R.drawable.forma_share
-    "Link" -> R.drawable.forma_link
-    "ContentCopy" -> R.drawable.forma_copy
+    "Share" -> R.drawable.studio01_i044
+    "Link" -> R.drawable.studio01_i024
+    "ContentCopy" -> R.drawable.studio01_i048
     "DataObject" -> R.drawable.forma_json
-    "Translate" -> R.drawable.forma_translate
-    "Delete" -> R.drawable.forma_trash
-    "DeleteOutline" -> R.drawable.forma_trash
-    "Edit" -> R.drawable.forma_edit
-    "Visibility" -> R.drawable.forma_eye
-    "VisibilityOff" -> R.drawable.forma_eye_off
-    "BookmarkBorder" -> R.drawable.forma_bookmark
+    "Translate" -> R.drawable.studio01_i046
+    "Delete" -> R.drawable.studio01_i054
+    "DeleteOutline" -> R.drawable.studio01_i054
+    "Edit" -> R.drawable.studio01_i072
+    "Visibility" -> R.drawable.studio01_i062
+    "VisibilityOff" -> R.drawable.studio01_i063
+    "BookmarkBorder" -> R.drawable.studio01_i030
     "Schedule" -> R.drawable.forma_clock
-    "Settings" -> R.drawable.forma_settings
+    "Settings" -> R.drawable.studio01_i012
     "Tune" -> R.drawable.forma_tune
     "Cloud" -> R.drawable.forma_cloud
-    "Key" -> R.drawable.forma_key
-    "Shield" -> R.drawable.forma_shield
-    "Lock" -> R.drawable.forma_lock
-    "Article" -> R.drawable.forma_article
+    "Key" -> R.drawable.studio01_i084
+    "Shield" -> R.drawable.studio01_i085
+    "Lock" -> R.drawable.studio01_i086
+    "Article" -> R.drawable.studio01_i018
     "MenuBook" -> R.drawable.forma_book
-    "Image" -> R.drawable.forma_photo
-    "Photo" -> R.drawable.forma_photo
+    "Image" -> R.drawable.studio01_i021
+    "Photo" -> R.drawable.studio01_i021
     "LiveTv" -> R.drawable.forma_video
-    "HowToVote" -> R.drawable.forma_poll
-    "Bolt" -> R.drawable.forma_lightning
-    "Send" -> R.drawable.forma_send
-    "Reply" -> R.drawable.forma_reply
-    "Repeat" -> R.drawable.forma_repeat
-    "FavoriteBorder" -> R.drawable.forma_heart
-    "MailOutline" -> R.drawable.forma_mail
-    "QrCode" -> R.drawable.forma_qr
-    "QrCodeScanner" -> R.drawable.forma_qr
+    "HowToVote" -> R.drawable.studio01_i020
+    "Bolt" -> R.drawable.studio01_i043
+    "Send" -> R.drawable.studio01_i057
+    "Reply" -> R.drawable.studio01_i040
+    "Repeat" -> R.drawable.studio01_i041
+    "FavoriteBorder" -> R.drawable.studio01_i039
+    "MailOutline" -> R.drawable.studio01_i003
+    "QrCode" -> R.drawable.studio01_i083
+    "QrCodeScanner" -> R.drawable.studio01_i083
     "Tag" -> R.drawable.forma_tag
-    "ExitToApp" -> R.drawable.forma_logout
-    "Refresh" -> R.drawable.forma_refresh
-    "DarkMode" -> R.drawable.forma_moon
-    "LightMode" -> R.drawable.forma_sun
-    "FileUpload" -> R.drawable.forma_upload
-    "CloudUpload" -> R.drawable.forma_upload
-    "CloudDownload" -> R.drawable.forma_download
-    "LocationOn" -> R.drawable.forma_location
+    "ExitToApp" -> R.drawable.studio01_i037
+    "Refresh" -> R.drawable.studio01_i011
+    "DarkMode" -> R.drawable.studio01_i096
+    "LightMode" -> R.drawable.studio01_i095
+    "FileUpload" -> R.drawable.studio01_i091
+    "CloudUpload" -> R.drawable.studio01_i091
+    "CloudDownload" -> R.drawable.studio01_i090
+    "LocationOn" -> R.drawable.studio01_i066
     "EmojiEmotions" -> R.drawable.forma_smile
-    "CurrencyBitcoin" -> R.drawable.forma_bitcoin
+    "CurrencyBitcoin" -> R.drawable.studio01_i077
     "TrackChanges" -> R.drawable.forma_target
     "Router" -> R.drawable.forma_router
     "BugReport" -> R.drawable.forma_bug
     "FormatListBulleted" -> R.drawable.forma_list
-    "PhotoLibrary" -> R.drawable.forma_photos
+    "PhotoLibrary" -> R.drawable.studio01_i019
     "Category" -> R.drawable.forma_category
     "GroupAdd" -> R.drawable.forma_group_add
     "NotificationsOff" -> R.drawable.forma_bell_off
     "BarChart" -> R.drawable.forma_chart
-    "AlternateEmail" -> R.drawable.forma_at
+    "AlternateEmail" -> R.drawable.studio01_i065
     "UnfoldMore" -> R.drawable.forma_unfold_more
     "UnfoldLess" -> R.drawable.forma_unfold_less
-    "VolumeUp" -> R.drawable.forma_volume
+    "VolumeUp" -> R.drawable.studio01_i092
     "AddReaction" -> R.drawable.forma_reaction
-    "FormatQuote" -> R.drawable.forma_quote
-    "PlayArrow" -> R.drawable.forma_play
-    "ArrowDropDown" -> R.drawable.forma_triangle
+    "FormatQuote" -> R.drawable.studio01_i042
+    "PlayArrow" -> R.drawable.studio01_i087
+    "ArrowDropDown" -> R.drawable.studio01_i013
+    "AttachFile" -> R.drawable.studio01_i058
+    "Pause" -> R.drawable.studio01_i088
+    "Fullscreen" -> R.drawable.studio01_i089
+    "Download" -> R.drawable.studio01_i090
+    "Language" -> R.drawable.studio01_i097
+    "Info" -> R.drawable.studio01_i036
+    "HelpOutline" -> R.drawable.studio01_i038
+    "CameraAlt" -> R.drawable.studio01_i059
+    "Mic" -> R.drawable.studio01_i061
+    "Videocam" -> R.drawable.studio01_i060
+    "Menu" -> R.drawable.studio01_i009
     else -> null
 }
 

@@ -1421,7 +1421,7 @@ internal fun TopZapperBanner(
                 )
             } else if (useZapBolt) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_bolt),
+                    painter = painterResource(R.drawable.studio01_i043),
                     contentDescription = null,
                     tint = orange,
                     modifier = Modifier.size(13.dp)
