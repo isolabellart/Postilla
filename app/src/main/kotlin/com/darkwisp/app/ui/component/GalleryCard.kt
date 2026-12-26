@@ -175,6 +175,9 @@ fun GalleryCard(
 ) {
     val openAuthor: () -> Unit = onProfileClick ?: { onNavigateToProfile?.invoke(event.pubkey) }
     val privateHashtags = eventRepo?.isPrivate(event.id) == true
+    val sharePublicStory = onShareAsStory?.takeIf {
+        !privateHashtags && eventRepo?.canOfferStory(event) == true
+    }
     val contentActions = remember(noteActions, privateHashtags) {
         if (privateHashtags) noteActions?.copy(onHashtagClick = null) else noteActions
     }
@@ -215,7 +218,7 @@ fun GalleryCard(
             userReactionEmojis = userReactionEmojis,
             onRepost = onRepost,
             onQuote = onQuote,
-            onShareAsStory = onShareAsStory,
+            onShareAsStory = sharePublicStory,
             hasUserReposted = hasUserReposted,
             repostCount = repostCount,
             onZap = onZap,
@@ -759,7 +762,7 @@ fun GalleryCard(
                 userReactionEmojis = userReactionEmojis,
                 onRepost = onRepost,
                 onQuote = onQuote,
-                onShareAsStory = onShareAsStory,
+                onShareAsStory = sharePublicStory,
                 hasUserReposted = hasUserReposted,
                 repostCount = repostCount,
                 onZap = onZap,

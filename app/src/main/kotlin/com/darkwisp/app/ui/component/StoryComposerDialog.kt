@@ -207,6 +207,11 @@ fun StoryComposerDialog(
         previewBitmap = null
         error = null
         try {
+        postLink = null
+        if (!eventRepo.verifyStorySource(quoted)) {
+            error = publishFailedText
+            return@LaunchedEffect
+        }
         val profile = eventRepo.getProfileData(quoted.pubkey)
         val authorName = profile?.displayString ?: quoted.pubkey.take(10)
         val hidden = quoted.tags.any { it.firstOrNull() == "content-warning" }
@@ -245,7 +250,6 @@ fun StoryComposerDialog(
         // a guess at the author's relays can name one that does not carry it.
         val relayHint = eventRepo.getEventRelays(quoted.id)
             .firstOrNull { com.darkwisp.app.relay.RelayConfig.isValidUrl(it) }
-            ?: eventRepo.relayHintStore?.getHints(quoted.pubkey)?.firstOrNull()
         postLink = StoryPostLink(
             eventId = quoted.id,
             relay = relayHint,
@@ -344,12 +348,19 @@ fun StoryComposerDialog(
                     }
                 }
                 Button(
-                    enabled = mediaBytes != null && !publishing,
+                    enabled = mediaBytes != null && !publishing && !quoteLoading,
                     onClick = {
                         val bytes = mediaBytes ?: return@Button
                         scope.launch {
                             publishing = true
                             error = null
+                            val source = initialQuotedEvent
+                            if (postLink != null && (source == null || source.id != postLink?.eventId ||
+                                    !eventRepo.verifyStorySource(source))) {
+                                publishing = false
+                                error = publishFailedText
+                                return@launch
+                            }
                             onPublish(
                                 bytes,
                                 sourceMime,

@@ -2038,10 +2038,10 @@ fun WispNavHost(
             val isOwnProfile = pubkey == feedViewModel.getUserPubkey()
             val userProfileViewModel: UserProfileViewModel = viewModel()
             val profileStoryDmViewModel: DmConversationViewModel = viewModel()
-            val profileStoryContacts by feedViewModel.contactRepo.followList.collectAsState()
-            var profileStoryShareEvent by remember { mutableStateOf<NostrEvent?>(null) }
-            var profileStoryComposerQuotedEvent by remember { mutableStateOf<NostrEvent?>(null) }
-            var showProfileStoryComposer by remember { mutableStateOf(false) }
+            var sharedSource by remember(npub) { mutableStateOf<NostrEvent?>(null) }
+            sharedSource?.let { source ->
+                SharePublicSource(source, feedViewModel, profileStoryDmViewModel, activeSigner) { sharedSource = null }
+            }
             LaunchedEffect(pubkey) {
                 userProfileViewModel.loadProfile(
                     pubkey = pubkey,
@@ -2189,7 +2189,7 @@ fun WispNavHost(
                 onOpenStorefront = { navController.navigate("marketplace/seller/$pubkey") },
                     onCatalog = launchCatalog,
                 onMarketplaceListingClick = { event -> navController.navigate(marketplaceAddressRoute(event)) },
-                onShareAsStory = { event -> profileStoryShareEvent = event },
+                onShareAsStory = { sharedSource = it },
                 storyRepo = feedViewModel.storyRepo,
                 onReactStory = { storyEvent, emoji -> feedViewModel.toggleReaction(storyEvent, emoji) },
                 onQuickReplyStory = { authorPubkey, message ->
@@ -2220,62 +2220,6 @@ fun WispNavHost(
                     feedViewModel.customEmojiRepo.userEmojiList.value?.setReferences?.contains(ref) ?: false
                 }
             )
-            profileStoryShareEvent?.let { sharedEvent ->
-                com.darkwisp.app.ui.component.StoryShareSheet(
-                    event = sharedEvent,
-                    contacts = profileStoryContacts,
-                    eventRepo = feedViewModel.eventRepo,
-                    onSendToRecipient = { recipientPubkey, message ->
-                        profileStoryDmViewModel.sendOneOffNip17(
-                            recipientPubkey = recipientPubkey,
-                            message = message,
-                            dmRepository = feedViewModel.dmRepo,
-                            relayListRepository = feedViewModel.relayListRepo,
-                            relayPool = feedViewModel.relayPool,
-                            powPreferences = feedViewModel.powPrefs,
-                            myPubkeyHex = feedViewModel.getUserPubkey(),
-                            signer = activeSigner
-                        )
-                    },
-                    onAddToOwnStory = {
-                        profileStoryComposerQuotedEvent = sharedEvent
-                        profileStoryShareEvent = null
-                        showProfileStoryComposer = true
-                    },
-                    onDismiss = { profileStoryShareEvent = null }
-                )
-            }
-            if (showProfileStoryComposer) {
-                com.darkwisp.app.ui.component.StoryComposerDialog(
-                    eventRepo = feedViewModel.eventRepo,
-                    defaultAutoDelete = feedViewModel.interfacePrefs.isAutoDeleteExpiredStories(),
-                    initialQuotedEvent = profileStoryComposerQuotedEvent,
-                    onPublish = { rawBytes, sourceMime, isVideo, dim, durationSeconds, caption, title, contentWarning, overlays, link, keepStory ->
-                        feedViewModel.publishStory(
-                            rawBytes = rawBytes,
-                            sourceMime = sourceMime,
-                            isVideo = isVideo,
-                            dim = dim,
-                            durationSeconds = durationSeconds,
-                            caption = caption,
-                            title = title,
-                            contentWarning = contentWarning,
-                            overlays = overlays,
-                            link = link,
-                            keepStory = keepStory
-                        )
-                    },
-                    onPublished = {
-                        showProfileStoryComposer = false
-                        profileStoryComposerQuotedEvent = null
-                        feedViewModel.refreshStories()
-                    },
-                    onDismiss = {
-                        showProfileStoryComposer = false
-                        profileStoryComposerQuotedEvent = null
-                    }
-                )
-            }
             if (showProfileEmojiLibrary) {
                 com.darkwisp.app.ui.component.EmojiLibrarySheet(
                     currentEmojis = profileUnicodeEmojis,
@@ -2950,7 +2894,12 @@ fun WispNavHost(
             val threadPinnedIds by feedViewModel.pinRepo.pinnedIds.collectAsState()
             val threadResolvedEmojis by feedViewModel.customEmojiRepo.resolvedEmojis.collectAsState()
             val threadUnicodeEmojis by feedViewModel.customEmojiRepo.sortedUnicodeEmojis.collectAsState()
+            var threadSource by remember(npub) { mutableStateOf<NostrEvent?>(null) }
+            threadSource?.let { source ->
+                SharePublicSource(source, feedViewModel, viewModel(), activeSigner) { threadSource = null }
+            }
             ThreadScreen(
+                onShareAsStory = { threadSource = it },
                 viewModel = threadViewModel,
                 eventRepo = feedViewModel.eventRepo,
                 contactRepo = feedViewModel.contactRepo,
@@ -3555,7 +3504,12 @@ fun WispNavHost(
                 )
             }
 
+            var articleSource by remember(npub) { mutableStateOf<NostrEvent?>(null) }
+            articleSource?.let { source ->
+                SharePublicSource(source, feedViewModel, viewModel(), activeSigner) { articleSource = null }
+            }
             ArticleScreen(
+                onShareAsStory = { articleSource = it },
                 viewModel = articleViewModel,
                 eventRepo = feedViewModel.eventRepo,
                 translationRepository = feedViewModel.translationRepo,
@@ -4780,4 +4734,70 @@ fun WispNavHost(
         )
     }
     } // Startup cover
+}
+
+@androidx.compose.runtime.Composable
+private fun SharePublicSource(
+    sharedEvent: com.darkwisp.app.nostr.NostrEvent,
+    feedViewModel: FeedViewModel,
+    profileStoryDmViewModel: DmConversationViewModel,
+    activeSigner: com.darkwisp.app.nostr.NostrSigner?,
+    dismiss: () -> Unit
+) {
+    var showProfileStoryComposer by remember(sharedEvent.id) { mutableStateOf(false) }
+    val profileStoryContacts by feedViewModel.contactRepo.followList.collectAsState()
+    if (!showProfileStoryComposer) {
+        com.darkwisp.app.ui.component.StoryShareSheet(
+            event = sharedEvent,
+            contacts = profileStoryContacts,
+            eventRepo = feedViewModel.eventRepo,
+            onSendToRecipient = { recipientPubkey, message ->
+                profileStoryDmViewModel.sendOneOffNip17(
+                    recipientPubkey = recipientPubkey,
+                    message = message,
+                    dmRepository = feedViewModel.dmRepo,
+                    relayListRepository = feedViewModel.relayListRepo,
+                    relayPool = feedViewModel.relayPool,
+                    powPreferences = feedViewModel.powPrefs,
+                    myPubkeyHex = feedViewModel.getUserPubkey(),
+                    signer = activeSigner
+                )
+            },
+            onAddToOwnStory = {
+                showProfileStoryComposer = true
+            },
+            onDismiss = dismiss
+        )
+    }
+    if (showProfileStoryComposer) {
+        com.darkwisp.app.ui.component.StoryComposerDialog(
+            eventRepo = feedViewModel.eventRepo,
+            defaultAutoDelete = feedViewModel.interfacePrefs.isAutoDeleteExpiredStories(),
+            initialQuotedEvent = sharedEvent,
+            onPublish = { rawBytes, sourceMime, isVideo, dim, durationSeconds, caption, title, contentWarning, overlays, link, keepStory ->
+                feedViewModel.publishStory(
+                    rawBytes = rawBytes,
+                    sourceMime = sourceMime,
+                    isVideo = isVideo,
+                    dim = dim,
+                    durationSeconds = durationSeconds,
+                    caption = caption,
+                    title = title,
+                    contentWarning = contentWarning,
+                    overlays = overlays,
+                    link = link,
+                    keepStory = keepStory
+                )
+            },
+            onPublished = {
+                showProfileStoryComposer = false
+                dismiss()
+                feedViewModel.refreshStories()
+            },
+            onDismiss = {
+                showProfileStoryComposer = false
+                dismiss()
+            }
+        )
+    }
 }

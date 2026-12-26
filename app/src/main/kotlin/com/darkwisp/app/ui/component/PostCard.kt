@@ -198,6 +198,9 @@ fun PostCard(
 ) {
     val openAuthor: () -> Unit = onProfileClick ?: { onNavigateToProfile?.invoke(event.pubkey) }
     val privateHashtags = isPrivate || eventRepo?.isPrivate(event.id) == true
+    val sharePublicStory = onShareAsStory?.takeIf {
+        !privateHashtags && eventRepo?.canOfferStory(event) == true
+    }
     val contentActions = remember(noteActions, privateHashtags) {
         if (privateHashtags) noteActions?.copy(onHashtagClick = null) else noteActions
     }
@@ -544,13 +547,13 @@ fun PostCard(
                             onAddToList()
                         }
                     )
-                    if (onShareAsStory != null) {
+                    if (sharePublicStory != null) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.story_add_to_story)) },
                             leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i045), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                             onClick = {
                                 menuExpanded = false
-                                onShareAsStory()
+                                sharePublicStory()
                             }
                         )
                     }
@@ -987,7 +990,7 @@ fun PostCard(
                 userReactionEmojis = userReactionEmojis,
                 onRepost = onRepost,
                 onQuote = onQuote,
-                onShareAsStory = onShareAsStory,
+                onShareAsStory = sharePublicStory,
                 hasUserReposted = hasUserReposted,
                 repostCount = repostCount,
                 onZap = onZap,

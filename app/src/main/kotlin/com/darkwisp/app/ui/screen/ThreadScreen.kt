@@ -78,6 +78,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThreadScreen(
+    onShareAsStory: (NostrEvent) -> Unit,
     viewModel: ThreadViewModel,
     eventRepo: EventRepository,
     contactRepo: ContactRepository,
@@ -360,6 +361,7 @@ fun ThreadScreen(
                                         userReactionEmojis = userEmojis,
                                         onRepost = { onRepost(event) },
                                         onQuote = { onQuote(event) },
+                                        onShareAsStory = { onShareAsStory(event) },
                                         hasUserReposted = hasUserReposted,
                                         repostCount = repostCount,
                                         onZap = { onZap(event) },
@@ -408,6 +410,7 @@ fun ThreadScreen(
                                         userReactionEmojis = userEmojis,
                                         onRepost = { onRepost(event) },
                                         onQuote = { onQuote(event) },
+                                        onShareAsStory = { onShareAsStory(event) },
                                         hasUserReposted = hasUserReposted,
                                         repostCount = repostCount,
                                         onZap = { onZap(event) },
@@ -501,6 +504,7 @@ fun ThreadScreen(
                                         userReactionEmojis = userEmojis,
                                         onRepost = { onRepost(event) },
                                         onQuote = { onQuote(event) },
+                                        onShareAsStory = { onShareAsStory(event) },
                                         hasUserReposted = hasUserReposted,
                                         repostCount = repostCount,
                                         onZap = { onZap(event) },

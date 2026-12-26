@@ -4592,11 +4592,17 @@ private fun WalletSettingsContent(
 
         // ── Wallet Info expandable (Spark + NWC) ─────────────────
         Spacer(Modifier.height(24.dp))
-        Text(
-            if (walletMode == WalletMode.NWC) stringResource(R.string.wallet_connection) else stringResource(R.string.wallet_info),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (walletMode == WalletMode.NWC) {
+                Icon(painterResource(R.drawable.studio01_i082), contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                if (walletMode == WalletMode.NWC) stringResource(R.string.wallet_connection) else stringResource(R.string.wallet_info),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
         Spacer(Modifier.height(12.dp))
         WalletInfoCard(
             walletMode = walletMode,

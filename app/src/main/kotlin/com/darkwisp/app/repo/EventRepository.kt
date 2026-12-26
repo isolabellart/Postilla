@@ -117,6 +117,17 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
     fun markPrivate(eventId: String) { privateEventIds.add(eventId) }
     fun isPrivate(eventId: String): Boolean = eventId in privateEventIds
 
+    internal fun canOfferStory(event: NostrEvent): Boolean =
+        !isPrivate(event.id) && deletedEventsRepo?.isEventDeleted(event) != true &&
+            com.darkwisp.app.nostr.StorySource.eligible(event)
+
+    internal suspend fun verifyStorySource(event: NostrEvent): Boolean =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            canOfferStory(event) && event.verifySignature() &&
+                (!com.darkwisp.app.nostr.Stories.isStoryEvent(event) ||
+                    com.darkwisp.app.nostr.Stories.tryParse(event)?.isExpired() == false)
+        }
+
     /** The active account's RelayPool is injected here to keep UI cards independent of relay ownership. */
     /** Private account-local NSpam feedback store, injected by FeedViewModel. */
     var nspamFeedbackRepository: NSpamFeedbackRepository? = null

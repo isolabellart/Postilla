@@ -354,6 +354,10 @@ fun MarketplaceEditorScreen(
                                     signer?.pubkeyHex == existingEvent.pubkey,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
+                                com.darkwisp.app.ui.component.FormaIcon(
+                                    androidx.compose.ui.res.painterResource(R.drawable.studio01_i076),
+                                    null, tint = MaterialTheme.colorScheme.error
+                                )
                                 Text(
                                     stringResource(R.string.marketplace_withdraw_listing),
                                     color = MaterialTheme.colorScheme.error

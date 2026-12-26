@@ -104,6 +104,7 @@ fun AltTextEditorDialog(
         },
         confirmButton = {
             TextButton(onClick = { onSave(field.text) }) {
+                FormaIcon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i049), null)
                 Text(stringResource(R.string.btn_save), fontWeight = FontWeight.SemiBold)
             }
         },

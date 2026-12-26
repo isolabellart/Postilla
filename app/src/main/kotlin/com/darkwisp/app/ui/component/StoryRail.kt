@@ -176,10 +176,7 @@ fun StoryRail(
     liveStreams: List<LiveStream> = emptyList(),
     onStreamClick: ((String, String, String?) -> Unit)? = null
 ) {
-    val myGroup = currentUserPubkey?.let { pk -> storyGroups.firstOrNull { it.pubkey == pk } }
-    val otherGroups = remember(storyGroups, currentUserPubkey, showStories) {
-        if (showStories) storyGroups.filter { it.pubkey != currentUserPubkey } else emptyList()
-    }
+    val groups = if (showStories) storyGroups else emptyList()
     val myVersion = currentUserPubkey?.let { pk ->
         remember(pk) { eventRepo.profileVersionFor(pk) }.collectAsState(initial = 0).value
     } ?: 0
@@ -187,7 +184,7 @@ fun StoryRail(
         currentUserPubkey?.let { eventRepo.getProfileData(it) }
     }
 
-    if ((!showStories || (currentUserPubkey == null && otherGroups.isEmpty())) && liveStreams.isEmpty()) return
+    if ((!showStories || (currentUserPubkey == null && groups.isEmpty())) && liveStreams.isEmpty()) return
     val railState = rememberLazyListState()
     var liveTarget by remember { mutableStateOf<LiveStream?>(null) }
     liveTarget?.let { stream ->
@@ -201,13 +198,7 @@ fun StoryRail(
             }) { Text(stringResource(R.string.tab_live)) } },
             dismissButton = { TextButton(onClick = { liveTarget = null }) { Text(stringResource(R.string.btn_close)) } })
     }
-    var order by remember { mutableStateOf(otherGroups.sortedByDescending { it.hasUnseen }.map { it.pubkey }) }
-    LaunchedEffect(otherGroups, railState.isScrollInProgress) {
-        if (!railState.isScrollInProgress) order = otherGroups.sortedByDescending { it.hasUnseen }.map { it.pubkey }
-    }
-    val groupsByKey = remember(otherGroups) { otherGroups.associateBy { it.pubkey } }
-    val orderedGroups = order.mapNotNull { groupsByKey[it] } + otherGroups.filter { it.pubkey !in order }
-
+    val timeline = remember(groups, liveStreams) { homeTimeline(groups, liveStreams) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         LazyRow(
@@ -234,58 +225,28 @@ fun StoryRail(
                         )
                     }
                 }
-                if (myGroup != null) {
-                    item(key = "my-story") {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
-                            val media = myGroup.stories.lastOrNull()?.media
-                            AtelierStoryTile(media?.let { if (it.isVideo) it.previewUrl else it.url }, myProfile?.picture,
-                                myGroup.hasUnseen, false, { onOpenGroup(myGroup) }, description = stringResource(R.string.story_rail_yours))
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = stringResource(R.string.story_rail_yours),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                }
             }
-
-            items(liveStreams, key = { "live-" + it.aTagValue }) { stream ->
-                val pubkey = stream.activity.streamerPubkey ?: stream.activity.hostPubkey
+            items(timeline, key = { it.key }) { entry ->
+                val group = entry.group
+                val stream = entry.stream
+                val pubkey = group?.pubkey ?: stream?.activity?.streamerPubkey
+                    ?: stream?.activity?.hostPubkey ?: return@items
                 val version by remember(pubkey) { eventRepo.profileVersionFor(pubkey) }.collectAsState(initial = 0)
                 val profile = remember(pubkey, version) { eventRepo.getProfileData(pubkey) }
+                val label = if (group != null && pubkey == currentUserPubkey)
+                    stringResource(R.string.story_rail_yours) else profile?.displayString ?: pubkey.take(8)
                 Column(Modifier.width(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    AtelierStoryTile(stream.activity.image, profile?.picture, unseen = true, live = true,
-                        onClick = { liveTarget = stream })
-                    Text(profile?.displayString ?: pubkey.take(8), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelSmall)
-                }
-            }
-            items(if (showStories) orderedGroups else emptyList(), key = { it.pubkey }) { group ->
-                val version by remember(group.pubkey) { eventRepo.profileVersionFor(group.pubkey) }.collectAsState(initial = 0)
-                val profile = remember(group.pubkey, version) { eventRepo.getProfileData(group.pubkey) }
-                val label = profile?.displayString ?: group.pubkey.take(8)
-                 Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.width(64.dp)
-                ) {
-                    val media = group.stories.lastOrNull()?.media
-                    AtelierStoryTile(media?.let { if (it.isVideo) it.previewUrl else it.url }, profile?.picture,
-                        group.hasUnseen, false, { onOpenGroup(group) })
+                    if (stream != null) {
+                        AtelierStoryTile(stream.activity.image, profile?.picture, unseen = true, live = true,
+                            onClick = { liveTarget = stream }, description = label)
+                    } else if (group != null) {
+                        val media = group.stories.lastOrNull()?.media
+                        AtelierStoryTile(media?.let { if (it.isVideo) it.previewUrl else it.url }, profile?.picture,
+                            group.hasUnseen, false, { onOpenGroup(group) }, description = label)
+                    }
                     Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (group.hasUnseen) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (group.hasUnseen) MaterialTheme.colorScheme.onSurface
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
+                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
                 }
             }
 

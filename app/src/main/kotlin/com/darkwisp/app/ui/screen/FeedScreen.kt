@@ -320,9 +320,10 @@ fun FeedScreen(
     )
     var viewingStoryAuthorPubkey by remember { mutableStateOf<String?>(null) }
     var viewingStoryId by remember { mutableStateOf<String?>(null) }
-    var storyShareEvent by remember { mutableStateOf<NostrEvent?>(null) }
-    var showStoryComposer by remember { mutableStateOf(false) }
-    var storyComposerQuotedEvent by remember { mutableStateOf<NostrEvent?>(null) }
+    val storySession by viewModel.accountGeneration.collectAsState()
+    var storyShareEvent by remember(storySession) { mutableStateOf<NostrEvent?>(null) }
+    var showStoryComposer by remember(storySession) { mutableStateOf(false) }
+    var storyComposerQuotedEvent by remember(storySession) { mutableStateOf<NostrEvent?>(null) }
     var showStoryManager by remember { mutableStateOf(false) }
     val storyReplyPrefix = stringResource(R.string.story_reply_prefix)
     var autoHideFeedChrome by remember { mutableStateOf(interfacePrefs.isFeedChromeAutoHideEnabled()) }
