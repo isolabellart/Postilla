@@ -178,8 +178,11 @@ fun GalleryCard(
     val sharePublicStory = onShareAsStory?.takeIf {
         !privateHashtags && eventRepo?.canOfferStory(event) == true
     }
-    val contentActions = remember(noteActions, privateHashtags) {
-        if (privateHashtags) noteActions?.copy(onHashtagClick = null) else noteActions
+    val contentActions = remember(noteActions, privateHashtags, onNavigateToProfile, onHashtagClick) {
+        noteActions?.copy(
+            onProfileClick = onNavigateToProfile ?: noteActions.onProfileClick,
+            onHashtagClick = (onHashtagClick ?: noteActions.onHashtagClick).takeUnless { privateHashtags }
+        )
     }
     val title = remember(event.id) {
         Nip68.getTitle(event) ?: Nip71.getTitle(event)

@@ -53,6 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -678,6 +679,40 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
     }
 
 
+    internal val draftTranslation = DraftTranslation(viewModelScope)
+    private var draftObserver: Job? = null
+
+    internal fun endDraftTranslation() {
+        draftObserver?.cancel()
+        draftObserver = null
+        draftTranslation.stop()
+    }
+
+    // Called only after an explicit composer action. Never reuse consent on a later draft.
+    internal fun beginDraftTranslation(
+        repository: com.darkwisp.app.repo.TranslationRepository,
+        target: String = "en",
+        cloudConsent: Boolean = false
+    ) {
+        endDraftTranslation()
+        val owner = keyRepo.getPubkeyHex() ?: return
+        if (target == "system" || com.darkwisp.app.repo.LocaleRepository.supportedLanguages.none { it.code == target }) return
+        val engine = repository.currentEngine()
+        draftObserver = viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(content, mentions, privateReply) { value, ranges, privateMode ->
+                DraftSource(owner, materializeMentions(value.text, ranges).first, privateMode, target, engine)
+            }.distinctUntilChanged().collect { draft ->
+                draftTranslation.update(draft, cloudConsent) { source ->
+                    if (keyRepo.getPubkeyHex() != owner || repository.currentEngine() != engine ||
+                        _privateReply.value != source.privateReply ||
+                        materializeMentions(_content.value.text, _mentions.value).first != source.text) {
+                        com.darkwisp.app.repo.TranslationState()
+                    } else repository.translateTransient(source.text, "it", target, engine)
+                }
+            }
+        }
+    }
+
     fun publish(
         relayPool: RelayPool,
         replyTo: NostrEvent? = null,
@@ -692,7 +727,13 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
     ) {
         val rawText = _content.value.text
         val (materialized, _) = materializeMentions(rawText, _mentions.value)
-        val text = materialized.trim()
+        val preview = draftTranslation.preview.value
+        val text = if (preview?.selected == true) {
+            val owner = keyRepo.getPubkeyHex() ?: return
+            if (signer?.pubkeyHex != owner) return
+            val current = preview.source.copy(author = owner, text = materialized, privateReply = _privateReply.value)
+            draftTranslation.publicationText(current)?.trim() ?: return
+        } else materialized.trim()
 
         // Gallery posts can have an empty caption — the media is the content
         if (text.isBlank() && !_galleryMode.value) {
@@ -1412,6 +1453,7 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
     }
 
     fun loadDraft(draft: Nip37.Draft) {
+        endDraftTranslation()
         currentDraftId = draft.dTag
         val text = draft.content
         _content.value = TextFieldValue(text, TextRange(text.length))
@@ -1512,6 +1554,7 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
     }
 
     fun clear() {
+        endDraftTranslation()
         currentDraftId = null
         _content.value = TextFieldValue()
         _mentions.value = emptyList()

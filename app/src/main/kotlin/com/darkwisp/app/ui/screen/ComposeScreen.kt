@@ -174,6 +174,9 @@ fun ComposeScreen(
     initialContent: String? = null,
     onWriteArticle: () -> Unit = {}
 ) {
+    androidx.compose.runtime.DisposableEffect(viewModel, userPubkey) {
+        onDispose { viewModel.endDraftTranslation() }
+    }
     val content by viewModel.content.collectAsState()
     var composerMinHeight by remember { mutableStateOf(160.dp) }
     val resizeFieldDescription = stringResource(R.string.compose_resize_text_area)

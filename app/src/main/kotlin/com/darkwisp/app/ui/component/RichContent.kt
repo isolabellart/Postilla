@@ -1543,7 +1543,8 @@ fun QuotedNote(
                 event = event,
                 profile = profile,
                 onNoteClick = { effectiveNoteClick?.invoke(eventId) },
-                onProfileClick = {},
+                onNavigateToProfile = noteActions?.onProfileClick,
+                onHashtagClick = publicHashtagClick,
                 eventRepo = eventRepo,
                 showDivider = false
             )
@@ -1564,7 +1565,8 @@ fun QuotedNote(
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ProfilePicture(url = profile?.picture, size = 34)
+                    ProfilePicture(url = profile?.picture, size = 34,
+                        onClick = noteActions?.let { actions -> { actions.onProfileClick(event.pubkey) } })
                     Spacer(Modifier.width(10.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1602,6 +1604,7 @@ fun QuotedNote(
                     color = MaterialTheme.colorScheme.onSurface,
                     eventRepo = eventRepo,
                     imetaMap = parseImetaTags(event.tags),
+                    onProfileClick = noteActions?.onProfileClick,
                     onHashtagClick = publicHashtagClick
                 )
             }
