@@ -527,7 +527,7 @@ fun ComposeScreen(
                             }
                         }) {
                             Icon(
-                                Icons.Outlined.Schedule,
+                                androidx.compose.ui.res.painterResource(R.drawable.studio01_i067),
                                 contentDescription = stringResource(R.string.postilla_compose_schedule),
                                 tint = if (scheduleEnabled) MaterialTheme.colorScheme.primary
                                        else MaterialTheme.colorScheme.onSurfaceVariant
@@ -589,7 +589,7 @@ fun ComposeScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Icon(
-                                    Icons.Outlined.Schedule,
+                                    androidx.compose.ui.res.painterResource(R.drawable.studio01_i067),
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(18.dp)
@@ -630,7 +630,7 @@ fun ComposeScreen(
                                 .padding(vertical = 4.dp, horizontal = 4.dp)
                         ) {
                             Icon(
-                                Icons.Outlined.Tag,
+                                androidx.compose.ui.res.painterResource(R.drawable.studio01_i064),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
                                 modifier = Modifier
@@ -994,7 +994,7 @@ fun ComposeScreen(
                             }
                         }) {
                             Icon(
-                                Icons.Outlined.Schedule,
+                                androidx.compose.ui.res.painterResource(R.drawable.studio01_i067),
                                 contentDescription = stringResource(R.string.postilla_compose_schedule),
                                 tint = if (scheduleEnabled) MaterialTheme.colorScheme.primary
                                        else MaterialTheme.colorScheme.onSurfaceVariant
@@ -1116,7 +1116,7 @@ fun ComposeScreen(
                                 .padding(vertical = 4.dp, horizontal = 4.dp)
                         ) {
                             Icon(
-                                Icons.Outlined.Tag,
+                                androidx.compose.ui.res.painterResource(R.drawable.studio01_i064),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
                                 modifier = Modifier
@@ -1315,7 +1315,7 @@ fun ComposeScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Icon(
-                                    Icons.Outlined.Schedule,
+                                    androidx.compose.ui.res.painterResource(R.drawable.studio01_i067),
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(18.dp)

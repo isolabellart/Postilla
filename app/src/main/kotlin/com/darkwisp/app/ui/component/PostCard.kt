@@ -528,7 +528,7 @@ fun PostCard(
                     if (onMuteThread != null) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.btn_mute_thread), color = danger) },
-                            leadingIcon = { Icon(Icons.Outlined.VolumeOff, contentDescription = null, tint = danger) },
+                            leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i052), contentDescription = null, tint = danger) },
                             onClick = {
                                 menuExpanded = false
                                 onMuteThread()
@@ -546,7 +546,7 @@ fun PostCard(
                     if (onShareAsStory != null) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.story_add_to_story)) },
-                            leadingIcon = { Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i045), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                             onClick = {
                                 menuExpanded = false
                                 onShareAsStory()
@@ -652,7 +652,14 @@ fun PostCard(
                                 }
                             )
                         },
-                        leadingIcon = { Icon(Icons.Outlined.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        leadingIcon = {
+                            Icon(
+                                painterResource(if (translationState.status == TranslationStatus.DONE && showTranslation)
+                                    R.drawable.studio01_i047 else R.drawable.studio01_i046),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
                         enabled = !translating && translationState.status != TranslationStatus.SAME_LANGUAGE,
                         onClick = {
                             menuExpanded = false

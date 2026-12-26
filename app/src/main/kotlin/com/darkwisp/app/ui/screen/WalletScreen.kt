@@ -1803,7 +1803,7 @@ private fun WalletHomeContent(
                             BalanceUnit.LIGHTNING -> {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        painter = painterResource(R.drawable.ic_bolt),
+                                        painter = painterResource(R.drawable.studio01_i078),
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.height(40.dp)
@@ -1845,7 +1845,7 @@ private fun WalletHomeContent(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_bolt),
+                        painter = painterResource(R.drawable.studio01_i078),
                         contentDescription = null,
                         tint = accent,
                         modifier = Modifier.size(14.dp)
@@ -1875,7 +1875,7 @@ private fun WalletHomeContent(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_bolt),
+                        painter = painterResource(R.drawable.studio01_i078),
                         contentDescription = null,
                         tint = accent,
                         modifier = Modifier.size(14.dp)
@@ -1973,7 +1973,7 @@ private fun WalletHomeContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             WalletActionButton(
-                icon = Icons.Default.ArrowUpward,
+                icon = R.drawable.studio01_i079,
                 label = stringResource(R.string.wallet_send),
                 tint = PostillaPalette.OrangeDark,
                 highlighted = true,
@@ -1999,7 +1999,7 @@ private fun WalletHomeContent(
                 }
             }
             WalletActionButton(
-                icon = Icons.Default.ArrowDownward,
+                icon = R.drawable.studio01_i080,
                 label = stringResource(R.string.wallet_receive),
                 tint = actionAccent,
                 highlighted = false,
@@ -2013,7 +2013,7 @@ private fun WalletHomeContent(
 
 @Composable
 private fun WalletActionButton(
-    icon: ImageVector,
+    icon: Int,
     label: String,
     tint: Color,
     highlighted: Boolean,
@@ -2036,9 +2036,9 @@ private fun WalletActionButton(
             horizontalArrangement = Arrangement.Center
         ) {
             Icon(
-                icon,
+                painterResource(icon),
                 contentDescription = null,
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(24.dp),
                 tint = if (highlighted) Color.White else tint
             )
             Spacer(Modifier.width(9.dp))
@@ -2490,7 +2490,7 @@ private fun SendConfirmContent(
             modifier = Modifier.fillMaxWidth(),
             enabled = feeState !is FeeState.Loading
         ) {
-            Icon(painter = painterResource(R.drawable.ic_bolt), contentDescription = null, modifier = Modifier.size(15.dp))
+            Icon(painter = painterResource(R.drawable.studio01_i078), contentDescription = null, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.wallet_pay))
         }
@@ -2571,7 +2571,7 @@ private fun SendingContent(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.Center
     ) {
         Icon(
-            painter = painterResource(R.drawable.ic_bolt),
+            painter = painterResource(R.drawable.studio01_i078),
             contentDescription = null,
             modifier = Modifier
                 .size(64.dp)
@@ -3475,7 +3475,7 @@ private fun TransactionRow(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    if (isIncoming) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
+                    painterResource(if (isIncoming) R.drawable.studio01_i080 else R.drawable.studio01_i079),
                     contentDescription = if (isIncoming) stringResource(R.string.wallet_received) else stringResource(R.string.wallet_sent),
                     tint = if (isIncoming) WispThemeColors.zapColor else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
@@ -4583,7 +4583,7 @@ private fun WalletSettingsContent(
                     onClick = onSetupAddress,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(painter = painterResource(R.drawable.ic_bolt), contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(painter = painterResource(R.drawable.studio01_i078), contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.wallet_setup_lightning_address))
                 }
@@ -4663,7 +4663,7 @@ private fun WalletSettingsContent(
                         )
                         BalanceUnit.LIGHTNING -> {
                             Icon(
-                                painter = painterResource(R.drawable.ic_bolt),
+                                painter = painterResource(R.drawable.studio01_i078),
                                 contentDescription = null,
                                 tint = tint,
                                 modifier = Modifier.height(14.dp)

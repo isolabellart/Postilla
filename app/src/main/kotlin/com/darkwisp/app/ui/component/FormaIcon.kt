@@ -36,7 +36,7 @@ private fun formaResource(name: String): Int? = when (name.substringAfterLast('.
     "PersonRemove" -> R.drawable.forma_person_remove
     "GridView" -> R.drawable.forma_grid
     "MoreVert" -> R.drawable.studio01_i050
-    "ArrowBack" -> R.drawable.forma_back
+    "ArrowBack" -> R.drawable.studio01_i100
     "Close" -> R.drawable.forma_close
     "Add" -> R.drawable.studio01_i056
     "Check" -> R.drawable.forma_check

@@ -95,7 +95,7 @@ fun LightningQrDialog(lud16: String, onDismiss: () -> Unit) {
                     ) {
                         if (useZapBolt) {
                             Icon(
-                                painter = painterResource(R.drawable.ic_bolt),
+                                painter = painterResource(R.drawable.studio01_i078),
                                 contentDescription = "Lightning",
                                 tint = WispThemeColors.zapColor,
                                 modifier = Modifier.size(28.dp)

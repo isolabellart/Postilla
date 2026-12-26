@@ -226,7 +226,7 @@ fun WispDrawerContent(
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Icon(
-                        Icons.Outlined.People,
+                        painterResource(R.drawable.studio01_i010),
                         contentDescription = stringResource(R.string.cd_switch_account),
                         modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -576,7 +576,7 @@ fun WispDrawerContent(
                     modifier = Modifier.height(48.dp).padding(start = 36.dp, end = 12.dp)
                 )
                 NavigationDrawerItem(
-                    icon = { PostillaDrawerIcon(Icons.Outlined.Shield) },
+                    icon = { Icon(painterResource(R.drawable.studio01_i068), contentDescription = null) },
                     label = { Text(stringResource(R.string.drawer_proof_of_work)) },
                     selected = false,
                     onClick = onPowSettings,

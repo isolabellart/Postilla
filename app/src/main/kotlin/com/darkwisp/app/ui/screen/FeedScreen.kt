@@ -1128,7 +1128,7 @@ fun FeedScreen(
                                 )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.tab_hashtags)) },
-                                    leadingIcon = { Icon(Icons.Outlined.Tag, contentDescription = null) },
+                                    leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i064), contentDescription = null) },
                                     onClick = {
                                         showFeedTypeDropdown = false
                                         showHashtagPicker = true
@@ -1185,7 +1185,7 @@ fun FeedScreen(
                         .offset(y = -(navigationBarBottomInset + 72.dp))
                         .graphicsLayer { alpha = fabAlpha }
                 ) {
-                    Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.postilla_new_post))
+                    Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i055), contentDescription = stringResource(R.string.postilla_new_post))
                 }
             }
         ) { padding ->

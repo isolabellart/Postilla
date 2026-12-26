@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CurrencyBitcoin
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.ModeComment
 import androidx.compose.material.icons.outlined.Repeat
 import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
@@ -107,7 +106,7 @@ fun ActionBar(
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onReply) {
             Icon(
-                Icons.Outlined.ModeComment,
+                androidx.compose.ui.res.painterResource(R.drawable.studio01_i040),
                 contentDescription = stringResource(R.string.cd_reply),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(24.dp)
@@ -278,7 +277,7 @@ fun ActionBar(
                     )
                 } else if (useZapBoltIcon) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_bolt),
+                        painter = painterResource(R.drawable.studio01_i043),
                         contentDescription = stringResource(R.string.cd_zaps),
                         tint = zapTint,
                         modifier = Modifier.size(18.dp)
