@@ -382,7 +382,8 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         relayPool, outboxRouter, subManager, eventRepo, contactRepo, listRepo, notifRepo,
         extendedNetworkRepo, interestRepo, keyRepo, healthTracker, relayScoreBoard, profileRepo,
         metadataFetcher, accountScope, processingDispatcher, pubkeyHex,
-        getApplication<Application>().getSharedPreferences("wisp_feed", android.content.Context.MODE_PRIVATE)
+        getApplication<Application>().getSharedPreferences("wisp_feed", android.content.Context.MODE_PRIVATE),
+        homeSettings = interfacePrefs
     )
 
     val eventRouter: EventRouter = EventRouter(
@@ -600,7 +601,10 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshNotifRepliesEtag() = startup.refreshNotifRepliesEtag()
 
     // -- Feed subscription delegates --
-    fun setFeedType(type: FeedType) = feedSub.setFeedType(type)
+    fun setFeedType(type: FeedType) {
+        feedSub.setFeedType(type)
+        syncHomeDiscovery()
+    }
     fun setSelectedRelay(url: String) = feedSub.setSelectedRelay(url)
     fun refreshFeed() = feedSub.refreshFeed()
     fun recoverEmptyFeed() {
@@ -613,7 +617,16 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     fun setTrendingMetric(metric: TrendingMetric) = feedSub.setTrendingMetric(metric)
     fun setTrendingTimeframe(timeframe: TrendingTimeframe) = feedSub.setTrendingTimeframe(timeframe)
     fun setTrendingMode(mode: TrendingMode) = feedSub.setTrendingMode(mode)
-    fun setFeedContentFilter(filter: FeedContentFilter) = feedSub.setFeedContentFilter(filter)
+    fun setFeedContentFilter(filter: FeedContentFilter) {
+        feedSub.setFeedContentFilter(filter)
+        syncHomeDiscovery()
+    }
+
+    fun syncHomeDiscovery() {
+        if (accountSwitching.value || !startup.relaysInitialized || getUserPubkey() == null) return
+        feedSub.syncStories()
+        startup.syncLiveDiscovery()
+    }
     fun pauseEngagement() = feedSub.pauseEngagement()
     fun resumeEngagement() = feedSub.resumeEngagement()
 

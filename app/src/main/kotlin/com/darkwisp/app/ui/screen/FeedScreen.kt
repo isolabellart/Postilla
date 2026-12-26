@@ -315,10 +315,9 @@ fun FeedScreen(
         storyGroups.flatMap { group -> group.stories.map { it.id } }.toSet()
     )
     val trackedOwnStories by viewModel.trackedOwnStories.collectAsState()
-    val showStoriesStrip = (feedType != FeedType.WITH_REPLIES && contentFilter == FeedContentFilter.STORIES_ONLY) ||
-        (contentFilter == FeedContentFilter.ALL && !storiesHidden && feedType != FeedType.TRENDING)
-    val showLiveStreamsStrip = (feedType != FeedType.WITH_REPLIES && contentFilter == FeedContentFilter.LIVE_STREAMS_ONLY) ||
-        (contentFilter == FeedContentFilter.ALL && !liveStreamsHidden)
+    val (showStoriesStrip, showLiveStreamsStrip) = com.darkwisp.app.viewmodel.homeDiscovery(
+        feedType, contentFilter, storiesHidden, liveStreamsHidden
+    )
     var viewingStoryAuthorPubkey by remember { mutableStateOf<String?>(null) }
     var viewingStoryId by remember { mutableStateOf<String?>(null) }
     var storyShareEvent by remember { mutableStateOf<NostrEvent?>(null) }

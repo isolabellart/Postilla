@@ -108,94 +108,113 @@ class TranslationRepository(context: Context) {
             publish(TranslationState(status = TranslationStatus.IDENTIFYING_LANGUAGE))
         }
 
-        val targetLanguage = interfacePrefs.getResolvedTranslationTargetLanguage()
+        val target = interfacePrefs.getResolvedTranslationTargetLanguage()
+        val engine = currentEngine()
+        val source = interfacePrefs.getTranslationSourceLanguage()
+        scope.launch { runTranslation(content, source, target, engine, ::publish) }
+    }
+
+    // Live comments and drafts have no entry in the global notes/DM translation cache.
+    internal suspend fun translateTransient(
+        content: String,
+        source: String = interfacePrefs.getTranslationSourceLanguage(),
+        target: String = interfacePrefs.getResolvedTranslationTargetLanguage(),
+        engine: InterfacePreferences.TranslationEngine = currentEngine()
+    ): TranslationState = kotlinx.coroutines.withContext(Dispatchers.Default) {
+        var result = TranslationState()
+        runTranslation(content, source, target, engine) { result = it }
+        result
+    }
+
+    private suspend fun runTranslation(
+        content: String,
+        sourceLanguage: String,
+        targetLanguage: String,
+        engine: InterfacePreferences.TranslationEngine,
+        publish: (TranslationState) -> Unit
+    ) {
         val targetDisplayName = displayName(targetLanguage)
-        val engine = interfacePrefs.getTranslationEngine()
+        try {
+            when (engine) {
+                InterfacePreferences.TranslationEngine.DEEPL -> {
+                    // DeepL detects the source language itself. This avoids requiring
+                    // an on-device language model before a cloud translation request.
+                    val apiKey = deepLKeyStore.getApiKey()?.takeIf { it.isNotBlank() }
+                        ?: throw IllegalStateException(
+                            appContext.getString(R.string.translation_deepl_key_missing)
+                        )
 
-        scope.launch {
-            try {
-                when (engine) {
-                    InterfacePreferences.TranslationEngine.DEEPL -> {
-                        // DeepL detects the source language itself. This avoids requiring
-                        // an on-device language model before a cloud translation request.
-                        val apiKey = deepLKeyStore.getApiKey()?.takeIf { it.isNotBlank() }
-                            ?: throw IllegalStateException(
-                                appContext.getString(R.string.translation_deepl_key_missing)
-                            )
+                    publish(
+                        TranslationState(
+                            status = TranslationStatus.TRANSLATING,
+                            targetLanguage = targetDisplayName
+                        )
+                    )
+                    val result = deepLClient.translate(
+                        apiKey = apiKey,
+                        sourceText = content,
+                        targetLanguage = targetLanguage
+                    )
+                    publish(
+                        TranslationState(
+                            status = TranslationStatus.DONE,
+                            translatedText = result.text,
+                            sourceLanguage = result.detectedSourceLanguage
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let(::displayName)
+                                .orEmpty(),
+                            targetLanguage = targetDisplayName
+                        )
+                    )
+                }
 
+                InterfacePreferences.TranslationEngine.MOZILLA -> {
+                    if (sameLanguage(sourceLanguage, targetLanguage)) {
                         publish(
                             TranslationState(
-                                status = TranslationStatus.TRANSLATING,
-                                targetLanguage = targetDisplayName
-                            )
-                        )
-                        val result = deepLClient.translate(
-                            apiKey = apiKey,
-                            sourceText = content,
-                            targetLanguage = targetLanguage
-                        )
-                        publish(
-                            TranslationState(
-                                status = TranslationStatus.DONE,
-                                translatedText = result.text,
-                                sourceLanguage = result.detectedSourceLanguage
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?.let(::displayName)
-                                    .orEmpty(),
-                                targetLanguage = targetDisplayName
-                            )
-                        )
-                    }
-
-                    InterfacePreferences.TranslationEngine.MOZILLA -> {
-                        val sourceLanguage = interfacePrefs.getTranslationSourceLanguage()
-                        if (sameLanguage(sourceLanguage, targetLanguage)) {
-                            publish(
-                                TranslationState(
-                                    status = TranslationStatus.SAME_LANGUAGE,
-                                    sourceLanguage = displayName(sourceLanguage),
-                                    targetLanguage = targetDisplayName
-                                )
-                            )
-                            return@launch
-                        }
-                        val document = TranslationTextProtector.protectDocument(
-                            content,
-                            preserveCustomEmojiShortcodes = true
-                        )
-                        if (document.texts.isEmpty()) {
-                            publish(TranslationState(status = TranslationStatus.ERROR, errorMessage = "There is no text to translate."))
-                            return@launch
-                        }
-                        publish(TranslationState(status = TranslationStatus.DOWNLOADING_MODEL, targetLanguage = targetDisplayName))
-                        val translatedLines = mozillaProvider.translate(
-                            document.texts,
-                            sourceLanguage,
-                            targetLanguage
-                        ) {
-                            publish(TranslationState(status = TranslationStatus.DOWNLOADING_MODEL, targetLanguage = targetDisplayName))
-                        }
-                        publish(
-                            TranslationState(
-                                status = TranslationStatus.DONE,
-                                translatedText = document.restore(translatedLines),
+                                status = TranslationStatus.SAME_LANGUAGE,
                                 sourceLanguage = displayName(sourceLanguage),
                                 targetLanguage = targetDisplayName
                             )
                         )
+                        return
                     }
-                }
-            } catch (e: CancellationException) {
-                publish(TranslationState())
-                throw e
-            } catch (e: Exception) {
-                publish(
-                    TranslationState(
-                        status = TranslationStatus.ERROR,
-                        errorMessage = e.message ?: "Translation failed"
+                    val document = TranslationTextProtector.protectDocument(
+                        content,
+                        preserveCustomEmojiShortcodes = true
                     )
-                )
+                    if (document.texts.isEmpty()) {
+                        publish(TranslationState(status = TranslationStatus.ERROR, errorMessage = "There is no text to translate."))
+                        return
+                    }
+                    publish(TranslationState(status = TranslationStatus.DOWNLOADING_MODEL, targetLanguage = targetDisplayName))
+                    val translatedLines = mozillaProvider.translate(
+                        document.texts,
+                        sourceLanguage,
+                        targetLanguage
+                    ) {
+                        publish(TranslationState(status = TranslationStatus.DOWNLOADING_MODEL, targetLanguage = targetDisplayName))
+                    }
+                    publish(
+                        TranslationState(
+                            status = TranslationStatus.DONE,
+                            translatedText = document.restore(translatedLines),
+                            sourceLanguage = displayName(sourceLanguage),
+                            targetLanguage = targetDisplayName
+                        )
+                    )
+                }
             }
+        } catch (e: CancellationException) {
+            publish(TranslationState())
+            throw e
+        } catch (e: Exception) {
+            publish(
+                TranslationState(
+                    status = TranslationStatus.ERROR,
+                    errorMessage = e.message ?: "Translation failed"
+                )
+            )
         }
     }
 

@@ -82,7 +82,8 @@ class FeedSubscriptionManager(
     private val scope: CoroutineScope,
     private val processingContext: CoroutineContext,
     initialPubkeyHex: String?,
-    private val prefs: SharedPreferences
+    private val prefs: SharedPreferences,
+    private val homeSettings: com.darkwisp.app.repo.InterfacePreferences? = null
 ) {
     companion object {
         val FEED_KINDS = listOf(1, 6, 1068, 6969, 30023, 30402, Nip99.KIND_LEGACY_PRODUCT, 20, 21, 22, 34235, 34236)
@@ -1401,6 +1402,7 @@ class FeedSubscriptionManager(
 
     /** Reset state for account switch. */
     fun reset(clearSelection: Boolean = false) {
+        unsubscribeStories()
         feedEoseJob?.cancel()
         feedEoseJob = null
         refreshJob?.cancel()
@@ -1576,7 +1578,25 @@ class FeedSubscriptionManager(
      * Readers filter on `#L = mialuna.story`, as the MiaLuna spec asks. Without an
      * account there is no rail: strangers' stories are never requested globally.
      */
+    internal fun discovery() = homeDiscovery(
+        feedType.value, feedContentFilter.value,
+        homeSettings?.isStoriesHidden() == true, homeSettings?.isLiveStreamsHidden() == true
+    )
+
+    private var storiesRequested = false
+
+    @Synchronized
+    internal fun syncStories() {
+        if (storiesRequested != discovery().stories) subscribeStories()
+    }
+
+    @Synchronized
     fun subscribeStories() {
+        storiesRequested = discovery().stories
+        if (!storiesRequested) {
+            unsubscribeStories()
+            return
+        }
         val oldSub = storiesSubId
         storiesGeneration++
         storiesSubId = "stories-$storiesGeneration"
@@ -1624,7 +1644,9 @@ class FeedSubscriptionManager(
         }
     }
 
+    @Synchronized
     fun unsubscribeStories() {
+        storiesRequested = false
         relayPool.closeOnAllRelays(storiesSubId)
     }
 }

@@ -3732,6 +3732,7 @@ fun WispNavHost(
                 )?.id
             }
             LiveStreamScreen(
+                translations = feedViewModel.translationRepo,
                 viewModel = liveStreamViewModel,
                 eventRepo = feedViewModel.eventRepo,
                 signer = activeSigner,
@@ -3859,7 +3860,7 @@ fun WispNavHost(
                 application = app,
                 interfacePrefs = interfacePrefs,
                 onBack = { navController.popBackStack() },
-                onChanged = onInterfaceChanged,
+                onChanged = { feedViewModel.syncHomeDiscovery(); onInterfaceChanged() },
                 appearance = appearance,
                 onSelectAppearance = onSelectAppearance,
                 onLegacyDmChanged = { feedViewModel.refreshDmsAndNotifications() }
