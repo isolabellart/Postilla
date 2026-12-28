@@ -1567,4 +1567,5 @@
     <string name="forma_filter_links">Ссылки</string>
     <string name="relay_status_connecting">Подключение…</string>
     <string name="relay_eose_explanation">EOSE: наблюдаемое время ответа на запрос ленты, не RTT сети.</string>
+    <string name="drawer_wishlist_short">Желания</string>
 </resources>

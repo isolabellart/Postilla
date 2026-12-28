@@ -5,8 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,19 +54,9 @@ fun FormaTopAppBar(
     Box(modifier.fillMaxWidth().background(background)) {
         FormaHeaderPigment(background, if (actions == null) FormaTokens.HeaderPigmentAlpha else FormaTokens.HeaderActionPigmentAlpha)
         TopAppBar(
-            title = {
-                Box(Modifier.background(background.copy(alpha = FormaTokens.HeaderControlBackingAlpha), RoundedCornerShape(6.dp))) {
-                    title()
-                }
-            },
+            title = title,
             navigationIcon = navigationIcon,
-            actions = {
-                if (actions != null) {
-                    Row(Modifier.background(background.copy(alpha = FormaTokens.HeaderControlBackingAlpha), RoundedCornerShape(16.dp))) {
-                        actions()
-                    }
-                }
-            },
+            actions = { actions?.invoke(this) },
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = Color.Transparent,
                 scrolledContainerColor = Color.Transparent,

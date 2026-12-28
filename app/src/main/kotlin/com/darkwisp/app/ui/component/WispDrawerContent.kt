@@ -176,7 +176,7 @@ fun WispDrawerContent(
     val uriHandler = LocalUriHandler.current
     Surface(
         modifier = modifier,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.FloatingSurfaceAlpha),
+        color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(24.dp),
         shadowElevation = 10.dp
     ) {
@@ -204,12 +204,12 @@ fun WispDrawerContent(
                 }
                 Box(modifier = Modifier.clickable {
                     crashTapCount++
-                    if (crashTapCount >= 7) {
+                    if (com.darkwisp.app.BuildConfig.BUILD_TYPE == "staging" && crashTapCount >= 7) {
                         throw RuntimeException("Test crash")
                     }
                     onProfile()
                 }) {
-                    ProfilePicture(url = profile?.picture, size = 64)
+                    ProfilePicture(url = profile?.picture, size = 52)
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 // Icon-only affordance that opens the account switcher modal.
@@ -432,7 +432,7 @@ fun WispDrawerContent(
                 label = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            stringResource(R.string.marketplace_watchlist_title),
+                            stringResource(R.string.drawer_wishlist_short),
                             modifier = Modifier.weight(1f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

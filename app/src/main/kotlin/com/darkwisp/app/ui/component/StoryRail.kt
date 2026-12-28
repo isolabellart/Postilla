@@ -207,32 +207,32 @@ fun StoryRail(
     }
     val timeline = remember(groups, liveStreams) { homeTimeline(groups, liveStreams) }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        // This action belongs to the account and stays outside the scrolling timeline.
+        if (showStories && currentUserPubkey != null) {
+            val description = stringResource(R.string.story_new)
+            Box(Modifier.padding(start = 12.dp).size(58.dp)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onAddStory)) {
+                ProfilePicture(url = myProfile?.picture, size = 52, modifier = Modifier.align(Alignment.Center))
+                Box(Modifier.align(Alignment.TopEnd).size(24.dp)
+                    .background(MaterialTheme.colorScheme.surface, CircleShape).padding(2.dp)
+                    .background(com.darkwisp.app.ui.theme.PostillaPalette.Pigment, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Add, contentDescription = description, modifier = Modifier.size(16.dp),
+                        tint = androidx.compose.ui.graphics.Color.White)
+                }
+            }
+        }
         LazyRow(
             state = railState,
-            modifier = Modifier
-                .padding(top = 4.dp)
-                .heightIn(min = 56.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            modifier = Modifier.weight(1f).heightIn(min = 58.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (showStories && currentUserPubkey != null) {
-                item(key = "new-story") {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
-                        AtelierStoryTile(null, myProfile?.picture, unseen = false, live = false,
-                            onClick = onAddStory, add = true, description = stringResource(R.string.story_new))
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = stringResource(R.string.story_new),
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            }
             items(timeline, key = { it.key }) { entry ->
                 val group = entry.group
                 val stream = entry.stream
@@ -464,11 +464,14 @@ internal fun formatRemainingShort(seconds: Long): String = when {
 }
 // Corner removed from image itself, rather than a colored overlay.
 private val AtelierCutCorner = GenericShape { size, _ ->
-    val notch = size.width * 0.42f
+    // Follow the vertical, rounded and horizontal inner edges of the official tab.
+    val unit = size.width / 48f
+    val edge = size.width - 19f * unit
     moveTo(0f, 0f)
-    lineTo(size.width - notch, 0f)
-    lineTo(size.width - notch, notch)
-    lineTo(size.width, notch)
+    lineTo(edge, 0f)
+    lineTo(edge, 12f * unit)
+    quadraticTo(edge, 19f * unit, edge + 7f * unit, 19f * unit)
+    lineTo(size.width, 19f * unit)
     lineTo(size.width, size.height)
     lineTo(0f, size.height)
     close()
@@ -500,29 +503,26 @@ private fun LiveSignal(modifier: Modifier) {
 
 @Composable
 private fun AtelierStoryTile(imageUrl: String?, avatarUrl: String?, unseen: Boolean, live: Boolean, onClick: () -> Unit,
-    add: Boolean = false, description: String? = null) {
+    description: String? = null) {
     val surface = MaterialTheme.colorScheme.surface
-    val orange = com.darkwisp.app.ui.theme.PostillaPalette.Orange
-    Box(Modifier.size(54.dp).clickable(onClick = onClick, onClickLabel = description)) {
-        Box(Modifier.align(Alignment.TopEnd).size(48.dp)
-            .clip(RoundedCornerShape(8.dp))
+    val palette = com.darkwisp.app.ui.theme.PostillaPalette
+    Box(Modifier.size(58.dp).clickable(onClick = onClick, onClickLabel = description)) {
+        Box(Modifier.align(Alignment.TopEnd).size(48.dp, 54.dp)
+            .clip(RoundedCornerShape(topStart = 8.dp, topEnd = if (unseen) 0.dp else 8.dp,
+                bottomStart = 2.dp, bottomEnd = 8.dp))
             .then(if (unseen) Modifier.clip(AtelierCutCorner) else Modifier)
-            .background(MaterialTheme.colorScheme.surfaceVariant)) {
+            .background(palette.Ivory)) {
             (imageUrl ?: avatarUrl)?.let { url ->
-                AsyncImage(model = com.darkwisp.app.images.displayModel(url, 96),
-                    contentDescription = null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                AsyncImage(model = com.darkwisp.app.images.displayModel(url, 128),
+                    contentDescription = description, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
             }
         }
-        if (add) {
-            Box(Modifier.align(Alignment.TopEnd).size(20.dp).background(orange, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Add, contentDescription = description, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimary)
-            }
+        if (live) {
+            LiveSignal(Modifier.align(Alignment.TopEnd).size(17.dp))
         } else if (unseen) {
-            if (live) {
-                LiveSignal(Modifier.align(Alignment.TopEnd).size(17.dp))
-            } else {
-                Image(painterResource(R.drawable.forma_story_tab), null, modifier = Modifier.align(Alignment.TopEnd).size(17.dp))
-            }
+            Image(painterResource(R.drawable.forma_story_tab), null,
+                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(palette.Pigment),
+                modifier = Modifier.align(Alignment.TopEnd).size(17.dp))
         }
         Box(Modifier.align(Alignment.BottomStart).size(23.dp).background(surface, CircleShape), contentAlignment = Alignment.Center) {
             ProfilePicture(url = avatarUrl, size = 20)

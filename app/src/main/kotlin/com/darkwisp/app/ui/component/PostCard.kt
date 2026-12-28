@@ -613,38 +613,40 @@ fun PostCard(
                             } catch (_: Exception) {}
                         }
                     )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.btn_copy_note_id)) },
-                        leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                        onClick = {
-                            menuExpanded = false
-                            try {
-                                val relays = eventRepo?.getEventRelays(event.id)?.take(3)?.toList() ?: emptyList()
-                                val neventId = Nip19.neventEncode(
-                                    eventId = event.id.hexToByteArray(),
-                                    relays = relays,
-                                    author = event.pubkey.hexToByteArray()
-                                )
-                                clipboardManager.setText(AnnotatedString(neventId))
-                            } catch (_: Exception) {}
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.btn_copy_note_text)) },
-                        leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                        onClick = {
-                            menuExpanded = false
-                            clipboardManager.setText(AnnotatedString(event.content))
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.btn_copy_note_json)) },
-                        leadingIcon = { Icon(Icons.Outlined.DataObject, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                        onClick = {
-                            menuExpanded = false
-                            clipboardManager.setText(AnnotatedString(event.toJson()))
-                        }
-                    )
+                    NoteCopyMenu(event.id, menuExpanded) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.btn_copy_note_id)) },
+                            leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            onClick = {
+                                menuExpanded = false
+                                try {
+                                    val relays = eventRepo?.getEventRelays(event.id)?.take(3)?.toList() ?: emptyList()
+                                    val neventId = Nip19.neventEncode(
+                                        eventId = event.id.hexToByteArray(),
+                                        relays = relays,
+                                        author = event.pubkey.hexToByteArray()
+                                    )
+                                    clipboardManager.setText(AnnotatedString(neventId))
+                                } catch (_: Exception) {}
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.btn_copy_note_text)) },
+                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            onClick = {
+                                menuExpanded = false
+                                clipboardManager.setText(AnnotatedString(event.content))
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.btn_copy_note_json)) },
+                            leadingIcon = { Icon(Icons.Outlined.DataObject, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            onClick = {
+                                menuExpanded = false
+                                clipboardManager.setText(AnnotatedString(event.toJson()))
+                            }
+                        )
+                    }
                     val translating = translationState.status == TranslationStatus.IDENTIFYING_LANGUAGE ||
                         translationState.status == TranslationStatus.DOWNLOADING_MODEL ||
                         translationState.status == TranslationStatus.TRANSLATING

@@ -52,7 +52,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -605,61 +604,31 @@ private fun LivingMarkArtwork(
                 }
                 if (progress <= 0.015f) return@forEachIndexed
 
-                // Each gesture follows a loose vortex/diagonal flow, with enough variation
-                // to avoid a repetitive ring or a field of unrelated straight strokes.
-                val start = Offset(
-                    size.width * (0.025f + random.nextFloat() * 0.95f),
-                    size.height * (0.035f + random.nextFloat() * 0.93f)
+                // Two counter-turning arcs share a diagonal. Their ends sweep through
+                // the centre, with a smaller curl nested inside each broad stroke.
+                val right = random.nextBoolean()
+                val side = if (right) 1f else -1f
+                val radius = minSide * (0.16f + 0.29f * random.nextFloat())
+                val pivot = vortex + Offset(
+                    size.width * (0.18f * side + 0.07f * (random.nextFloat() - 0.5f)),
+                    size.height * (-0.085f * side + 0.10f * (random.nextFloat() - 0.5f))
                 )
-                val offsetX = start.x - vortex.x
-                val offsetY = start.y - vortex.y
-                val distance = kotlin.math.sqrt(offsetX * offsetX + offsetY * offsetY)
-                    .coerceAtLeast(1f)
-                val swirlX = -offsetY / distance
-                val swirlY = offsetX / distance
-                val flowX = swirlX * 0.74f + 0.62f * 0.26f
-                val flowY = swirlY * 0.74f + 0.24f * 0.26f
-                val flowLength = kotlin.math.sqrt(flowX * flowX + flowY * flowY)
-                    .coerceAtLeast(0.001f)
-                val baseX = flowX / flowLength
-                val baseY = flowY / flowLength
-                val jitter = (random.nextFloat() - 0.5f) * 1.18f
-                var directionX = baseX * cos(jitter) - baseY * sin(jitter)
-                var directionY = baseX * sin(jitter) + baseY * cos(jitter)
-                if (random.nextFloat() < 0.17f) {
-                    directionX = -directionX
-                    directionY = -directionY
-                }
-                val normalX = -directionY
-                val normalY = directionX
-
-                val length = minSide * (0.50f + random.nextFloat() * 0.42f)
-                val bend = length * (0.20f + random.nextFloat() * 0.36f) *
-                    if (random.nextBoolean()) 1f else -1f
-                val secondBend = bend * if (random.nextFloat() < 0.28f) {
-                    -(0.12f + random.nextFloat() * 0.34f)
-                } else {
-                    0.12f + random.nextFloat() * 0.58f
-                }
-                val control1 = Offset(
-                    start.x + directionX * length * 0.25f + normalX * bend,
-                    start.y + directionY * length * 0.25f + normalY * bend
-                )
-                val control2 = Offset(
-                    start.x + directionX * length * 0.72f + normalX * secondBend,
-                    start.y + directionY * length * 0.72f + normalY * secondBend
-                )
-                val end = Offset(
-                    start.x + directionX * length + normalX * bend * 0.12f,
-                    start.y + directionY * length + normalY * bend * 0.12f
-                )
+                val angle = (if (right) -0.25f else 2.89f) + (random.nextFloat() - 0.5f) * 2.15f
+                val turn = side * (1.75f + random.nextFloat() * 1.46f)
+                val finish = angle + turn
+                val inner = radius * (0.32f + random.nextFloat() * 0.58f)
+                val start = pivot + Offset(cos(angle), sin(angle)) * radius
+                val end = pivot + Offset(cos(finish), sin(finish)) * inner
+                val reach = radius * (0.8f + 0.57f * random.nextFloat())
+                val control1 = start + Offset(-sin(angle), cos(angle)) * (side * reach)
+                val control2 = end - Offset(-sin(finish), cos(finish)) * (side * reach * 0.82f)
 
                 // Orange and ivory lead; copper and gold act as occasional counterpoints.
                 val pigment = when (random.nextInt(100)) {
-                    in 0..43 -> orange
-                    in 44..66 -> charcoal
-                    in 67..88 -> ivory
-                    in 89..95 -> copper
+                    in 0..40 -> orange
+                    in 41..48 -> charcoal
+                    in 49..72 -> ivory
+                    in 73..94 -> copper
                     else -> gold
                 }
                 val highlight = when (pigment) {
@@ -669,7 +638,7 @@ private fun LivingMarkArtwork(
                 }
 
                 // One zap lays down a broad, pressure-varied gesture, not a thin path.
-                val strokeWidth = minSide * (0.060f + random.nextFloat() * 0.040f)
+                val strokeWidth = minSide * (0.052f + random.nextFloat() * 0.082f)
                 val sampleCount = 38
                 val leftEdge = ArrayList<Offset>(sampleCount + 1)
                 val rightEdge = ArrayList<Offset>(sampleCount + 1)
@@ -769,32 +738,8 @@ private fun LivingMarkArtwork(
                     close()
                 }
 
-                val endForGradient = centres.last()
-                val gradientEnd = if (
-                    (endForGradient - start).let { it.x * it.x + it.y * it.y } < 1f
-                ) {
-                    Offset(start.x + 1f, start.y + 1f)
-                } else {
-                    endForGradient
-                }
-
-                drawPath(
-                    path = shadowPath,
-                    color = Color(0xFF100C09).copy(alpha = 0.12f)
-                )
-                drawPath(
-                    path = bodyPath,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            pigment.copy(alpha = 0.88f),
-                            pigment,
-                            highlight.copy(alpha = 0.84f),
-                            pigment.copy(alpha = 0.94f)
-                        ),
-                        start = start,
-                        end = gradientEnd
-                    )
-                )
+                drawPath(path = shadowPath, color = Color(0xFF100C09).copy(alpha = 0.16f))
+                drawPath(path = bodyPath, color = pigment.copy(alpha = 0.93f))
 
                 // A broad, translucent pigment ridge gives the stroke a wet, layered centre.
                 val glazePath = Path()
@@ -912,14 +857,15 @@ private fun LivingMarkArtwork(
                 }
 
                 // Pollock-like fling: long enamel threads break away from the main gesture.
-                repeat(5 + random.nextInt(7)) {
+                repeat(2 + random.nextInt(3)) {
                     val sample = 3 + random.nextInt(sampleCount - 7)
                     val origin = centres[sample] +
                         normals[sample] * (
                             (random.nextFloat() - 0.5f) * halfWidths[sample] * 1.8f
                         )
-                    val angle = random.nextFloat() * 6.28318f
-                    val direction = Offset(cos(angle), sin(angle))
+                    val fibreAngle = angle + turn * progress * sample / sampleCount +
+                        side * 1.57f + (random.nextFloat() - 0.5f) * 0.55f
+                    val direction = Offset(cos(fibreAngle), sin(fibreAngle))
                     val normal = Offset(-direction.y, direction.x)
                     val flingLength = minSide * (0.035f + random.nextFloat() * 0.19f)
                     val flingEnd = origin + direction * flingLength
@@ -957,7 +903,7 @@ private fun LivingMarkArtwork(
                 }
 
                 // A dense field of thrown paint: varied droplets, splashes and elongated flicks.
-                repeat(34 + random.nextInt(35)) {
+                repeat(6 + random.nextInt(10)) {
                     val sample = 2 + random.nextInt(sampleCount - 3)
                     val origin = centres[sample] +
                         normals[sample] * (

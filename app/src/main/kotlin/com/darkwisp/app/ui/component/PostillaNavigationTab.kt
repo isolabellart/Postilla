@@ -41,6 +41,7 @@ fun PostillaNavigationTab(
     dotIndicator: Boolean = false,
     onClick: () -> Unit,
     circleIndicator: Boolean = false,
+    sharedIndicator: Boolean = false,
     icon: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
@@ -69,7 +70,7 @@ fun PostillaNavigationTab(
     ) {
         Box(
             modifier = if (circleIndicator) Modifier.size(40.dp).background(
-                if (selected) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(
+                if (selected && !sharedIndicator) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(
                     alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha
                 ) else androidx.compose.ui.graphics.Color.Transparent,
                 CircleShape

@@ -1,5 +1,7 @@
 package com.darkwisp.app.ui.screen
 
+import com.darkwisp.app.ui.component.FormaHeaderPigment
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -97,6 +99,7 @@ fun ExistingUserOnboardingScreen(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
+        Box(Modifier.fillMaxSize()) { FormaHeaderPigment() }
         AnimatedContent(
             targetState = currentStep,
             transitionSpec = {
@@ -162,16 +165,9 @@ private fun WelcomeStep(onContinue: () -> Unit) {
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.fillMaxWidth()
         ) {
-            // The app's own mark, matching iOS's WelcomeStep. This used to be
-            // an AsyncImage with a null model, so it only ever rendered the
-            // generic profile placeholder.
-            Icon(
-                painter = painterResource(R.drawable.ic_wisp_logo),
-                contentDescription = stringResource(R.string.onboarding_wisp_logo),
-                tint = Color.Unspecified,
-                modifier = Modifier.size(96.dp)
-            )
-
+            com.darkwisp.app.ui.component.PostillaBrandMark(size = 88.dp)
+            Spacer(Modifier.height(12.dp))
+            com.darkwisp.app.ui.component.PostillaWordmark(fontSize = 36.sp)
             Spacer(Modifier.height(24.dp))
 
             Text(
