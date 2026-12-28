@@ -1,5 +1,7 @@
 package com.darkwisp.app.ui.screen
 
+import com.darkwisp.app.ui.component.FormaHeaderPigment
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -144,6 +146,7 @@ fun LoadingScreen(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
+            FormaHeaderPigment()
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -166,11 +169,7 @@ fun LoadingScreen(
                                 .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
                         )
                     } else {
-                        Box(
-                            modifier = Modifier
-                                .size(80.dp)
-                                .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
-                        )
+                        com.darkwisp.app.ui.component.PostillaBrandMark(size = 80.dp)
                     }
                 }
 

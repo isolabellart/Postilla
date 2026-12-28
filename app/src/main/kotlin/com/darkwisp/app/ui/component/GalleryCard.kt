@@ -537,30 +537,42 @@ fun GalleryCard(
                             } catch (_: Exception) {}
                         }
                     )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.btn_copy_note_id)) },
-                        leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            try {
-                                val relays = eventRepo?.getEventRelays(event.id)?.take(3)?.toList() ?: emptyList()
-                                val neventId = Nip19.neventEncode(
-                                    eventId = event.id.hexToByteArray(),
-                                    relays = relays,
-                                    author = event.pubkey.hexToByteArray()
-                                )
-                                clipboardManager.setText(AnnotatedString(neventId))
-                            } catch (_: Exception) {}
+                    NoteCopyMenu(event.id, menuExpanded) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.btn_copy_note_id)) },
+                            leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                try {
+                                    val relays = eventRepo?.getEventRelays(event.id)?.take(3)?.toList() ?: emptyList()
+                                    val neventId = Nip19.neventEncode(
+                                        eventId = event.id.hexToByteArray(),
+                                        relays = relays,
+                                        author = event.pubkey.hexToByteArray()
+                                    )
+                                    clipboardManager.setText(AnnotatedString(neventId))
+                                } catch (_: Exception) {}
+                            }
+                        )
+                        if (event.content.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.btn_copy_note_text)) },
+                                leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    clipboardManager.setText(AnnotatedString(event.content))
+                                }
+                            )
                         }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.btn_copy_note_json)) },
-                        leadingIcon = { Icon(Icons.Outlined.DataObject, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            clipboardManager.setText(AnnotatedString(event.toJson()))
-                        }
-                    )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.btn_copy_note_json)) },
+                            leadingIcon = { Icon(Icons.Outlined.DataObject, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                clipboardManager.setText(AnnotatedString(event.toJson()))
+                            }
+                        )
+                    }
                 }
             }
         }

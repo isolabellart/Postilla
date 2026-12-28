@@ -1,5 +1,11 @@
 package com.darkwisp.app.ui.screen
 
+import com.darkwisp.app.ui.component.FormaHeaderPigment
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+
 import com.darkwisp.app.ui.component.PostillaBrandMark
 import com.darkwisp.app.ui.component.PostillaWordmark
 
@@ -140,6 +146,7 @@ fun AuthScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxWidth().statusBarsPadding().height(60.dp)) { FormaHeaderPigment() }
         if (onCancel != null) {
             IconButton(
                 onClick = onCancel,
@@ -154,11 +161,15 @@ fun AuthScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(32.dp),
+                .statusBarsPadding().navigationBarsPadding().imePadding()
+                .padding(top = 56.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 28.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            PostillaBrandMark(size = 84.dp)
+            PostillaBrandMark(size = 76.dp)
+            Spacer(Modifier.height(12.dp))
             PostillaWordmark(fontSize = 36.sp)
             Spacer(Modifier.height(4.dp))
             Text(

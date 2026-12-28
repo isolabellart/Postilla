@@ -25,34 +25,49 @@ internal fun sectionTarget(index: Int, count: Int, travel: Float, threshold: Flo
     return (index + if (travel < 0f) 1 else -1).takeIf { it in 0 until count }
 }
 
+internal fun swipeFraction(travel: Float, threshold: Float, available: Boolean): Float =
+    if (available && threshold > 0f) (-travel / threshold).coerceIn(-1f, 1f) else 0f
+
 /** One gesture changes at most one section. No offscreen relay queries or duplicate player. */
 fun Modifier.horizontalSectionSwipe(
     selectedIndex: Int,
     itemCount: Int,
     onSelectionChanged: (Int) -> Unit,
     onHaptic: () -> Unit,
-    thresholdDp: Float = 72f
+    thresholdDp: Float = 72f,
+    onDragProgress: ((Float) -> Unit)? = null
 ): Modifier = composed {
     val changeSection by rememberUpdatedState(onSelectionChanged)
     val haptic by rememberUpdatedState(onHaptic)
+    val updateProgress by rememberUpdatedState(onDragProgress)
     val scope = rememberCoroutineScope()
+    var progress by remember { mutableFloatStateOf(0f) }
     var offset by remember { mutableFloatStateOf(0f) }
     var settling by remember { mutableStateOf<Job?>(null) }
     var expected by remember { mutableStateOf<Int?>(null) }
 
-    fun settle(start: Float) {
+    fun settle(start: Float, fraction: Float = progress) {
         settling?.cancel()
         offset = start
         settling = scope.launch {
-            animate(start, 0f, animationSpec = tween(220, easing = FastOutSlowInEasing)) { value, _ ->
-                offset = value
+            animate(1f, 0f, animationSpec = tween(220, easing = FastOutSlowInEasing)) { value, _ ->
+                offset = start * value
+                progress = fraction * value
+                updateProgress?.invoke(progress)
             }
         }
     }
 
     LaunchedEffect(selectedIndex, itemCount) {
         // Only enter from the opposite edge on a confirmed change by the section owner.
-        if (expected == selectedIndex) settle(-offset) else if (offset != 0f) settle(offset)
+        if (expected == selectedIndex) {
+            val remaining = when {
+                progress > 0f -> progress - 1f
+                progress < 0f -> progress + 1f
+                else -> 0f
+            }
+            settle(-offset, remaining)
+        } else if (offset != 0f || progress != 0f) settle(offset)
         expected = null
     }
 
@@ -86,6 +101,8 @@ fun Modifier.horizontalSectionSwipe(
                     }
                     change.consume()
                     val available = sectionTarget(selectedIndex, itemCount, dx * direction, 0f) != null
+                    progress = swipeFraction(dx * direction, minOf(thresholdDp * density, size.width * 0.28f), available)
+                    updateProgress?.invoke(progress)
                     val extent = size.width * if (available) 0.38f else 0.07f
                     offset = if (extent > 0f) dx / (1f + abs(dx) / extent) else 0f
                 }

@@ -1661,4 +1661,5 @@
     <string name="forma_filter_links">Enlaces</string>
     <string name="relay_status_connecting">Conectando…</string>
     <string name="relay_eose_explanation">EOSE: tiempo de respuesta observado de una solicitud del feed, no RTT de red.</string>
+    <string name="drawer_wishlist_short">Deseos</string>
 </resources>

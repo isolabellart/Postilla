@@ -1036,7 +1036,9 @@ fun WispNavHost(
     androidx.compose.runtime.CompositionLocalProvider(LocalSectionTaps provides sectionTaps) {
     val scrollModifier = if (showBottomBar && autoHide && currentRoute != Routes.FEED && !imeVisible)
         Modifier.nestedScroll(chromeScroll) else Modifier
-    Box(modifier = Modifier.fillMaxSize().padding(bottomSpace).consumeWindowInsets(bottomSpace).then(scrollModifier)) {
+    Box(modifier = Modifier.fillMaxSize()
+            .then(if (currentRoute == Routes.FEED) Modifier else Modifier.padding(bottomSpace))
+            .consumeWindowInsets(bottomSpace).then(scrollModifier)) {
     NavHost(
         navController = navController,
         startDestination = startDestination,
@@ -1155,7 +1157,7 @@ fun WispNavHost(
         }) {
             val storyShareDmViewModel: DmConversationViewModel = viewModel()
             FeedScreen(
-                onPresenceMessage = { pubkey -> navController.navigate("dm/$pubkey") },
+                bottomClearance = chromePadding.calculateBottomPadding(),
                 viewModel = feedViewModel,
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
@@ -4643,7 +4645,7 @@ fun WispNavHost(
             properties = androidx.compose.ui.window.PopupProperties(focusable = true)
         ) {
             com.darkwisp.app.ui.component.WispDrawerContent(
-                modifier = Modifier.widthIn(max = 340.dp).heightIn(max = drawerHeight),
+                modifier = Modifier.widthIn(max = if (density.fontScale > 1.25f) 320.dp else 284.dp).heightIn(max = drawerHeight),
                 profile = drawerProfile, pubkey = bottomProfileKey,
                 appearance = appearance, onToggleTheme = onToggleTheme,
                 accounts = accounts,

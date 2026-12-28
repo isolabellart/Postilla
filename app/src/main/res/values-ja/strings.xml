@@ -1659,4 +1659,5 @@
     <string name="forma_filter_links">リンク</string>
     <string name="relay_status_connecting">接続中…</string>
     <string name="relay_eose_explanation">EOSE：フィード要求の観測応答時間。ネットワークRTTではありません。</string>
+    <string name="drawer_wishlist_short">ほしい物</string>
 </resources>
