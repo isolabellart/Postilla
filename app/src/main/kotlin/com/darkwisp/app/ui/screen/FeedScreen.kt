@@ -1546,6 +1546,7 @@ fun FeedScreen(
                         ?: Result.failure(IllegalStateException("NIP-17 story replies are unavailable"))
                 },
                 onZap = { storyEvent -> zapTargetEvent = storyEvent },
+                zapDialogOpen = zapTargetEvent != null,
                 zapInProgress = zapInProgress,
                 zapAnimatingIds = zapAnimatingIds,
                 onOpenProfile = { pk ->
@@ -1579,6 +1580,9 @@ fun FeedScreen(
                 onDismiss = {
                     viewingStoryAuthorPubkey = null
                     viewingStoryId = null
+                    if (feed.isEmpty() && !isRefreshing && !sectionOnlyFilter &&
+                        viewModel.getUserPubkey() == userPubkey && userPubkey != null
+                    ) viewModel.refreshFeed()
                 },
                 initialStoryId = viewingStoryId,
                 onShareStory = { sharedStory ->

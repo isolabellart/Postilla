@@ -120,6 +120,7 @@ fun StoryViewerDialog(
     onDismiss: () -> Unit,
     initialStoryId: String? = null,
     onShareStory: ((NostrEvent) -> Unit)? = null,
+    zapDialogOpen: Boolean = false,
     zapInProgress: Set<String> = emptySet(),
     zapAnimatingIds: Set<String> = emptySet()
 ) {
@@ -153,7 +154,9 @@ fun StoryViewerDialog(
     var progress by remember(story.id) { mutableFloatStateOf(0f) }
     var revealSensitive by remember(story.id) { mutableStateOf(story.contentWarning == null) }
     var manualMediaApproved by remember(story.id) { mutableStateOf(false) }
-    var replyDraft by remember(currentUserPubkey, story.id) { mutableStateOf("") }
+    var replyDraft by remember(currentUserPubkey, story.id) {
+        mutableStateOf(eventRepo.storyRepo?.draftFor(currentUserPubkey, story.id).orEmpty())
+    }
     var replyComposerFocused by remember(story.id) { mutableStateOf(false) }
     var sendingReply by remember(story.id) { mutableStateOf(false) }
     var replyError by remember(story.id) { mutableStateOf<String?>(null) }
@@ -162,7 +165,7 @@ fun StoryViewerDialog(
     val floatOffset = remember { Animatable(0f) }
     var confirmDelete by remember { mutableStateOf(false) }
     val replyComposerActive = replyComposerFocused || replyDraft.isNotBlank() || sendingReply
-    val playbackPaused = paused || replyComposerActive || confirmDelete || story.id in zapInProgress
+    val playbackPaused = paused || replyComposerActive || confirmDelete || zapDialogOpen || story.id in zapInProgress
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val replyFailedText = stringResource(R.string.story_reply_delivery_unconfirmed)
@@ -652,7 +655,10 @@ fun StoryViewerDialog(
                                 OutlinedTextField(
                                     value = replyDraft,
                                     onValueChange = {
-                                        if (!NsecPasteGuard.blockIfNsec(replyDraft, it)) replyDraft = it
+                                        if (!NsecPasteGuard.blockIfNsec(replyDraft, it)) {
+                                            replyDraft = it
+                                            eventRepo.storyRepo?.rememberDraft(currentUserPubkey, story.id, it)
+                                        }
                                         replyError = null
                                         replySent = false
                                     },
@@ -699,6 +705,7 @@ fun StoryViewerDialog(
                                                             }
                                                             val failure = result.exceptionOrNull()
                                                             if (failure == null) {
+                                                                eventRepo.storyRepo?.rememberDraft(currentUserPubkey, story.id, "")
                                                                 replyDraft = ""
                                                                 replySent = true
                                                                 focusManager.clearFocus(force = true)

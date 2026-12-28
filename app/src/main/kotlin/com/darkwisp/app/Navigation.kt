@@ -2732,6 +2732,8 @@ fun WispNavHost(
                 }
             } else {
                 val storyReplyDmViewModel: DmConversationViewModel = viewModel()
+                val storyZapIds by feedViewModel.zapInProgress.collectAsState()
+                var directZap by remember(story.id, activeSigner) { mutableStateOf<NostrEvent?>(null) }
                 val directGroup = remember(story) {
                     com.darkwisp.app.repo.StoryAuthorGroup(
                         pubkey = story.author,
@@ -2746,6 +2748,9 @@ fun WispNavHost(
                     currentUserPubkey = feedViewModel.getUserPubkey(),
                     eventRepo = feedViewModel.eventRepo,
                     onMarkSeen = { storyId -> feedViewModel.markStorySeen(storyId) },
+                    onZap = { directZap = it },
+                    zapDialogOpen = directZap != null,
+                    zapInProgress = storyZapIds,
                     onReact = { event, emoji -> feedViewModel.toggleReaction(event, emoji) },
                     onQuickReply = { authorPubkey, storyId, text ->
                         val nevent = Nip19.neventEncode(
@@ -2802,6 +2807,34 @@ fun WispNavHost(
                     onDismiss = { navController.popBackStack() },
                     initialStoryId = story.id
                 )
+                if (directZap != null) {
+                    val directStoryZapRecipient = directZap!!.pubkey
+                    val directStoryUserHasDmRelays = feedViewModel.relayPool.hasDmRelays()
+                    var directStoryRecipientHasDmRelays by remember(directStoryZapRecipient) {
+                        mutableStateOf(feedViewModel.relayListRepo.hasDmRelays(directStoryZapRecipient))
+                    }
+                    if (directStoryUserHasDmRelays && !directStoryRecipientHasDmRelays) {
+                        LaunchedEffect(directStoryZapRecipient) {
+                            directStoryRecipientHasDmRelays = feedViewModel.fetchDmRelaysIfMissing(directStoryZapRecipient)
+                        }
+                    }
+                    ZapDialog(
+                        isWalletConnected = feedViewModel.activeWalletProvider.hasConnection(),
+                        onDismiss = { directZap = null },
+                        onZap = { amountMsats, message, isAnonymous, isPrivate ->
+                            val event = directZap ?: return@ZapDialog
+                            directZap = null
+                            feedViewModel.sendZap(event, amountMsats, message, isAnonymous, isPrivate)
+                        },
+                        onGoToWallet = { navController.navigate(Routes.WALLET) },
+                        zapPrefsRepo = feedViewModel.zapPrefs,
+                        canPrivateZap = feedViewModel.hasLocalKeypair && directStoryUserHasDmRelays && directStoryRecipientHasDmRelays,
+                        recipientPubkey = directZap?.pubkey,
+                        recipientHasLud16 = (directZap?.pubkey)?.let { zapRecipientHasLud16(feedViewModel, it) } ?: true,
+                        fetchPaymentTargets = feedViewModel::fetchPaymentTargets,
+                        profileLookup = { feedViewModel.profileRepo.get(it) }
+                    )
+                }
             }
         }
 

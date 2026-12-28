@@ -402,9 +402,24 @@ class StoryRepository(
 
     private val storyGeneration = java.util.concurrent.atomic.AtomicLong()
 
+    // Account-local, memory only. No DM drafts in saved state.
+    private val drafts = LinkedHashMap<String, String>()
+
+    @Synchronized fun draftFor(owner: String?, id: String): String =
+        if (owner != null && owner == currentUserPubkey) drafts[id].orEmpty() else ""
+
+    @Synchronized fun rememberDraft(owner: String?, id: String, text: String) {
+        if (owner == null || owner != currentUserPubkey) return
+        if (text.isEmpty()) drafts.remove(id) else drafts[id] = text
+        if (drafts.size > 32) drafts.remove(drafts.keys.first())
+    }
+
     fun reload(newPubkey: String?) {
-        storyGeneration.incrementAndGet()
-        currentUserPubkey = newPubkey
+        synchronized(this) {
+            drafts.clear()
+            storyGeneration.incrementAndGet()
+            currentUserPubkey = newPubkey
+        }
         storiesById.clear()
         synchronized(seenIds) { seenIds.clear() }
         synchronized(cleanupRecords) { cleanupRecords.clear() }

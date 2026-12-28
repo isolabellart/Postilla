@@ -313,6 +313,9 @@ fun UserProfileScreen(
                     ?: Result.failure(IllegalStateException("NIP-17 story replies are unavailable"))
             },
             onZap = { storyEvent -> zapTargetEvent = storyEvent },
+            zapInProgress = zapInProgressIds,
+            zapAnimatingIds = zapAnimatingIds,
+            zapDialogOpen = zapTargetEvent != null,
             onOpenProfile = { pk ->
                 showAuthorStoryViewer = false
                 if (pk != profilePubkey) onNavigateToProfile?.invoke(pk)

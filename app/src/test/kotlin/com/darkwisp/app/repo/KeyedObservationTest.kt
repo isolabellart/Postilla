@@ -37,6 +37,21 @@ class KeyedObservationTest {
         assertEquals(0, obs.collectorCount())
     }
 
+    @Test
+    fun profileTeardownDetachesAllChannelsBeforeCallingTheirFinallyBlocks() = runBlocking {
+        val obs = KeyedObservation<String, Int>(lock) { 1 }
+        val counts = mutableListOf<Int>()
+        val jobs = List(8) {
+            launch(Dispatchers.Unconfined) {
+                try { obs.observe("same-profile").collect {} }
+                finally { counts.add(obs.collectorCount()) }
+            }
+        }
+        obs.close()
+        jobs.forEach { it.join() }
+        assertEquals(List(8) { 0 }, counts)
+    }
+
     private suspend fun awaitCollector(obs: KeyedObservation<String, Int>, key: String) {
         withTimeout(2_000) { while (!obs.hasCollectors(key)) delay(10) }
     }
