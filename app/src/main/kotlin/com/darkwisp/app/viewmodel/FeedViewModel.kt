@@ -328,7 +328,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
             !interfacePrefs.isStoryViewReceiptsEnabled() ||
             relayListRepo.getDmRelays(authorPubkey) != deliveryRelays) return false
         var sentRelays = emptySet<String>()
-        val outcome = relayPool.publishWithConfirmation(giftWrap.id, timeoutMs = 12_000L) {
+        val outcome = relayPool.publishWithConfirmation(giftWrap.id, timeoutMs = 12_000L, showProgress = false, targets = deliveryRelays.toSet()) {
             val accepted = mutableSetOf<String>()
             deliveryRelays.forEach { url ->
                 relayPool.markDmDeliveryTarget(url)

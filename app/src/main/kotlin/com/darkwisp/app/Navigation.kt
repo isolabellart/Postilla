@@ -852,39 +852,39 @@ fun WispNavHost(
 
     // Crash report dialog — check on launch if a crash log exists.
     // Keep the local copy until at least one relay confirms the NIP-17 gift wrap.
-    var showCrashDialog by remember { mutableStateOf(CrashHandler.hasCrashLog(context)) }
-    var crashReportSending by remember { mutableStateOf(false) }
-    var crashReportSendFailed by remember { mutableStateOf(false) }
-    if (showCrashDialog) {
-        val crashLog = remember { CrashHandler.getCrashLog(context) }
+    var pendingCrash by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        pendingCrash = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { CrashHandler.getCrashLog(context) }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+    }
+    pendingCrash?.let { crashLog ->
+        val reportScope = rememberCoroutineScope()
+        var sending by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
         CrashReportDialog(
             crashLog = crashLog,
-            isSending = crashReportSending,
-            sendError = if (crashReportSendFailed) context.getString(R.string.crash_report_send_failed) else null,
+            isSending = sending,
+            sendError = if (failed) context.getString(R.string.crash_report_send_failed) else null,
             onSend = {
-                if (!crashReportSending) {
-                    crashReportSending = true
-                    crashReportSendFailed = false
-                    kotlinx.coroutines.MainScope().launch {
-                        val confirmed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            CrashHandler.sendCrashDm(authViewModel.keyRepo, feedViewModel.relayPool, crashLog)
-                        }
-                        crashReportSending = false
-                        if (confirmed) {
-                            CrashHandler.clearCrashLog(context)
-                            showCrashDialog = false
-                        } else {
-                            crashReportSendFailed = true
+                if (!sending && !accountSwitching) {
+                    sending = true
+                    failed = false
+                    reportScope.launch {
+                        try {
+                            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                CrashHandler.sendCrashDm(context.applicationContext, authViewModel.keyRepo,
+                                    activeSigner, feedViewModel.relayPool, feedViewModel.dmRepo,
+                                    feedViewModel.relayListRepo, crashLog)
+                            }
+                            if (ok) pendingCrash = null else failed = true
+                        } finally {
+                            sending = false
                         }
                     }
                 }
             },
-            onDismiss = {
-                if (!crashReportSending) {
-                    showCrashDialog = false
-                    CrashHandler.clearCrashLog(context)
-                }
-            }
+            onDismiss = { if (!sending) pendingCrash = null }
         )
     }
 

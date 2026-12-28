@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
@@ -75,6 +76,7 @@ class SocialActionManager(
     private val getSigner: () -> NostrSigner?,
     private val getUserPubkey: () -> String?
 ) {
+    private companion object { val paying = ConcurrentHashMap.newKeySet<String>() }
     private val _zapInProgress = MutableStateFlow<Set<String>>(emptySet())
     val zapInProgress: StateFlow<Set<String>> = _zapInProgress
 
@@ -358,6 +360,14 @@ class SocialActionManager(
         toggleReaction(event, content)
     }
 
+    private suspend fun publishStoryAction(action: NostrEvent, author: String) {
+        val message = ClientMessage.event(action)
+        val result = relayPool.publishWithConfirmation(action.id, timeoutMs = 12_000L) {
+            if (getUserPubkey() != action.pubkey) 0 else outboxRouter.publishToInbox(message, author)
+        }
+        check(result.confirmed && getUserPubkey() == action.pubkey)
+    }
+
     fun toggleReaction(event: NostrEvent, emoji: String) {
         val s = getSigner() ?: return
         val myPubkey = s.pubkeyHex
@@ -418,7 +428,9 @@ class SocialActionManager(
                     if (Nip99.isMarketplaceKind(event.kind)) {
                         publishMarketplaceReaction(deletionEvent, event.pubkey)
                     } else {
-                        outboxRouter.publishToInbox(ClientMessage.event(deletionEvent), event.pubkey)
+                        if (com.darkwisp.app.nostr.Stories.isStoryEvent(event)) {
+                        publishStoryAction(deletionEvent, event.pubkey)
+                    } else outboxRouter.publishToInbox(ClientMessage.event(deletionEvent), event.pubkey)
                     }
                     // Persist local tombstones too, including duplicate IDs whose
                     // detailed reaction record may already have left the bounded cache.
@@ -480,17 +492,19 @@ class SocialActionManager(
                         throw error
                     }
                 } else {
-                    outboxRouter.publishToInbox(ClientMessage.event(reactionEvent), event.pubkey)
+                    if (com.darkwisp.app.nostr.Stories.isStoryEvent(event)) {
+                        publishStoryAction(reactionEvent, event.pubkey)
+                    } else outboxRouter.publishToInbox(ClientMessage.event(reactionEvent), event.pubkey)
                     eventRepo.addEvent(reactionEvent)
                 }
                 _reactionSent.tryEmit(Unit)
                 customEmojiRepo.recordEmojiUsage(emoji)
             } catch (error: Exception) {
-                android.util.Log.w(
-                    "SocialActionManager",
-                    "Reaction toggle failed for target=${actionTarget.take(24)}",
-                    error
-                )
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (com.darkwisp.app.nostr.Stories.isStoryEvent(event) && getUserPubkey() == myPubkey) {
+                    _zapError.tryEmit(ZapSender.storyActionError())
+                }
+                android.util.Log.w("SocialActionManager", "Reaction was not confirmed")
             } finally {
                 reactionActionsInProgress.remove(actionKey)
             }
@@ -570,8 +584,12 @@ class SocialActionManager(
         if (wallet.hasConnection() && !wallet.isConnected.value) {
             wallet.connect()
         }
+        val sender = getUserPubkey() ?: return
+        val action = "$sender/${event.id}"
+        if (!paying.add(action)) return
+        _zapInProgress.update { it + event.id }
         scope.launch {
-            _zapInProgress.value = _zapInProgress.value + event.id
+            if (sender != getUserPubkey()) return@launch
             // Open receipt subscription BEFORE paying so we catch the 9735
             // even if the LNURL provider publishes it before NWC confirms
             val receiptSubId = if (eventATag != null) {
@@ -628,9 +646,10 @@ class SocialActionManager(
                 isPrivate = isPrivate,
                 extraTags = zapExtraTags,
                 extraRelayHints = extraRelayHints,
-                eventCreatedAt = event.created_at
+                eventCreatedAt = event.created_at,
+                story = com.darkwisp.app.nostr.Stories.isStoryEvent(event)
             )
-            _zapInProgress.value = _zapInProgress.value - event.id
+            if (sender != getUserPubkey()) return@launch
             result.fold(
                 onSuccess = {
                     // Wallet feedback is separate from the totals, which require a verified receipt.
@@ -642,7 +661,7 @@ class SocialActionManager(
                         // Do not emit success, animate, or count it optimistically. Keep the
                         // receipt subscription open so a late NIP-57 receipt can still arrive.
                         _zapError.tryEmit(
-                            "Payment status uncertain. Check your wallet before trying again; do not send another zap yet."
+                            ZapSender.uncertainMessage()
                         )
                     } else {
                         _zapError.tryEmit(e.message ?: "Zap failed")
@@ -652,6 +671,9 @@ class SocialActionManager(
                     }
                 }
             )
+        }.invokeOnCompletion {
+            paying.remove(action)
+            _zapInProgress.update { it - event.id }
         }
     }
 
@@ -706,7 +728,7 @@ class SocialActionManager(
     private fun isPaymentInFlight(e: Throwable): Boolean {
         // CancellationException means the coroutine/connection was cancelled
         // after the pay request was already dispatched to the wallet.
-        if (e is kotlinx.coroutines.CancellationException) return true
+        if (e is kotlinx.coroutines.CancellationException || e is com.darkwisp.app.repo.UnconfirmedZap) return true
         // Wallet-returned errors (INSUFFICIENT_BALANCE, etc.) are plain Exceptions
         // with the error code in the message — those are real failures.
         return false

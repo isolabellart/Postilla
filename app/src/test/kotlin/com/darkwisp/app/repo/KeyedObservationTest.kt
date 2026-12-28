@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -13,6 +14,28 @@ import org.junit.Test
 
 class KeyedObservationTest {
     private val lock = Any()
+
+    @Test
+    fun inlineCompletionCanUnregisterKeysAndSiblingsDuringTeardown() = runBlocking {
+        val obs = KeyedObservation<String, Int>(lock) { 1 }
+        val jobs = listOf("a", "a", "b", "c").map { key ->
+            launch(Dispatchers.Unconfined) { obs.observe(key).collect {} }
+        }
+        assertEquals(4, obs.collectorCount())
+        obs.close()
+        obs.close()
+        jobs.forEach { assertTrue(it.isCompleted) }
+        assertEquals(0, obs.collectorCount())
+    }
+
+    @Test
+    fun synchronousTakeCanUnregisterDuringPublish() = runBlocking {
+        val obs = KeyedObservation<String, Int>(lock) { 1 }
+        val jobs = List(3) { launch(Dispatchers.Unconfined) { obs.observe("a").take(2).toList() } }
+        obs.publish("a")
+        jobs.forEach { assertTrue(it.isCompleted) }
+        assertEquals(0, obs.collectorCount())
+    }
 
     private suspend fun awaitCollector(obs: KeyedObservation<String, Int>, key: String) {
         withTimeout(2_000) { while (!obs.hasCollectors(key)) delay(10) }

@@ -503,7 +503,7 @@
     <string name="new_notes_hide_forever">Nascondi per sempre</string>
     <string name="broadcast_mining">Mining PoW (%dk)…</string>
     <string name="broadcast_cancel_mining">Annulla mining</string>
-    <string name="broadcast_broadcasting">Broadcasting (%1$d/%2$d)</string>
+    <string name="broadcast_broadcasting">Invio (%1$d/%2$d)</string>
     <string name="broadcast_published">Pubblicato su %d relay</string>
     <string name="broadcast_published_plural">Pubblicato su %d relay</string>
     <string name="settings_media">Media</string>
@@ -1531,7 +1531,7 @@
     <string name="postilla_bookmarks_empty">Nessuna nota salvata</string>
     <string name="postilla_bookmarks_not_loaded">Note non ancora caricate</string>
     <string name="crash_report_title">Postilla si è arrestata</string>
-    <string name="crash_report_disclosure">L’invio trasmette questo registro diagnostico come messaggio privato Nostr cifrato all’account Nostr dello sviluppatore configurato in Postilla. Il messaggio passa attraverso auth1.nostr.com e nos.lol. Il registro contiene data e ora, versione dell’app, produttore e modello del dispositivo, versione Android e stack trace. Chiave destinataria: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0.</string>
+    <string name="crash_report_disclosure">L’invio trasmette questo registro diagnostico come messaggio privato Nostr cifrato all’account Nostr dello sviluppatore configurato in Postilla. Il messaggio passa attraverso i relay dei messaggi privati del destinatario. Il registro contiene data e ora, versione dell’app, produttore e modello del dispositivo, versione Android e stack trace. Chiave destinataria: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0.</string>
     <string name="crash_report_copy">Copia rapporto</string>
     <string name="crash_report_send">Invia rapporto cifrato</string>
     <string name="crash_report_dismiss">Chiudi</string>
@@ -1925,4 +1925,6 @@
     <string name="relay_status_connecting">Connessione…</string>
     <string name="relay_eose_explanation">EOSE: tempo di risposta osservato per una richiesta del feed, non RTT di rete.</string>
     <string name="drawer_wishlist_short">Desideri</string>
+    <string name="zap_check_before_retry">Pagamento non confermato. Controlla il wallet prima di riprovare.</string>
+    <string name="story_reaction_unconfirmed">Nessun relay ha confermato la reazione.</string>
 </resources>

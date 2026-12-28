@@ -459,7 +459,7 @@
     <string name="new_notes_hide_forever">Für immer ausblenden</string>
     <string name="broadcast_mining">Mining PoW (%dk)…</string>
     <string name="broadcast_cancel_mining">Mining abbrechen</string>
-    <string name="broadcast_broadcasting">Broadcasting (%1$d/%2$d)</string>
+    <string name="broadcast_broadcasting">Senden (%1$d/%2$d)</string>
     <string name="broadcast_published">Veröffentlicht auf %d Relay</string>
     <string name="broadcast_published_plural">Veröffentlicht auf %d Relays</string>
     <string name="settings_media">Medien</string>
@@ -1501,7 +1501,7 @@
     <string name="postilla_bookmarks_empty">Keine gespeicherten Notizen</string>
     <string name="postilla_bookmarks_not_loaded">Notizen noch nicht geladen</string>
     <string name="crash_report_title">Postilla ist abgestürzt</string>
-    <string name="crash_report_disclosure">Beim Senden wird dieses Diagnoseprotokoll als verschlüsselte private Nostr-Nachricht an das in Postilla hinterlegte Nostr-Konto des Entwicklers gesendet. Die Nachricht wird über auth1.nostr.com und nos.lol weitergeleitet. Das Protokoll enthält Datum und Uhrzeit, App-Version, Gerätehersteller und -modell, Android-Version und Stacktrace. Empfängerschlüssel: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0.</string>
+    <string name="crash_report_disclosure">Beim Senden wird dieses Diagnoseprotokoll als verschlüsselte private Nostr-Nachricht an das in Postilla hinterlegte Nostr-Konto des Entwicklers gesendet. Die Nachricht wird über die DM-Relays des Empfängers weitergeleitet. Das Protokoll enthält Datum und Uhrzeit, App-Version, Gerätehersteller und -modell, Android-Version und Stacktrace. Empfängerschlüssel: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0.</string>
     <string name="crash_report_copy">Bericht kopieren</string>
     <string name="crash_report_send">Verschlüsselten Bericht senden</string>
     <string name="crash_report_dismiss">Schließen</string>
@@ -1661,4 +1661,6 @@
     <string name="relay_status_connecting">Verbindung wird aufgebaut…</string>
     <string name="relay_eose_explanation">EOSE: beobachtete Antwortzeit einer Feed-Anfrage, keine Netzwerk-RTT.</string>
     <string name="drawer_wishlist_short">Wunschliste</string>
+    <string name="zap_check_before_retry">Zahlung unbestätigt. Prüfe vor einem neuen Versuch deine Wallet.</string>
+    <string name="story_reaction_unconfirmed">Kein Relay hat die Reaktion bestätigt.</string>
 </resources>

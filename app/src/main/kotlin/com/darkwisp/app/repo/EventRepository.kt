@@ -1969,6 +1969,11 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
         return true
     }
 
+    internal fun articleReplyAuthors(eventId: String): List<String> =
+        rootReplyIds[eventId].orEmpty().mapNotNull { eventCache[it] }
+            .filter { !isPrivate(it.id) && isEventVisibleToUser(it) }
+            .map { it.pubkey }.distinct()
+
     fun getReplyCount(eventId: String): Int =
         maxOf(rootReplyIds[eventId]?.size ?: 0, dittoStats.get(eventId)?.replies ?: 0)
 

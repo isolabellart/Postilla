@@ -459,7 +459,7 @@
     <string name="new_notes_hide_forever">永久隐藏</string>
     <string name="broadcast_mining">正在挖矿 PoW (%dk)…</string>
     <string name="broadcast_cancel_mining">取消挖矿</string>
-    <string name="broadcast_broadcasting">广播中 (%1$d/%2$d)</string>
+    <string name="broadcast_broadcasting">发送中 (%1$d/%2$d)</string>
     <string name="broadcast_published">已发布到 %d 个中继</string>
     <string name="broadcast_published_plural">已发布到 %d 个中继</string>
     <string name="settings_media">媒体</string>
@@ -1448,7 +1448,7 @@
     <string name="postilla_not_available">不可用</string>
     <string name="postilla_video_open_failed">无法打开视频。</string>
     <string name="crash_report_title">Postilla 已崩溃</string>
-    <string name="crash_report_disclosure">发送时，此诊断日志会作为加密的 Nostr 私信发送到 Postilla 中配置的开发者 Nostr 账户。消息会通过 auth1.nostr.com 和 nos.lol 中继。日志包含日期和时间、应用版本、设备制造商和型号、Android 版本以及堆栈跟踪。接收方公钥：f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0。</string>
+    <string name="crash_report_disclosure">发送时，此诊断日志会作为加密的 Nostr 私信发送到 Postilla 中配置的开发者 Nostr 账户。消息会通过 接收方的私信中继 中继。日志包含日期和时间、应用版本、设备制造商和型号、Android 版本以及堆栈跟踪。接收方公钥：f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0。</string>
     <string name="crash_report_copy">复制报告</string>
     <string name="crash_report_send">发送加密报告</string>
     <string name="crash_report_dismiss">关闭</string>
@@ -1608,4 +1608,6 @@
     <string name="relay_status_connecting">连接中…</string>
     <string name="relay_eose_explanation">EOSE：观察到的动态请求响应时间，并非网络 RTT。</string>
     <string name="drawer_wishlist_short">心愿单</string>
+    <string name="zap_check_before_retry">付款尚未确认。请在重试前检查钱包。</string>
+    <string name="story_reaction_unconfirmed">没有中继确认该回应。</string>
 </resources>

@@ -127,10 +127,12 @@ fun ArticleComposerScreen(
         }
     }
 
+    var targetImage by remember { mutableStateOf<String?>(null) }
     val coverPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) viewModel.uploadCover(uri, context.contentResolver, signer)
+        if (uri != null) viewModel.uploadCover(uri, context.contentResolver, signer, targetImage)
+        targetImage = null
     }
     val videoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -223,8 +225,12 @@ fun ArticleComposerScreen(
                             contentDescription = stringResource(R.string.article_cover),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = !uploadingCover && !publishing) {
+                                    targetImage = null
+                                    coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }
                         )
-                        IconButton(onClick = viewModel::removeCover, modifier = Modifier.align(Alignment.TopEnd)) {
+                        IconButton(enabled = !uploadingCover && !publishing, onClick = viewModel::removeCover, modifier = Modifier.align(Alignment.TopEnd)) {
                             Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.article_remove_cover))
                         }
                     }
@@ -350,7 +356,12 @@ fun ArticleComposerScreen(
                     )
                 }
                 if (summary.isNotBlank()) Text(summary, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                ArticleMarkdownPreview(markdown = body, modifier = Modifier.fillMaxWidth(), mediaMetadata = mediaMetadata)
+                ArticleMarkdownPreview(markdown = body, modifier = Modifier.fillMaxWidth(),
+                    mediaMetadata = mediaMetadata,
+                    onReplaceImage = if (uploadingCover || publishing || uploadingVideo) null else { url ->
+                        targetImage = url
+                        coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    })
                 if (hashtags.isNotBlank()) {
                     Text(hashtags.split(',', ' ').filter { it.isNotBlank() }.joinToString(" ") {
                         if (it.startsWith("#")) it else "#$it"

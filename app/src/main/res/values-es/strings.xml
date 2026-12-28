@@ -459,7 +459,7 @@
     <string name="new_notes_hide_forever">Ocultar para siempre</string>
     <string name="broadcast_mining">Minería PoW (%dk)…</string>
     <string name="broadcast_cancel_mining">Cancelar minería</string>
-    <string name="broadcast_broadcasting">Broadcasting (%1$d/%2$d)</string>
+    <string name="broadcast_broadcasting">Enviando (%1$d/%2$d)</string>
     <string name="broadcast_published">Publicado en %d relay</string>
     <string name="broadcast_published_plural">Publicado en %d relays</string>
     <string name="settings_media">Medios</string>
@@ -1502,7 +1502,7 @@
     <string name="postilla_bookmarks_empty">No hay notas guardadas</string>
     <string name="postilla_bookmarks_not_loaded">Las notas aún no se han cargado</string>
     <string name="crash_report_title">Postilla se ha cerrado inesperadamente</string>
-    <string name="crash_report_disclosure">Al enviarlo, este registro de diagnóstico se comparte como mensaje privado de Nostr cifrado con la cuenta de Nostr del desarrollador configurada en Postilla. Se transmite a través de auth1.nostr.com y nos.lol. El registro incluye fecha y hora, versión de la aplicación, fabricante y modelo del dispositivo, versión de Android y traza de la pila. Clave destinataria: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0.</string>
+    <string name="crash_report_disclosure">Al enviarlo, este registro de diagnóstico se comparte como mensaje privado de Nostr cifrado con la cuenta de Nostr del desarrollador configurada en Postilla. Se transmite a través de los relés de mensajes privados del destinatario. El registro incluye fecha y hora, versión de la aplicación, fabricante y modelo del dispositivo, versión de Android y traza de la pila. Clave destinataria: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0.</string>
     <string name="crash_report_copy">Copiar informe</string>
     <string name="crash_report_send">Enviar informe cifrado</string>
     <string name="crash_report_dismiss">Cerrar</string>
@@ -1662,4 +1662,6 @@
     <string name="relay_status_connecting">Conectando…</string>
     <string name="relay_eose_explanation">EOSE: tiempo de respuesta observado de una solicitud del feed, no RTT de red.</string>
     <string name="drawer_wishlist_short">Deseos</string>
+    <string name="zap_check_before_retry">Pago sin confirmar. Comprueba tu monedero antes de volver a intentarlo.</string>
+    <string name="story_reaction_unconfirmed">Ningún relé confirmó la reacción.</string>
 </resources>

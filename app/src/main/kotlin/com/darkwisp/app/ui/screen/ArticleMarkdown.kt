@@ -40,6 +40,7 @@ import com.darkwisp.app.ui.component.MediaMeta
 import com.darkwisp.app.ui.component.InlineVideoPlayerWithFullscreen
 import com.darkwisp.app.ui.component.FullScreenVideoState
 import coil3.compose.AsyncImage
+import androidx.compose.foundation.clickable
 
 internal enum class ArticleMarkdownFormat {
     HEADING_1, HEADING_2, HEADING_3, HEADING_4, HEADING_5, HEADING_6,
@@ -501,6 +502,7 @@ internal fun ArticleMarkdownPreview(
     modifier: Modifier = Modifier,
     mediaMetadata: Map<String, MediaMeta> = emptyMap(),
     quoteDepth: Int = 0,
+    onReplaceImage: ((String) -> Unit)? = null,
     quoteParagraph: (@Composable (String) -> Unit)? = null,
     onHashtagClick: ((String) -> Unit)? = null
 ) {
@@ -529,7 +531,12 @@ internal fun ArticleMarkdownPreview(
                 is ArticleMarkdownBlock.ListItem -> ArticleMarkdownListItem(block, onHashtagClick)
                 is ArticleMarkdownBlock.TaskItem -> ArticleMarkdownTaskItem(block, onHashtagClick)
                 is ArticleMarkdownBlock.Table -> ArticleMarkdownTable(block, onHashtagClick)
-                is ArticleMarkdownBlock.Image -> AsyncImage(model = block.url, contentDescription = block.alt, contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth())
+                is ArticleMarkdownBlock.Image -> AsyncImage(
+                    model = block.url, contentDescription = block.alt, contentScale = ContentScale.FillWidth,
+                    modifier = Modifier.fillMaxWidth().then(
+                        if (onReplaceImage != null) Modifier.clickable { onReplaceImage(block.url) } else Modifier
+                    )
+                )
                 is ArticleMarkdownBlock.Video -> InlineVideoPlayerWithFullscreen(
                     meta = block.meta,
                     onFullScreen = { positionMs -> FullScreenVideoState.enter(block.meta.url, positionMs) }

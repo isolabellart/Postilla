@@ -636,7 +636,7 @@ fun ArticleScreen(
                             val articleEvent = article!!
                             val likeCount = remember(reactionVersion, articleEvent.id) { eventRepo.getReactionCount(articleEvent.id) }
                             // Use comment list size for consistency with the comments section below
-                            val replyCount = comments.size
+                            val replyCount = maxOf(comments.size, eventRepo.getReplyCount(articleEvent.id))
                             val zapSats = remember(zapVersion, articleEvent.id) { eventRepo.getZapSats(articleEvent.id) }
                             val userEmojis = remember(reactionVersion, articleEvent.id, userPubkey) {
                                 userPubkey?.let { eventRepo.getUserReactionEmojis(articleEvent.id, it) } ?: emptySet()
@@ -647,32 +647,34 @@ fun ArticleScreen(
                             val eventReactionEmojiUrls = remember(reactionVersion, articleEvent.id) { eventRepo.getReactionEmojiUrls(articleEvent.id) }
 
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                            ActionBar(
-                                onReply = { onReply(articleEvent) },
-                                onReact = { emoji -> onReact(articleEvent, emoji) },
-                                userReactionEmojis = userEmojis,
-                                onRepost = { onRepost(articleEvent) },
-                                onQuote = { onQuote(articleEvent) },
-                                onShareAsStory = if (eventRepo.canOfferStory(articleEvent)) {
-                                    { onShareAsStory(articleEvent) }
-                                } else null,
-                                hasUserReposted = hasUserReposted,
-                                onZap = { onZap(articleEvent) },
-                                hasUserZapped = hasUserZapped,
-                                onAddToList = { onAddToList(articleEvent.id) },
-                                isInList = articleEvent.id in listedIds,
-                                likeCount = likeCount,
-                                repostCount = repostCount,
-                                replyCount = replyCount,
-                                zapSats = zapSats,
-                                isZapAnimating = articleEvent.id in zapAnimatingIds,
-                                isZapInProgress = articleEvent.id in zapInProgressIds,
-                                reactionEmojiUrls = eventReactionEmojiUrls,
-                                resolvedEmojis = resolvedEmojis,
-                                unicodeEmojis = unicodeEmojis,
-                                onOpenEmojiLibrary = onOpenEmojiLibrary,
-                                modifier = Modifier.padding(horizontal = 8.dp)
-                            )
+                            com.darkwisp.app.ui.component.ArticleInteractions(articleEvent.id, eventRepo, onProfileClick) {
+                                ActionBar(
+                                    onReply = { onReply(articleEvent) },
+                                    onReact = { emoji -> onReact(articleEvent, emoji) },
+                                    userReactionEmojis = userEmojis,
+                                    onRepost = { onRepost(articleEvent) },
+                                    onQuote = { onQuote(articleEvent) },
+                                    onShareAsStory = if (eventRepo.canOfferStory(articleEvent)) {
+                                        { onShareAsStory(articleEvent) }
+                                    } else null,
+                                    hasUserReposted = hasUserReposted,
+                                    onZap = { onZap(articleEvent) },
+                                    hasUserZapped = hasUserZapped,
+                                    onAddToList = { onAddToList(articleEvent.id) },
+                                    isInList = articleEvent.id in listedIds,
+                                    likeCount = likeCount,
+                                    repostCount = repostCount,
+                                    replyCount = replyCount,
+                                    zapSats = zapSats,
+                                    isZapAnimating = articleEvent.id in zapAnimatingIds,
+                                    isZapInProgress = articleEvent.id in zapInProgressIds,
+                                    reactionEmojiUrls = eventReactionEmojiUrls,
+                                    resolvedEmojis = resolvedEmojis,
+                                    unicodeEmojis = unicodeEmojis,
+                                    onOpenEmojiLibrary = onOpenEmojiLibrary,
+                                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                                )
+                            }
                         }
                     }
 

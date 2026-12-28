@@ -1300,10 +1300,16 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
         message: String
     ): Set<String> {
         if (deliveryRelays.isEmpty() || !isCurrent(session)) return emptySet()
-        var sentRelayUrls = emptySet<String>()
-        val outcome = relayPool.publishWithConfirmation(eventId, timeoutMs = 12_000L) {
-            sentRelayUrls = sendToDeliveryRelays(session, recipient, relayPool, deliveryRelays, message)
-            sentRelayUrls.size
+        val sentRelayUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        fun permitted(): Boolean {
+            val directory = relayListRepo
+            val urls = if (directory != null) directory.getDmRelays(recipient)
+                else dmRepo?.getCachedDmRelays(recipient)
+            return isCurrent(session) && urls == deliveryRelays
+        }
+        val outcome = relayPool.publishToInboxWithAuth(eventId, deliveryRelays, 12_000L, ::permitted) { url ->
+            relayPool.sendToRelayOrEphemeral(url, message, skipBadCheck = true, write = true)
+                .also { if (it) sentRelayUrls.add(url) }
         }
         if (!outcome.confirmed) {
             Log.w(

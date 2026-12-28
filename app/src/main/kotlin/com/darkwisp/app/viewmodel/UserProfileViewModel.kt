@@ -310,6 +310,14 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
                     when (event.kind) {
                         7 -> eventRepo.addEvent(event)
                         1, Nip22.KIND_COMMENT -> {
+                            val coordinate = Nip22.longFormRootCoordinate(event)
+                            if (coordinate != null) {
+                                _rootNotes.value.firstOrNull { it.kind == 30023 &&
+                                    Nip22.addressableRootTag(it) == coordinate }?.let { root ->
+                                    eventRepo.cacheEvent(event)
+                                    eventRepo.addReplyCount(root.id, event.id)
+                                }
+                            }
                             val parentId = Nip10.getReplyTarget(event)
                             if (parentId != null) eventRepo.addReplyCount(parentId, event.id)
                         }
@@ -553,6 +561,20 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
         val eventIds = (_rootNotes.value.map { it.id } +
             _replies.value.map { it.id }).distinct()
         if (eventIds.isEmpty()) return
+
+        // Query address references separately. Combining #e and #a would require both.
+        _rootNotes.value.filter { it.kind == 30023 }.map { Nip22.addressableRootTag(it) }
+            .distinct().chunked(40).forEachIndexed { index, addresses ->
+                val subId = "user-engage-articles-$index-${targetPubkey.take(12)}"
+                activeEngagementSubIds.add(subId)
+                val msg = ClientMessage.req(subId, listOf(
+                    Filter(kinds = listOf(1, Nip22.KIND_COMMENT, 6, 7, 9735), aTags = addresses),
+                    Filter(kinds = listOf(Nip22.KIND_COMMENT), bigATags = addresses)
+                ))
+                (relayPool.getReadRelayUrls() + topRelayUrls).distinct().forEach { url ->
+                    relayPool.sendToRelayOrEphemeral(url, msg)
+                }
+            }
 
         // All events belong to targetPubkey — route to their inbox relays
         val router = outboxRouterRef

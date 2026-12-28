@@ -6,6 +6,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HashtagFeedVisibilityTest {
+    @Test fun variantsKeepOriginalUnicodeAndNormalizePrefix() {
+        assertEquals(listOf("sadho", "SADHO", "Sadho"), hashtagVariants(listOf(" #sadho ", "sadho")))
+        assertTrue("caffè" in hashtagVariants(listOf("Caffè")))
+    }
+
+    @Test fun deduplicatesIdsAndSupersededArticles() {
+        val first = event("i", 2, 30023)
+        val latest = event("j", 3, 30023)
+        val note = event("x", 1)
+        assertEquals(listOf(latest, note), filterVisibleHashtagEvents(listOf(note, first, latest, note)) { true })
+    }
+
     private fun event(id: String, createdAt: Long, kind: Int = 1) =
         NostrEvent(id, "author", createdAt, kind, emptyList(), "hashtag post", "")
 

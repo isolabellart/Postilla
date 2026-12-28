@@ -127,7 +127,7 @@ fun StoryViewerDialog(
         onDismiss()
         return
     }
-    var groupIndex by remember(groups, initialAuthorPubkey) {
+    var groupIndex by remember(groups, currentUserPubkey, initialAuthorPubkey, initialStoryId) {
         mutableIntStateOf(groups.indexOfFirst { it.pubkey == initialAuthorPubkey }.coerceAtLeast(0))
     }
     val currentGroup = groups.getOrNull(groupIndex) ?: run {
@@ -153,7 +153,7 @@ fun StoryViewerDialog(
     var progress by remember(story.id) { mutableFloatStateOf(0f) }
     var revealSensitive by remember(story.id) { mutableStateOf(story.contentWarning == null) }
     var manualMediaApproved by remember(story.id) { mutableStateOf(false) }
-    var replyDraft by remember(story.id) { mutableStateOf("") }
+    var replyDraft by remember(currentUserPubkey, story.id) { mutableStateOf("") }
     var replyComposerFocused by remember(story.id) { mutableStateOf(false) }
     var sendingReply by remember(story.id) { mutableStateOf(false) }
     var replyError by remember(story.id) { mutableStateOf<String?>(null) }
@@ -162,7 +162,7 @@ fun StoryViewerDialog(
     val floatOffset = remember { Animatable(0f) }
     var confirmDelete by remember { mutableStateOf(false) }
     val replyComposerActive = replyComposerFocused || replyDraft.isNotBlank() || sendingReply
-    val playbackPaused = paused || replyComposerActive || confirmDelete
+    val playbackPaused = paused || replyComposerActive || confirmDelete || story.id in zapInProgress
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val replyFailedText = stringResource(R.string.story_reply_delivery_unconfirmed)
@@ -685,27 +685,30 @@ fun StoryViewerDialog(
                                             IconButton(onClick = {
                                                 val msg = replyDraft.trim()
                                                 if (msg.isNotEmpty() && !sendingReply) {
+                                                    sendingReply = true
                                                     scope.launch {
-                                                        sendingReply = true
-                                                        replyError = null
-                                                        replySent = false
-                                                        val result = try {
-                                                            onQuickReply(currentGroup.pubkey, story.id, msg)
-                                                        } catch (error: kotlinx.coroutines.CancellationException) {
-                                                            throw error
-                                                        } catch (error: Exception) {
-                                                            Result.failure(error)
+                                                        try {
+                                                            replyError = null
+                                                            replySent = false
+                                                            val result = try {
+                                                                onQuickReply(currentGroup.pubkey, story.id, msg)
+                                                            } catch (error: kotlinx.coroutines.CancellationException) {
+                                                                throw error
+                                                            } catch (error: Exception) {
+                                                                Result.failure(error)
+                                                            }
+                                                            val failure = result.exceptionOrNull()
+                                                            if (failure == null) {
+                                                                replyDraft = ""
+                                                                replySent = true
+                                                                focusManager.clearFocus(force = true)
+                                                                keyboardController?.hide()
+                                                            } else {
+                                                                replyError = failure.message?.takeIf { it.isNotBlank() } ?: replyFailedText
+                                                            }
+                                                        } finally {
+                                                            sendingReply = false
                                                         }
-                                                        val failure = result.exceptionOrNull()
-                                                        if (failure == null) {
-                                                            replyDraft = ""
-                                                            replySent = true
-                                                            focusManager.clearFocus(force = true)
-                                                            keyboardController?.hide()
-                                                        } else {
-                                                            replyError = failure.message?.takeIf { it.isNotBlank() } ?: replyFailedText
-                                                        }
-                                                        sendingReply = false
                                                     }
                                                 }
                                             }, enabled = !sendingReply) {

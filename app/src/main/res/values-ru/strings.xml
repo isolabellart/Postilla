@@ -436,7 +436,7 @@
     <string name="new_notes_hide_forever">Скрыть навсегда</string>
     <string name="broadcast_mining">Майнинг PoW (%dk)…</string>
     <string name="broadcast_cancel_mining">Отменить майнинг</string>
-    <string name="broadcast_broadcasting">Трансляция (%1$d/%2$d)</string>
+    <string name="broadcast_broadcasting">Отправка (%1$d/%2$d)</string>
     <string name="broadcast_published">Опубликовано на %d рилэе</string>
     <string name="broadcast_published_plural">Опубликовано на %d рилэях</string>
     <string name="settings_media">Медиа</string>
@@ -1408,7 +1408,7 @@
     <string name="postilla_not_available">Недоступно</string>
     <string name="postilla_video_open_failed">Не удалось открыть видео.</string>
     <string name="crash_report_title">Postilla завершила работу с ошибкой</string>
-    <string name="crash_report_disclosure">При отправке этот журнал диагностики передаётся как зашифрованное личное сообщение Nostr на учётную запись Nostr разработчика, указанную в Postilla. Сообщение проходит через auth1.nostr.com и nos.lol. Журнал содержит дату и время, версию приложения, производителя и модель устройства, версию Android и трассировку стека. Ключ получателя: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0.</string>
+    <string name="crash_report_disclosure">При отправке этот журнал диагностики передаётся как зашифрованное личное сообщение Nostr на учётную запись Nostr разработчика, указанную в Postilla. Сообщение проходит через ретрансляторы личных сообщений получателя. Журнал содержит дату и время, версию приложения, производителя и модель устройства, версию Android и трассировку стека. Ключ получателя: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0.</string>
     <string name="crash_report_copy">Копировать отчёт</string>
     <string name="crash_report_send">Отправить зашифрованный отчёт</string>
     <string name="crash_report_dismiss">Закрыть</string>
@@ -1568,4 +1568,6 @@
     <string name="relay_status_connecting">Подключение…</string>
     <string name="relay_eose_explanation">EOSE: наблюдаемое время ответа на запрос ленты, не RTT сети.</string>
     <string name="drawer_wishlist_short">Желания</string>
+    <string name="zap_check_before_retry">Платёж не подтверждён. Проверьте кошелёк перед повторной попыткой.</string>
+    <string name="story_reaction_unconfirmed">Ни один ретранслятор не подтвердил реакцию.</string>
 </resources>

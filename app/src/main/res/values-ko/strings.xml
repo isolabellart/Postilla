@@ -459,7 +459,7 @@
     <string name="new_notes_hide_forever">영구 숨기기</string>
     <string name="broadcast_mining">PoW 채굴 중 (%dk)…</string>
     <string name="broadcast_cancel_mining">채굴 취소</string>
-    <string name="broadcast_broadcasting">브로드캐스트 중 (%1$d/%2$d)</string>
+    <string name="broadcast_broadcasting">전송 중 (%1$d/%2$d)</string>
     <string name="broadcast_published">%d개 릴레이에 게시됨</string>
     <string name="broadcast_published_plural">%d개 릴레이에 게시됨</string>
     <string name="settings_media">미디어</string>
@@ -1430,7 +1430,7 @@
     <string name="postilla_not_available">사용할 수 없음</string>
     <string name="postilla_video_open_failed">동영상을 열 수 없습니다.</string>
     <string name="crash_report_title">Postilla가 비정상 종료되었습니다</string>
-    <string name="crash_report_disclosure">전송하면 이 진단 로그가 Postilla에 설정된 개발자의 Nostr 계정으로 암호화된 Nostr 비공개 메시지로 전송됩니다. 메시지는 auth1.nostr.com 및 nos.lol을 통해 전달됩니다. 로그에는 날짜와 시간, 앱 버전, 기기 제조업체 및 모델, Android 버전, 스택 추적이 포함됩니다. 수신자 공개 키: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0.</string>
+    <string name="crash_report_disclosure">전송하면 이 진단 로그가 Postilla에 설정된 개발자의 Nostr 계정으로 암호화된 Nostr 비공개 메시지로 전송됩니다. 메시지는 수신자의 DM 릴레이를 통해 전달됩니다. 로그에는 날짜와 시간, 앱 버전, 기기 제조업체 및 모델, Android 버전, 스택 추적이 포함됩니다. 수신자 공개 키: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0.</string>
     <string name="crash_report_copy">보고서 복사</string>
     <string name="crash_report_send">암호화된 보고서 보내기</string>
     <string name="crash_report_dismiss">닫기</string>
@@ -1590,4 +1590,6 @@
     <string name="relay_status_connecting">연결 중…</string>
     <string name="relay_eose_explanation">EOSE: 피드 요청의 관측 응답 시간이며 네트워크 RTT가 아닙니다.</string>
     <string name="drawer_wishlist_short">위시리스트</string>
+    <string name="zap_check_before_retry">결제가 확인되지 않았습니다. 재시도 전에 지갑을 확인하세요.</string>
+    <string name="story_reaction_unconfirmed">반응을 확인한 릴레이가 없습니다.</string>
 </resources>

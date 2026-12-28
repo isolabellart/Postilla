@@ -39,7 +39,7 @@ internal class KeyedObservation<K, V>(
     fun publish(key: K) = synchronized(lock) {
         collectors[key]?.let { channels ->
             val value = snapshot(key)
-            channels.forEach { it.trySend(value) }
+            channels.toList().forEach { it.trySend(value) }
         }
         Unit
     }
@@ -48,10 +48,14 @@ internal class KeyedObservation<K, V>(
         collectors.keys.toList().forEach(::publish)
     }
 
-    fun close() = synchronized(lock) {
-        closed = true
-        collectors.values.forEach { channels -> channels.forEach { it.close() } }
-        collectors.clear()
+    fun close() {
+        // close() can resume a Main.immediate collector inline. Its finally removes
+        // both the channel and its key, even under a reentrant monitor.
+        val detached = synchronized(lock) {
+            closed = true
+            collectors.values.flatten().also { collectors.clear() }
+        }
+        detached.forEach { it.close() }
     }
 
     fun hasCollectors(key: K): Boolean = synchronized(lock) { collectors.containsKey(key) }
