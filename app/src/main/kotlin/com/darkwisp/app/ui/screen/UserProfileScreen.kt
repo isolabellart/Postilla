@@ -313,6 +313,9 @@ fun UserProfileScreen(
                     ?: Result.failure(IllegalStateException("NIP-17 story replies are unavailable"))
             },
             onZap = { storyEvent -> zapTargetEvent = storyEvent },
+            zapInProgress = zapInProgressIds,
+            zapAnimatingIds = zapAnimatingIds,
+            zapDialogOpen = zapTargetEvent != null,
             onOpenProfile = { pk ->
                 showAuthorStoryViewer = false
                 if (pk != profilePubkey) onNavigateToProfile?.invoke(pk)
@@ -983,6 +986,37 @@ fun UserProfileScreen(
                                     onArticleClick = onArticleClick,
                                     onProfileClick = onNavigateToProfile
                                 )
+                                if (eventRepo != null) {
+                                    com.darkwisp.app.ui.component.ArticleInteractions(
+                                        event.id, eventRepo, onNavigateToProfile ?: {}
+                                    ) {
+                                        com.darkwisp.app.ui.component.ActionBar(
+                                            onReply = { onReply(event) },
+                                            onReact = { onReact(event, it) },
+                                            userReactionEmojis = reactionVersion.let {
+                                                userPubkey?.let { eventRepo.getUserReactionEmojis(event.id, it) }.orEmpty()
+                                            },
+                                            onRepost = { handleProfileRepost(event) },
+                                            onQuote = { onQuote(event) },
+                                            onShareAsStory = onShareAsStory?.let { share -> { share(event) } },
+                                            hasUserReposted = eventRepo.hasUserReposted(event.id),
+                                            onZap = { zapTargetEvent = event },
+                                            zapEnabled = userPubkey != event.pubkey,
+                                            hasUserZapped = eventRepo.hasUserZapped(event.id),
+                                            onAddToList = { onAddNoteToList(event.id) },
+                                            isInList = event.id in listedIds,
+                                            likeCount = reactionVersion.let { eventRepo.getReactionCount(event.id) },
+                                            replyCount = replyCountVersion.let { eventRepo.getReplyCount(event.id) },
+                                            repostCount = repostVersion.let { eventRepo.getRepostCount(event.id) },
+                                            zapSats = zapVersion.let { eventRepo.getZapSats(event.id) },
+                                            isZapAnimating = event.id in zapAnimatingIds,
+                                            isZapInProgress = event.id in zapInProgressIds,
+                                            reactionEmojiUrls = eventRepo.getReactionEmojiUrls(event.id),
+                                            resolvedEmojis = resolvedEmojis, unicodeEmojis = unicodeEmojis,
+                                            onOpenEmojiLibrary = onOpenEmojiLibrary, modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
                                 return@items
                             }
                             val likeCount = reactionVersion.let { eventRepo?.getReactionCount(event.id) ?: 0 }
@@ -2410,7 +2444,7 @@ private fun BlockedContentOverlay(onReveal: () -> Unit) {
 }
 
 @Composable
-private fun ProfileArticleCard(
+internal fun ProfileArticleCard(
     event: NostrEvent,
     profile: ProfileData?,
     eventRepo: EventRepository?,

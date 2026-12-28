@@ -1546,6 +1546,7 @@ fun FeedScreen(
                         ?: Result.failure(IllegalStateException("NIP-17 story replies are unavailable"))
                 },
                 onZap = { storyEvent -> zapTargetEvent = storyEvent },
+                zapDialogOpen = zapTargetEvent != null,
                 zapInProgress = zapInProgress,
                 zapAnimatingIds = zapAnimatingIds,
                 onOpenProfile = { pk ->
@@ -1579,6 +1580,9 @@ fun FeedScreen(
                 onDismiss = {
                     viewingStoryAuthorPubkey = null
                     viewingStoryId = null
+                    if (feed.isEmpty() && !isRefreshing && !sectionOnlyFilter &&
+                        viewModel.getUserPubkey() == userPubkey && userPubkey != null
+                    ) viewModel.refreshFeed()
                 },
                 initialStoryId = viewingStoryId,
                 onShareStory = { sharedStory ->
@@ -2133,30 +2137,32 @@ private fun FeedArticleItem(
                 }
             }
             // Action bar
-            com.darkwisp.app.ui.component.ActionBar(
-                onReply = onReply,
-                onReact = onReact,
-                userReactionEmojis = userEmojis,
-                onRepost = onRepost,
-                onQuote = onQuote,
-                onShareAsStory = onShareAsStory,
-                hasUserReposted = hasUserReposted,
-                onZap = onZap,
-                hasUserZapped = hasUserZapped,
-                onAddToList = onAddToList,
-                isInList = isInList,
-                likeCount = likeCount,
-                repostCount = repostCount,
-                replyCount = replyCount,
-                zapSats = zapSats,
-                isZapAnimating = isZapAnimating,
-                isZapInProgress = isZapInProgress,
-                reactionEmojiUrls = eventReactionEmojiUrls,
-                resolvedEmojis = resolvedEmojis,
-                unicodeEmojis = unicodeEmojis,
-                onOpenEmojiLibrary = onOpenEmojiLibrary,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
+            com.darkwisp.app.ui.component.ArticleInteractions(event.id, viewModel.eventRepo, onProfileClick) {
+                com.darkwisp.app.ui.component.ActionBar(
+                    onReply = onReply,
+                    onReact = onReact,
+                    userReactionEmojis = userEmojis,
+                    onRepost = onRepost,
+                    onQuote = onQuote,
+                    onShareAsStory = onShareAsStory,
+                    hasUserReposted = hasUserReposted,
+                    onZap = onZap,
+                    hasUserZapped = hasUserZapped,
+                    onAddToList = onAddToList,
+                    isInList = isInList,
+                    likeCount = likeCount,
+                    repostCount = repostCount,
+                    replyCount = replyCount,
+                    zapSats = zapSats,
+                    isZapAnimating = isZapAnimating,
+                    isZapInProgress = isZapInProgress,
+                    reactionEmojiUrls = eventReactionEmojiUrls,
+                    resolvedEmojis = resolvedEmojis,
+                    unicodeEmojis = unicodeEmojis,
+                    onOpenEmojiLibrary = onOpenEmojiLibrary,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+                )
+            }
         }
     }
 }

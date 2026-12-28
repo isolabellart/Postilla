@@ -15,6 +15,11 @@ import okhttp3.OkHttpClient
 
 
 
+internal class UnconfirmedZap : Exception()
+
+internal fun matchingOutgoingStatus(hash: String, rows: List<WalletTransaction>): TransactionStatus? =
+    rows.singleOrNull { it.type == "outgoing" && it.paymentHash.equals(hash, ignoreCase = true) }?.status
+
 class ZapSender(
     private val keyRepo: KeyRepository,
     private val getWalletProvider: () -> WalletProvider,
@@ -35,9 +40,15 @@ class ZapSender(
         /** In-memory map of payment hash → recipient pubkey for outgoing zaps. */
         private val _zapRecipients = LinkedHashMap<String, String>()
         private var prefs: SharedPreferences? = null
+        private var pendingStories: SharedPreferences? = null
+        private lateinit var resourcesContext: Context
+        fun uncertainMessage(): String = resourcesContext.getString(com.darkwisp.app.R.string.zap_check_before_retry)
+        fun storyActionError(): String = resourcesContext.getString(com.darkwisp.app.R.string.story_reaction_unconfirmed)
 
         /** Call once from Application.onCreate to enable persistence. */
         fun init(context: Context) {
+            resourcesContext = context.applicationContext
+            pendingStories = context.getSharedPreferences("postilla_pending_story_payments", Context.MODE_PRIVATE)
             prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             // Load persisted entries into memory
             synchronized(_zapRecipients) {
@@ -88,7 +99,8 @@ class ZapSender(
         isPrivate: Boolean = false,
         extraTags: List<List<String>> = emptyList(),
         extraRelayHints: List<String> = emptyList(),
-        eventCreatedAt: Long? = null
+        eventCreatedAt: Long? = null,
+        story: Boolean = false
     ): Result<Unit> {
         val owner = keyRepo.getPubkeyHex() ?: return Result.failure(Exception("No signer or keypair available"))
         val epoch = generation()
@@ -98,6 +110,29 @@ class ZapSender(
             getWalletProvider() === wallet && originalSigner === signer
         fun invalid() = Result.failure<Unit>(SecurityException("Lightning invoice does not match the Zap request"))
         if (amountMsats <= 0L) return invalid()
+        // Persist only the payment hash, never the invoice, preimage or keys.
+        // Missing history (e.g. no list_transactions permission) is inconclusive.
+        val pendingKey = if (story && eventId != null) "$owner/$eventId" else null
+        val storage = pendingStories
+        if (pendingKey != null) {
+            if (storage == null) return invalid()
+            val previous = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                storage.getString(pendingKey, null)
+            }
+            if (previous != null) {
+                val status = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                    matchingOutgoingStatus(previous, wallet.listTransactions(limit = 100).getOrNull().orEmpty())
+                }
+                if (!current() || status == null || status == TransactionStatus.PENDING)
+                    return Result.failure(UnconfirmedZap())
+                val cleared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    storage.edit().remove(pendingKey).commit()
+                }
+                if (!cleared) return Result.failure(UnconfirmedZap())
+                // A tap reconciling a settled transfer must never start another payment.
+                if (status == TransactionStatus.COMPLETED) return Result.success(Unit)
+            }
+        }
         // 1. LNURL discovery
         val payInfo = Nip57.resolveLud16(recipientLud16, httpClient())
             ?: return Result.failure(Exception("Could not resolve lightning address"))
@@ -233,7 +268,21 @@ class ZapSender(
         recordZap(bolt11, recipientPubkey)
 
         // 6. Pay via wallet
+        if (pendingKey != null) {
+            val hash = Bolt11.decode(bolt11)?.paymentHash?.takeIf { it.isNotBlank() } ?: return invalid()
+            val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                storage?.edit()?.putString(pendingKey, hash)?.commit() == true
+            }
+            if (!saved || !current()) return invalid()
+        }
         val payResult = wallet.payInvoice(bolt11)
-        return payResult.map { }
+        if (payResult.getOrNull()?.settlement != PaymentSettlement.COMPLETED) {
+            if (pendingKey != null || payResult.isSuccess) return Result.failure(UnconfirmedZap())
+            return payResult.map { }
+        }
+        if (pendingKey != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            storage?.edit()?.remove(pendingKey)?.commit()
+        }
+        return Result.success(Unit)
     }
 }

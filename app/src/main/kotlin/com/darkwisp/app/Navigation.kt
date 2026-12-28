@@ -852,39 +852,39 @@ fun WispNavHost(
 
     // Crash report dialog — check on launch if a crash log exists.
     // Keep the local copy until at least one relay confirms the NIP-17 gift wrap.
-    var showCrashDialog by remember { mutableStateOf(CrashHandler.hasCrashLog(context)) }
-    var crashReportSending by remember { mutableStateOf(false) }
-    var crashReportSendFailed by remember { mutableStateOf(false) }
-    if (showCrashDialog) {
-        val crashLog = remember { CrashHandler.getCrashLog(context) }
+    var pendingCrash by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        pendingCrash = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { CrashHandler.getCrashLog(context) }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+    }
+    pendingCrash?.let { crashLog ->
+        val reportScope = rememberCoroutineScope()
+        var sending by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
         CrashReportDialog(
             crashLog = crashLog,
-            isSending = crashReportSending,
-            sendError = if (crashReportSendFailed) context.getString(R.string.crash_report_send_failed) else null,
+            isSending = sending,
+            sendError = if (failed) context.getString(R.string.crash_report_send_failed) else null,
             onSend = {
-                if (!crashReportSending) {
-                    crashReportSending = true
-                    crashReportSendFailed = false
-                    kotlinx.coroutines.MainScope().launch {
-                        val confirmed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            CrashHandler.sendCrashDm(authViewModel.keyRepo, feedViewModel.relayPool, crashLog)
-                        }
-                        crashReportSending = false
-                        if (confirmed) {
-                            CrashHandler.clearCrashLog(context)
-                            showCrashDialog = false
-                        } else {
-                            crashReportSendFailed = true
+                if (!sending && !accountSwitching) {
+                    sending = true
+                    failed = false
+                    reportScope.launch {
+                        try {
+                            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                CrashHandler.sendCrashDm(context.applicationContext, authViewModel.keyRepo,
+                                    activeSigner, feedViewModel.relayPool, feedViewModel.dmRepo,
+                                    feedViewModel.relayListRepo, crashLog)
+                            }
+                            if (ok) pendingCrash = null else failed = true
+                        } finally {
+                            sending = false
                         }
                     }
                 }
             },
-            onDismiss = {
-                if (!crashReportSending) {
-                    showCrashDialog = false
-                    CrashHandler.clearCrashLog(context)
-                }
-            }
+            onDismiss = { if (!sending) pendingCrash = null }
         )
     }
 
@@ -2732,6 +2732,8 @@ fun WispNavHost(
                 }
             } else {
                 val storyReplyDmViewModel: DmConversationViewModel = viewModel()
+                val storyZapIds by feedViewModel.zapInProgress.collectAsState()
+                var directZap by remember(story.id, activeSigner) { mutableStateOf<NostrEvent?>(null) }
                 val directGroup = remember(story) {
                     com.darkwisp.app.repo.StoryAuthorGroup(
                         pubkey = story.author,
@@ -2746,6 +2748,9 @@ fun WispNavHost(
                     currentUserPubkey = feedViewModel.getUserPubkey(),
                     eventRepo = feedViewModel.eventRepo,
                     onMarkSeen = { storyId -> feedViewModel.markStorySeen(storyId) },
+                    onZap = { directZap = it },
+                    zapDialogOpen = directZap != null,
+                    zapInProgress = storyZapIds,
                     onReact = { event, emoji -> feedViewModel.toggleReaction(event, emoji) },
                     onQuickReply = { authorPubkey, storyId, text ->
                         val nevent = Nip19.neventEncode(
@@ -2802,6 +2807,34 @@ fun WispNavHost(
                     onDismiss = { navController.popBackStack() },
                     initialStoryId = story.id
                 )
+                if (directZap != null) {
+                    val directStoryZapRecipient = directZap!!.pubkey
+                    val directStoryUserHasDmRelays = feedViewModel.relayPool.hasDmRelays()
+                    var directStoryRecipientHasDmRelays by remember(directStoryZapRecipient) {
+                        mutableStateOf(feedViewModel.relayListRepo.hasDmRelays(directStoryZapRecipient))
+                    }
+                    if (directStoryUserHasDmRelays && !directStoryRecipientHasDmRelays) {
+                        LaunchedEffect(directStoryZapRecipient) {
+                            directStoryRecipientHasDmRelays = feedViewModel.fetchDmRelaysIfMissing(directStoryZapRecipient)
+                        }
+                    }
+                    ZapDialog(
+                        isWalletConnected = feedViewModel.activeWalletProvider.hasConnection(),
+                        onDismiss = { directZap = null },
+                        onZap = { amountMsats, message, isAnonymous, isPrivate ->
+                            val event = directZap ?: return@ZapDialog
+                            directZap = null
+                            feedViewModel.sendZap(event, amountMsats, message, isAnonymous, isPrivate)
+                        },
+                        onGoToWallet = { navController.navigate(Routes.WALLET) },
+                        zapPrefsRepo = feedViewModel.zapPrefs,
+                        canPrivateZap = feedViewModel.hasLocalKeypair && directStoryUserHasDmRelays && directStoryRecipientHasDmRelays,
+                        recipientPubkey = directZap?.pubkey,
+                        recipientHasLud16 = (directZap?.pubkey)?.let { zapRecipientHasLud16(feedViewModel, it) } ?: true,
+                        fetchPaymentTargets = feedViewModel::fetchPaymentTargets,
+                        profileLookup = { feedViewModel.profileRepo.get(it) }
+                    )
+                }
             }
         }
 

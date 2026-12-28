@@ -459,7 +459,7 @@
     <string name="new_notes_hide_forever">Ocultar para sempre</string>
     <string name="broadcast_mining">Minerando PoW (%dk)…</string>
     <string name="broadcast_cancel_mining">Cancelar mineração</string>
-    <string name="broadcast_broadcasting">Transmitindo (%1$d/%2$d)</string>
+    <string name="broadcast_broadcasting">A enviar (%1$d/%2$d)</string>
     <string name="broadcast_published">Publicado em %d relay</string>
     <string name="broadcast_published_plural">Publicado em %d relays</string>
     <string name="settings_media">Mídia</string>
@@ -1449,7 +1449,7 @@
     <string name="postilla_not_available">Indisponível</string>
     <string name="postilla_video_open_failed">Não foi possível abrir o vídeo.</string>
     <string name="crash_report_title">O Postilla falhou</string>
-    <string name="crash_report_disclosure">Ao enviar, este registo de diagnóstico é partilhado como uma mensagem privada Nostr encriptada com a conta Nostr do programador configurada no Postilla. A mensagem passa por auth1.nostr.com e nos.lol. O registo inclui data e hora, versão da aplicação, fabricante e modelo do dispositivo, versão do Android e stack trace. Chave do destinatário: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0.</string>
+    <string name="crash_report_disclosure">Ao enviar, este registo de diagnóstico é partilhado como uma mensagem privada Nostr encriptada com a conta Nostr do programador configurada no Postilla. A mensagem passa por os relés de mensagens privadas do destinatário. O registo inclui data e hora, versão da aplicação, fabricante e modelo do dispositivo, versão do Android e stack trace. Chave do destinatário: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0.</string>
     <string name="crash_report_copy">Copiar relatório</string>
     <string name="crash_report_send">Enviar relatório encriptado</string>
     <string name="crash_report_dismiss">Fechar</string>
@@ -1609,4 +1609,6 @@
     <string name="relay_status_connecting">A ligar…</string>
     <string name="relay_eose_explanation">EOSE: tempo de resposta observado de um pedido do feed, não RTT de rede.</string>
     <string name="drawer_wishlist_short">Desejos</string>
+    <string name="zap_check_before_retry">Pagamento por confirmar. Verifique a carteira antes de tentar novamente.</string>
+    <string name="story_reaction_unconfirmed">Nenhum relé confirmou a reação.</string>
 </resources>

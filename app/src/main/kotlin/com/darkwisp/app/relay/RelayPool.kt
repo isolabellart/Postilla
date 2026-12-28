@@ -246,6 +246,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     /** Signing lambda for NIP-42 AUTH, guarded by [authLock]. */
     private var authSigner: (suspend (relayUrl: String, challenge: String) -> NostrEvent)? = null
     private val authSessions = mutableMapOf<String, PendingAuthRequest>()
+    private val pendingAuthIds = mutableMapOf<String, String>()
     private val authenticatedRelays = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /**
@@ -276,6 +277,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
 
     private fun clearAuthSessions() {
         synchronized(authLock) {
+            pendingAuthIds.clear()
             authSessions.clear()
             authenticatedRelays.clear()
             _pendingAuthRequest.value = null
@@ -284,6 +286,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
 
     private fun clearRelayAuthSession(url: String) {
         synchronized(authLock) {
+            pendingAuthIds.remove(url)
             authSessions.remove(url)
             authenticatedRelays.remove(url)
             if (_pendingAuthRequest.value?.relayUrl == url) _pendingAuthRequest.value = null
@@ -301,10 +304,9 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
                 // A suspended external signer may return after account switch or disconnect.
                 if (authSigner !== signer || authSessions[request.relayUrl] !== request ||
                     relayIndex[request.relayUrl] !== relay || !relay.isConnected) return
-                if (relay.send(ClientMessage.auth(event))) {
-                    authenticatedRelays.add(request.relayUrl)
-                    _authCompleted.tryEmit(request.relayUrl)
-                }
+                // A successful WebSocket enqueue does not mean NIP-42 accepted.
+                pendingAuthIds[request.relayUrl] = event.id
+                if (!relay.send(ClientMessage.auth(event))) pendingAuthIds.remove(request.relayUrl)
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -354,8 +356,8 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     private val _publishResults = MutableSharedFlow<PublishResult>(extraBufferCapacity = 64)
     val publishResults: SharedFlow<PublishResult> = _publishResults
 
-    private val _broadcastState = MutableStateFlow<BroadcastState?>(null)
-    val broadcastState: StateFlow<BroadcastState?> = _broadcastState
+    private val progress = PublishProgress()
+    val broadcastState: StateFlow<BroadcastState?> = progress.state
 
     private val _consoleLog = MutableStateFlow<List<ConsoleLogEntry>>(emptyList())
     val consoleLog: StateFlow<List<ConsoleLogEntry>> = _consoleLog
@@ -590,6 +592,16 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
                         unsupportedCounts.remove(relay.config.url) // Relay works, clear counter
                     }
                     is RelayMessage.Ok -> {
+                        val url = relay.config.url
+                        synchronized(authLock) {
+                            if (relayIndex[url] === relay && pendingAuthIds[url] == msg.eventId) {
+                                pendingAuthIds.remove(url)
+                                if (msg.accepted) {
+                                    authenticatedRelays.add(url)
+                                    _authCompleted.tryEmit(url)
+                                }
+                            }
+                        }
                         _publishResults.tryEmit(PublishResult(
                             relayUrl = relay.config.url,
                             eventId = msg.eventId,
@@ -1088,77 +1100,69 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
      * Updates [broadcastState] as relays respond, then auto-clears after all respond or timeout.
      */
     fun trackPublish(eventId: String, sentCount: Int) {
-        _broadcastState.value = BroadcastState(accepted = 0, sent = sentCount)
-        scope.launch {
-            var accepted = 0
-            var received = 0
-            withTimeoutOrNull(5000L) {
-                _publishResults
-                    .filter { it.eventId == eventId }
-                    .collect {
-                        if (it.accepted) accepted++
-                        received++
-                        _broadcastState.value = BroadcastState(accepted = accepted, sent = sentCount)
-                        if (received >= sentCount) return@collect
+        if (sentCount <= 0) return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val ticket = progress.begin()
+            try {
+                progress.update(ticket, 0, sentCount)
+                val seen = mutableSetOf<String>()
+                val accepted = mutableSetOf<String>()
+                withTimeoutOrNull(5_000L) {
+                    publishResults.first { result ->
+                        if (result.eventId != eventId) return@first false
+                        seen.add(result.relayUrl)
+                        if (result.accepted) accepted.add(result.relayUrl)
+                        progress.update(ticket, accepted.size, sentCount)
+                        seen.size >= sentCount
                     }
+                }
+                delay(1_500L)
+            } finally {
+                progress.finish(ticket)
             }
-            delay(1500)
-            _broadcastState.value = null
         }
     }
 
-    /**
-     * Runs [send] and waits for the first accepted NIP-20 OK for [eventId].
-     *
-     * The OK collector is started BEFORE [send] runs so a fast acknowledgment
-     * cannot be missed. While waiting it also drives [broadcastState] for the
-     * broadcast pill, replacing [trackPublish] for callers of this method.
-     *
-     * Returns the sent count from [send] plus whether any relay accepted the
-     * event within [timeoutMs]. An unconfirmed outcome means no relay
-     * acknowledged the event; with a half-open socket (e.g. after device
-     * sleep) OkHttp still reports the enqueue as successful, so this is the
-     * only reliable delivery signal.
-     */
+    // Retry only the same encrypted event after a matching AUTH OK, and only
+    // while the sender and the recipient's kind-10050 directory are unchanged.
+    suspend fun publishToInboxWithAuth(
+        eventId: String,
+        inbox: List<String>,
+        timeoutMs: Long,
+        permitted: () -> Boolean,
+        send: (String) -> Boolean
+    ): PublishOutcome = kotlinx.coroutines.coroutineScope {
+        val targets = inbox.toSet()
+        if (targets.isEmpty() || !permitted()) return@coroutineScope PublishOutcome(0, false)
+        val retried = mutableSetOf<String>()
+        val auth = launch(start = CoroutineStart.UNDISPATCHED) {
+            authCompleted.collect { url ->
+                if (url in targets && permitted() && retried.add(url)) send(url)
+            }
+        }
+        try {
+            publishWithConfirmation(eventId, timeoutMs, showProgress = false, targets = targets) {
+                targets.count { url ->
+                    if (!permitted()) false else {
+                        markDmDeliveryTarget(url)
+                        send(url)
+                    }
+                }
+            }
+        } finally {
+            auth.cancel()
+        }
+    }
+
     suspend fun publishWithConfirmation(
         eventId: String,
         timeoutMs: Long = PUBLISH_OK_TIMEOUT_MS,
+        showProgress: Boolean = true,
+        targets: Set<String>? = null,
         send: suspend () -> Int
-    ): PublishOutcome {
-        val firstAccepted = CompletableDeferred<Unit>()
-        var accepted = 0
-        var sent = 0
-        val collector = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            publishResults
-                .filter { it.eventId == eventId }
-                .collect { result ->
-                    if (result.accepted) {
-                        accepted++
-                        if (!firstAccepted.isCompleted) firstAccepted.complete(Unit)
-                    }
-                    _broadcastState.value = BroadcastState(accepted = accepted, sent = sent)
-                }
-        }
-        sent = send()
-        if (sent == 0) {
-            collector.cancel()
-            return PublishOutcome(0, false)
-        }
-        _broadcastState.value = BroadcastState(accepted = accepted, sent = sent)
-        val confirmed = withTimeoutOrNull(timeoutMs) {
-            firstAccepted.await()
-            true
-        } ?: false
-        // Keep counting straggler OKs for the pill briefly, then clear it
-        // (mirrors trackPublish's lifecycle).
-        scope.launch {
-            delay(4000)
-            collector.cancel()
-            delay(1500)
-            _broadcastState.value = null
-        }
-        return PublishOutcome(sent, confirmed)
-    }
+    ): PublishOutcome = progress.awaitConfirmation(
+        publishResults, eventId, timeoutMs, showProgress, targets, send
+    )
 
     /**
      * Force-reconnects all write relays by tearing down their sockets and
@@ -1874,6 +1878,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     }
 
     fun disconnectAll() {
+        progress.reset()
         clearAuthSessions()
         relays.forEach { it.forceDisconnect() }
         relays.clear()

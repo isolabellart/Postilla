@@ -459,7 +459,7 @@
     <string name="new_notes_hide_forever">Voor altijd verbergen</string>
     <string name="broadcast_mining">PoW minen (%dk)…</string>
     <string name="broadcast_cancel_mining">Minen annuleren</string>
-    <string name="broadcast_broadcasting">Broadcasten (%1$d/%2$d)</string>
+    <string name="broadcast_broadcasting">Verzenden (%1$d/%2$d)</string>
     <string name="broadcast_published">Gepubliceerd naar %d relay</string>
     <string name="broadcast_published_plural">Gepubliceerd naar %d relays</string>
     <string name="settings_media">Media</string>
@@ -1447,7 +1447,7 @@
     <string name="postilla_not_available">Niet beschikbaar</string>
     <string name="postilla_video_open_failed">Kan video niet openen.</string>
     <string name="crash_report_title">Postilla is vastgelopen</string>
-    <string name="crash_report_disclosure">Bij verzenden wordt dit diagnoselog als versleuteld privébericht via Nostr naar het Nostr-account van de ontwikkelaar gestuurd dat in Postilla is ingesteld. Het bericht wordt verzonden via auth1.nostr.com en nos.lol. Het log bevat datum en tijd, appversie, fabrikant en model van het apparaat, Android-versie en stacktrace. Ontvangende sleutel: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0.</string>
+    <string name="crash_report_disclosure">Bij verzenden wordt dit diagnoselog als versleuteld privébericht via Nostr naar het Nostr-account van de ontwikkelaar gestuurd dat in Postilla is ingesteld. Het bericht wordt verzonden via de DM-relays van de ontvanger. Het log bevat datum en tijd, appversie, fabrikant en model van het apparaat, Android-versie en stacktrace. Ontvangende sleutel: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0.</string>
     <string name="crash_report_copy">Rapport kopiëren</string>
     <string name="crash_report_send">Versleuteld rapport verzenden</string>
     <string name="crash_report_dismiss">Sluiten</string>
@@ -1607,4 +1607,6 @@
     <string name="relay_status_connecting">Verbinden…</string>
     <string name="relay_eose_explanation">EOSE: gemeten responstijd van een feedverzoek, geen netwerk-RTT.</string>
     <string name="drawer_wishlist_short">Verlanglijst</string>
+    <string name="zap_check_before_retry">Betaling onbevestigd. Controleer je wallet voordat je het opnieuw probeert.</string>
+    <string name="story_reaction_unconfirmed">Geen relay heeft de reactie bevestigd.</string>
 </resources>

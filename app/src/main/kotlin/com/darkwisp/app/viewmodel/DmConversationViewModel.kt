@@ -106,6 +106,8 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
     private var protocol: DmProtocol = DmProtocol.NIP17
     private var requireRecipientDmRelays: Boolean = false
     private var oneOffStoryShare: Boolean = false
+    @Volatile private var confirmedStorySession: SendSession? = null
+    private var messageJob: kotlinx.coroutines.Job? = null
     private var conversationKey: String = ""
     /** All participants in this conversation, excluding the local user. */
     private var participants: List<String> = emptyList()
@@ -778,15 +780,23 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
         _messageText.value = message
         _sendError.value = null
 
+        val session = activeSendSession
+        val unconfirmed = getApplication<Application>().getString(R.string.story_reply_delivery_unconfirmed)
+        if (session == null) return Result.failure(IllegalStateException(unconfirmed))
+        confirmedStorySession = null
+        messageJob = null
         sendMessage(relayPool, signer)
-        if (!_sending.value) {
-            val error = _sendError.value ?: "NIP-17 message was not started"
-            return Result.failure(IllegalStateException(error))
+        val job = messageJob
+        if (job != null) {
+            try {
+                withTimeoutOrNull(45_000L) { job.join() }
+            } finally {
+                if (!job.isCompleted && confirmedStorySession !== session) job.cancel()
+            }
         }
-        val completed = withTimeoutOrNull(45_000L) { _sending.first { !it } }
-            ?: return Result.failure(IllegalStateException("NIP-17 delivery confirmation timed out"))
-        val error = _sendError.value
-        return if (error == null) Result.success(Unit) else Result.failure(IllegalStateException(error))
+        // Failure of a self-copy cannot undo an accepted recipient wrap.
+        return if (confirmedStorySession === session && isCurrent(session)) Result.success(Unit)
+        else Result.failure(IllegalStateException(_sendError.value ?: unconfirmed))
     }
 
     fun sendMessage(relayPool: RelayPool, signer: NostrSigner? = null, resolvedEmojis: Map<String, String> = emptyMap()) {
@@ -823,7 +833,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
             _messageText.value = ""
             _sendError.value = null
             _sending.value = true
-            viewModelScope.launch(Dispatchers.Default) {
+            messageJob = viewModelScope.launch(Dispatchers.Default) {
                 try {
                     val recipientDmRelays = fetchRecipientDmRelays(relayPool, forceRefresh = requireRecipientDmRelays)
                     if (recipientDmRelays.isEmpty()) {
@@ -883,7 +893,10 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                             _sendError.value = getApplication<Application>().getString(if (oneOffStoryShare) R.string.story_share_delivery_unconfirmed else R.string.dm_delivery_unconfirmed)
                             return@launch
                         }
-                        if (recipient == peerPubkey) firstSentRelayUrls = sent
+                        if (recipient == peerPubkey) {
+                            firstSentRelayUrls = sent
+                            if (oneOffStoryShare && isCurrent(session)) confirmedStorySession = session
+                        }
                     }
 
                     if (firstSentRelayUrls.isEmpty()) {
@@ -950,7 +963,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
         _sendError.value = null
         _sending.value = true
 
-        viewModelScope.launch(Dispatchers.Default) {
+        messageJob = viewModelScope.launch(Dispatchers.Default) {
             try {
                 val senderPubkeyHex = keypair.pubkey.toHex()
                 val emojiTags2 = com.darkwisp.app.nostr.Nip30.buildEmojiTagsForContent(text, resolvedEmojis)
@@ -1012,7 +1025,10 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                         _sendError.value = getApplication<Application>().getString(if (oneOffStoryShare) R.string.story_share_delivery_unconfirmed else R.string.dm_delivery_unconfirmed)
                         return@launch
                     }
-                    if (recipient == peerPubkey) firstSentRelayUrls = sent
+                    if (recipient == peerPubkey) {
+                            firstSentRelayUrls = sent
+                            if (oneOffStoryShare && isCurrent(session)) confirmedStorySession = session
+                        }
                 }
 
                 if (firstSentRelayUrls.isEmpty()) {
@@ -1300,10 +1316,16 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
         message: String
     ): Set<String> {
         if (deliveryRelays.isEmpty() || !isCurrent(session)) return emptySet()
-        var sentRelayUrls = emptySet<String>()
-        val outcome = relayPool.publishWithConfirmation(eventId, timeoutMs = 12_000L) {
-            sentRelayUrls = sendToDeliveryRelays(session, recipient, relayPool, deliveryRelays, message)
-            sentRelayUrls.size
+        val sentRelayUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        fun permitted(): Boolean {
+            val directory = relayListRepo
+            val urls = if (directory != null) directory.getDmRelays(recipient)
+                else dmRepo?.getCachedDmRelays(recipient)
+            return isCurrent(session) && urls == deliveryRelays
+        }
+        val outcome = relayPool.publishToInboxWithAuth(eventId, deliveryRelays, 12_000L, ::permitted) { url ->
+            relayPool.sendToRelayOrEphemeral(url, message, skipBadCheck = true, write = true)
+                .also { if (it) sentRelayUrls.add(url) }
         }
         if (!outcome.confirmed) {
             Log.w(

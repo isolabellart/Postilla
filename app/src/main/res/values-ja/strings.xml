@@ -459,7 +459,7 @@
     <string name="new_notes_hide_forever">永久に非表示</string>
     <string name="broadcast_mining">PoW採掘中 (%dk)…</string>
     <string name="broadcast_cancel_mining">採掘をキャンセル</string>
-    <string name="broadcast_broadcasting">ブロードキャスト中 (%1$d/%2$d)</string>
+    <string name="broadcast_broadcasting">送信中 (%1$d/%2$d)</string>
     <string name="broadcast_published">%d個のリレーに公開</string>
     <string name="broadcast_published_plural">%d個のリレーに公開</string>
     <string name="settings_media">メディア</string>
@@ -1500,7 +1500,7 @@
     <string name="postilla_bookmarks_empty">ブックマークしたノートはありません</string>
     <string name="postilla_bookmarks_not_loaded">ノートはまだ読み込まれていません</string>
     <string name="crash_report_title">Postilla がクラッシュしました</string>
-    <string name="crash_report_disclosure">送信すると、この診断ログは Postilla に設定された開発者の Nostr アカウント宛てに、暗号化された Nostr プライベートメッセージとして送られます。送信先リレーは auth1.nostr.com と nos.lol です。ログには日時、アプリのバージョン、端末のメーカーとモデル、Android のバージョン、スタックトレースが含まれます。受信者の公開鍵: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0。</string>
+    <string name="crash_report_disclosure">送信すると、この診断ログは Postilla に設定された開発者の Nostr アカウント宛てに、暗号化された Nostr プライベートメッセージとして送られます。送信先リレーは 受信者のDMリレー です。ログには日時、アプリのバージョン、端末のメーカーとモデル、Android のバージョン、スタックトレースが含まれます。受信者の公開鍵: f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0。</string>
     <string name="crash_report_copy">レポートをコピー</string>
     <string name="crash_report_send">暗号化レポートを送信</string>
     <string name="crash_report_dismiss">閉じる</string>
@@ -1660,4 +1660,6 @@
     <string name="relay_status_connecting">接続中…</string>
     <string name="relay_eose_explanation">EOSE：フィード要求の観測応答時間。ネットワークRTTではありません。</string>
     <string name="drawer_wishlist_short">ほしい物</string>
+    <string name="zap_check_before_retry">支払いが未確認です。再試行の前にウォレットを確認してください。</string>
+    <string name="story_reaction_unconfirmed">リアクションを確認したリレーはありません。</string>
 </resources>
