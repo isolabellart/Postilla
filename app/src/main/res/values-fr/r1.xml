@@ -1,0 +1,19 @@
+<resources>
+    <string name="r1_profile">Profil</string>
+    <string name="r1_followers">Abonnés</string>
+    <string name="r1_mute">Masquer</string>
+    <string name="r1_unmute">Réafficher</string>
+    <string name="r1_language">Langue et traductions</string>
+    <string name="r1_content">Contenu</string>
+    <string name="r1_performance">Performances et diagnostic</string>
+    <string name="r1_about">À propos</string>
+    <string name="r1_theme">Thème</string>
+    <string name="r1_bars">Masquer les barres au défilement</string>
+    <string name="r1_more">Autres options</string>
+    <string name="r1_version">Version</string>
+    <string name="r1_source">Code source</string>
+    <string name="r1_store">Postilla sur Zapstore</string>
+    <string name="r1_changes">Historique des modifications</string>
+    <string name="r1_credits">Licences et crédits</string>
+    <string name="r1_failed">Impossible d’ouvrir le lien</string>
+</resources>
