@@ -8,6 +8,7 @@ import com.darkwisp.app.nostr.Filter
 import com.darkwisp.app.nostr.Nip10
 import com.darkwisp.app.nostr.Nip22
 import com.darkwisp.app.nostr.NostrEvent
+import com.darkwisp.app.repo.ZapTarget
 import com.darkwisp.app.relay.OutboxRouter
 import com.darkwisp.app.relay.RelayPool
 import com.darkwisp.app.relay.RelayScoreBoard
@@ -266,14 +267,14 @@ class HashtagFeedViewModel(app: Application) : AndroidViewModel(app) {
                 eventsByAuthor.getOrPut(note.pubkey) { mutableListOf() }.add(note.id)
             }
             val safetyNet = relayScoreBoardRef?.getScoredRelays()?.take(5)?.map { it.url } ?: emptyList()
-            router.subscribeEngagementByAuthors(engagePrefix, eventsByAuthor, activeSubIds, safetyNet)
+            router.subscribeEngagementByAuthors(engagePrefix, eventsByAuthor, activeSubIds, safetyNet, articles = ZapTarget.articles(notes))
         } else {
             // Fallback: query search relay directly
             val eventIds = notes.map { it.id }.distinct()
             eventIds.chunked(50).forEachIndexed { index, batch ->
                 val subId = if (index == 0) engagePrefix else "$engagePrefix-$index"
                 activeSubIds.add(subId)
-                val filter = Filter(kinds = listOf(1, Nip22.KIND_COMMENT, 5, 6, 7, 1018, 9735), eTags = batch, limit = 500)
+                val filter = com.darkwisp.app.relay.OutboxRouter.engagementFilters(batch, null, ZapTarget.articles(notes))
                 relayPool.sendToRelayOrEphemeral(SearchViewModel.DEFAULT_SEARCH_RELAY, ClientMessage.req(subId, filter))
             }
         }

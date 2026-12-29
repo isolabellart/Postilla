@@ -20,7 +20,7 @@ internal fun catalogProtocol(origin: String, me: JsonObject, challenge: JsonObje
         catalogTags(origin, nonce.content) != null
 }
 
-private object PublicCatalogDns : Dns {
+internal object PublicCatalogDns : Dns {
     override fun lookup(hostname: String): List<InetAddress> =
         Dns.SYSTEM.lookup(hostname).filterNot {
             it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress ||

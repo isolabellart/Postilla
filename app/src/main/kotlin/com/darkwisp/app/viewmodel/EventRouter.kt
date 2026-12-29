@@ -23,6 +23,7 @@ import com.darkwisp.app.nostr.Nip88
 import com.darkwisp.app.nostr.Nip65
 import com.darkwisp.app.nostr.NipA3
 import com.darkwisp.app.nostr.NostrEvent
+import kotlinx.coroutines.launch
 import com.darkwisp.app.nostr.Stories
 import com.darkwisp.app.nostr.NostrSigner
 import com.darkwisp.app.nostr.toHex
@@ -91,7 +92,8 @@ class EventRouter(
     private val onRelayFeedEventReceived: () -> Unit,
     private val isNip04Enabled: () -> Boolean = { true },
     private val storyRepo: com.darkwisp.app.repo.StoryRepository? = null,
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    private val receiptScope: kotlinx.coroutines.CoroutineScope
 ) {
     /**
      * IDs of the user's own recent events used to build the notif-replies-etag subscription.
@@ -133,7 +135,26 @@ class EventRouter(
             DmZap(sender ?: event.pubkey, msats / 1000L, event.created_at, key), generation)
     }
 
+    private val receiptSlots = kotlinx.coroutines.sync.Semaphore(256)
+
     suspend fun processRelayEvent(event: NostrEvent, relayUrl: String, subscriptionId: String) {
+        if (event.kind != 9735) return route(event, relayUrl, subscriptionId)
+        // Keep slow provider checks off the single relay collector, with bounded backpressure.
+        receiptSlots.acquire()
+        receiptScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            try {
+                route(event, relayUrl, subscriptionId)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Log.w("EventRouter", "Receipt processing failed")
+            }
+        }.invokeOnCompletion { receiptSlots.release() }
+    }
+
+    private suspend fun route(event: NostrEvent, relayUrl: String, subscriptionId: String) {
+        // The bounded trends collector verifies and groups article revisions before insertion.
+        if (subscriptionId.startsWith("trending-feed-") && subscriptionId.endsWith("-articles")) return
         val zapGeneration = if (event.kind == 9735) getUserPubkey()?.let { dmRepo.inboxGeneration(it) } else null
         if (event.kind == 9735) {
             val recipient = event.tags.singleOrNull { it.firstOrNull() == "p" }?.getOrNull(1) ?: return
@@ -143,11 +164,19 @@ class EventRouter(
                 if (account != null && zapGeneration != null) {
                     pendingZapProfiles.offer(recipient, event, relayUrl, subscriptionId, account, zapGeneration)
                 }
-                metadataFetcher.addToPendingProfiles(recipient)
+                // Metadata may have arrived while the receipt was being queued.
+                if (eventRepo.getProfileData(recipient) != null) {
+                    receiptScope.launch(kotlinx.coroutines.Dispatchers.Default) { replayReceipts(recipient) }
+                } else metadataFetcher.addToPendingProfiles(recipient)
                 return
             }
             val address = profile.lud16?.takeIf { it.isNotBlank() } ?: return
-            if (!com.darkwisp.app.nostr.ZapReceipts.authenticate(event, recipient, address, recipient == account)) return
+            val live = if (subscriptionId.startsWith("live-zap-"))
+                event.tags.singleOrNull { it.firstOrNull() == "a" }?.getOrNull(1)?.let { liveStreamRepo?.getActivity(it) }
+                else null
+            val publicTarget = recipient != account && !subscriptionId.startsWith("dm") &&
+                (eventRepo.publicZapTarget(event, recipient) || live?.hostPubkey == recipient || live?.streamerPubkey == recipient)
+            if (!com.darkwisp.app.nostr.ZapReceipts.authenticate(event, recipient, address, recipient == account, publicTarget)) return
             if (getUserPubkey() != account || eventRepo.getProfileData(recipient)?.lud16 != address ||
                 (account != null && dmRepo.inboxGeneration(account) != zapGeneration)) return
             if (subscriptionId.startsWith("thread-reactions") ||
@@ -617,12 +646,16 @@ class EventRouter(
         }
         // Delivery before metadata must still pass the complete provider, signature and invoice path.
         if (event.kind == 0 && eventRepo.getProfileData(event.pubkey) != null) {
-            val owner = getUserPubkey()
-            val generation = owner?.let { dmRepo.inboxGeneration(it) }
-            for (item in pendingZapProfiles.take(event.pubkey, owner, generation)) {
-                if (getUserPubkey() != item.account || dmRepo.inboxGeneration(item.account) != item.generation) break
-                processRelayEvent(item.event, item.relay, item.subscription)
-            }
+            replayReceipts(event.pubkey)
+        }
+    }
+
+    private suspend fun replayReceipts(recipient: String) {
+        val owner = getUserPubkey()
+        val generation = owner?.let { dmRepo.inboxGeneration(it) }
+        for (item in pendingZapProfiles.take(recipient, owner, generation)) {
+            if (getUserPubkey() != item.account || dmRepo.inboxGeneration(item.account) != item.generation) break
+            processRelayEvent(item.event, item.relay, item.subscription)
         }
     }
 

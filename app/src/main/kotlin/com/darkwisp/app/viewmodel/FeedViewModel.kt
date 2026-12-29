@@ -398,7 +398,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         onRelayFeedEventReceived = { feedSub.onRelayFeedEventReceived() },
         isNip04Enabled = { interfacePrefs.isLegacyDmEnabled() },
         storyRepo = storyRepo,
-        appContext = app
+        appContext = app, receiptScope = accountScope
     )
 
     val socialActions: SocialActionManager = SocialActionManager(
