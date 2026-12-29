@@ -1,35 +1,32 @@
-repository: https://github.com/isolabellart/postilla-android
+repository: https://github.com/isolabellart/Postilla
 release_filter: '^v[0-9]+\.[0-9]+\.[0-9]+$'
 match: '(?i)^(Postilla-v[0-9]+\.[0-9]+\.[0-9]+|app-release)\.apk$'
 
 name: Postilla
-summary: An independent Android Nostr client and creator atelier with Blossom media tools, verified Lightning artwork and a NIP-99 marketplace.
+summary: Read, write and trade on Nostr with private messages, Lightning Zaps and Smart Relay Discovery.
 description: |
-  Postilla is an independent, open-source Android Nostr client and creator atelier: a calm editorial space for conversations, discovery, independent work and exchange.
+  A place for things worth sharing.
 
-  It brings together Nostr social feeds, encrypted NIP-17 and legacy NIP-04 messaging, Lightning, a NIP-99 marketplace and The Living Mark — a shared artwork shaped by separately verified Lightning Zap receipts. The Blossom Media Center organizes files uploaded to Blossom and media referenced in public Nostr events, with previews, downloads, note sharing, link and hash copying, mirroring and file management.
+  Postilla is an independent, open-source Nostr client for Android. Write an article, share a Story, watch live streams or browse photos and video. Follow people with a long press and a confirmation during setup.
 
-  Encrypted NWC backups are easier to identify during recovery: Postilla can show the publishing Nostr account, originating application, wallet relay, backup date and Lightning address when available. The encrypted connection secret is not displayed.
+  Smart Relay Discovery follows clues in Nostr links and authors’ relay lists. Look for listings on external marketplaces without adding permanent connections. Results depend on what each relay can share.
 
-  Long-form articles can be read to the end without the floating bottom navigation covering their content.
+  Publish NIP-99 listings, save favourites and contact sellers through private messages. Support creators with Bitcoin over Lightning using a compatible wallet. Choose light or dark mode, adjust text size and manage accounts and relays.
 
-  Media use stays under the user's control. Automatic image and video loading is available on Wi-Fi by default; mobile-data downloads require a separate opt-in. Historical Blossom scans and large mirroring operations require a validated Wi-Fi connection.
+  Supports NIP-17 messaging and external signing with Amber. No Google Play Services required. Public posts and listings can be copied by others.
 
-  Translation is available through Firefox Translation technology (Bergamot, running on-device) or optional DeepL. Postilla includes a native Android background notification service for supported Nostr activity. Background notification delivery for NIP-17 gift-wrapped direct messages remains a known limitation.
-
-  The app has no runtime dependencies on Google Play Services, Firebase or ML Kit. Postilla continues the work of the original Dark Wisp Android project as an independently maintained downstream fork. The Android application ID remains com.isolabellart.darkwispenhanced and keeps its existing signing identity so current installations can receive future Postilla updates. Postilla is not an official upstream Dark Wisp release.
+  Postilla is an independent fork of Dark Wisp for Android, based on Wisp. Neither upstream project endorses this release.
 
 license: MIT
-website: https://github.com/isolabellart/postilla-android/releases/latest
+website: https://postilla.isolabellart.it.com
 images:
-  - ./fastlane/metadata/android/en-US/images/zapstore/01-home-feed.jpg
+  - ./fastlane/metadata/android/en-US/images/zapstore/01-home.jpg
   - ./fastlane/metadata/android/en-US/images/zapstore/02-profile.jpg
   - ./fastlane/metadata/android/en-US/images/zapstore/03-marketplace.jpg
-  - ./fastlane/metadata/android/en-US/images/zapstore/04-notifications.jpg
-  - ./fastlane/metadata/android/en-US/images/zapstore/05-chat.jpg
-  - ./fastlane/metadata/android/en-US/images/zapstore/06-wallet.jpg
-  - ./fastlane/metadata/android/en-US/images/zapstore/07-settings.jpg
-  - ./fastlane/metadata/android/en-US/images/zapstore/08-translations.jpg
+  - ./fastlane/metadata/android/en-US/images/zapstore/04-quick-follow.jpg
+  - ./fastlane/metadata/android/en-US/images/zapstore/05-interface.jpg
+  - ./fastlane/metadata/android/en-US/images/zapstore/06-settings.jpg
+  - ./fastlane/metadata/android/en-US/images/zapstore/07-drawer.jpg
 tags:
   - android
   - nostr
@@ -52,7 +49,6 @@ supported_nips:
   - "19"
   - "23"
   - "25"
-  - "29"
   - "30"
   - "37"
   - "42"
