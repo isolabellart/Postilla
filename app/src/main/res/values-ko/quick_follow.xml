@@ -1,0 +1,6 @@
+<resources>
+    <string name="quick_follow_hint">프로필 사진을 길게 누른 후 확인하면 팔로우합니다.</string>
+    <string name="quick_follow_empty">현재 추천 프로필이 없습니다. 계속 진행할 수 있습니다.</string>
+    <string name="quick_follow_public">이 프로필을 팔로우하면 Nostr의 공개 팔로우 목록이 업데이트됩니다.</string>
+    <string name="quick_follow_unconfirmed">팔로우가 확인되지 않았습니다. 다시 시도하기 전에 목록을 확인하세요.</string>
+</resources>

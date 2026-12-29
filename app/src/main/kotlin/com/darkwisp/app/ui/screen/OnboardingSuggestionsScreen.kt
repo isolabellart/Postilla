@@ -1,5 +1,7 @@
 package com.darkwisp.app.ui.screen
 
+import com.darkwisp.app.ui.component.SetupColumn
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,14 +59,13 @@ fun OnboardingSuggestionsScreen(
     onContinue: () -> Unit,
     onSkip: () -> Unit = {}
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
+    SetupColumn {
         Column(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
         ) {
-            Spacer(Modifier.height(48.dp))
 
             // Header
             Row(

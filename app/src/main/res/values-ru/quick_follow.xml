@@ -1,0 +1,6 @@
+<resources>
+    <string name="quick_follow_hint">Нажмите и удерживайте фото, затем подтвердите подписку.</string>
+    <string name="quick_follow_empty">Пока нет рекомендаций. Можно продолжить.</string>
+    <string name="quick_follow_public">При подписке на этот профиль обновится ваш публичный список подписок в Nostr.</string>
+    <string name="quick_follow_unconfirmed">Подписка не подтверждена. Проверьте список перед повторной попыткой.</string>
+</resources>

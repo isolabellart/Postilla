@@ -1,6 +1,6 @@
 package com.darkwisp.app.ui.screen
 
-import com.darkwisp.app.ui.component.FormaHeaderPigment
+import com.darkwisp.app.ui.component.StartupPigment
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -147,13 +149,11 @@ fun LoadingScreen(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
-            Box(Modifier.align(Alignment.TopEnd).fillMaxWidth().statusBarsPadding().height(60.dp)) {
-                FormaHeaderPigment()
-            }
+            StartupPigment()
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 32.dp)
+                modifier = Modifier.safeDrawingPadding().padding(horizontal = 32.dp).verticalScroll(rememberScrollState())
             ) {
                 // Profile picture / blank circle with crossfade
                 AnimatedContent(
