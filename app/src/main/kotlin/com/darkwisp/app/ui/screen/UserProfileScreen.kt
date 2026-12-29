@@ -155,7 +155,7 @@ private sealed class ProfileZapStatus {
     data class Failure(val message: String) : ProfileZapStatus()
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun UserProfileScreen(
     viewModel: UserProfileViewModel,

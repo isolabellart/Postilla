@@ -3791,8 +3791,36 @@ fun WispNavHost(
             )
         }
 
+        val notificationPreferences: @Composable (Boolean) -> Unit = { inlineControls ->
+            val currentPubkey = feedViewModel.getUserPubkey().orEmpty()
+            val readRelays = if (currentPubkey.isNotBlank()) {
+                feedViewModel.relayListRepo.getReadRelays(currentPubkey)
+                    ?: feedViewModel.getRelayUrls()
+            } else emptyList()
+            val dmRelays = if (currentPubkey.isNotBlank()) {
+                feedViewModel.relayListRepo.getDmRelays(currentPubkey)
+                    ?: feedViewModel.keyRepo.getDmRelays()
+            } else emptyList()
+            val notifiedGroups = feedViewModel.groupRepo.getNotifiedGroupKeys()
+            NotificationSettingsScreen(
+                userPubkey = currentPubkey,
+                readRelays = readRelays,
+                dmRelays = dmRelays,
+                notifiedNip29Groups = notifiedGroups,
+                inlineControls = inlineControls,
+                onBack = { navController.popBackStack() }
+            )
+        }
+
         composable(Routes.SETTINGS) {
             SettingsHubScreen(
+                prefs = feedViewModel.interfacePrefs,
+                account = feedViewModel.getUserPubkey().orEmpty(),
+                appearance = appearance,
+                onSelectAppearance = onSelectAppearance,
+                onChanged = { feedViewModel.syncHomeDiscovery(); onInterfaceChanged() },
+                onLegacyDmChanged = { feedViewModel.refreshDmsAndNotifications() },
+                notificationControls = { notificationPreferences(true) },
                 onBack = { navController.popBackStack() },
                 onInterface = { navController.navigate(Routes.INTERFACE_SETTINGS) },
                 onTranslations = { navController.navigate(Routes.TRANSLATION_SETTINGS) },
@@ -3814,23 +3842,7 @@ fun WispNavHost(
 
 
         composable(Routes.NOTIFICATION_SETTINGS) {
-            val currentPubkey = feedViewModel.getUserPubkey().orEmpty()
-            val readRelays = if (currentPubkey.isNotBlank()) {
-                feedViewModel.relayListRepo.getReadRelays(currentPubkey)
-                    ?: feedViewModel.getRelayUrls()
-            } else emptyList()
-            val dmRelays = if (currentPubkey.isNotBlank()) {
-                feedViewModel.relayListRepo.getDmRelays(currentPubkey)
-                    ?: feedViewModel.keyRepo.getDmRelays()
-            } else emptyList()
-            val notifiedGroups = feedViewModel.groupRepo.getNotifiedGroupKeys()
-            NotificationSettingsScreen(
-                userPubkey = currentPubkey,
-                readRelays = readRelays,
-                dmRelays = dmRelays,
-                notifiedNip29Groups = notifiedGroups,
-                onBack = { navController.popBackStack() }
-            )
+            notificationPreferences(false)
         }
 
         composable(Routes.TRANSLATION_SETTINGS) {

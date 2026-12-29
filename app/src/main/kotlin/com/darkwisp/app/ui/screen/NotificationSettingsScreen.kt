@@ -58,6 +58,7 @@ fun NotificationSettingsScreen(
     readRelays: List<String>,
     dmRelays: List<String>,
     notifiedNip29Groups: List<Pair<String, String>>,
+    inlineControls: Boolean = false,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -129,6 +130,26 @@ fun NotificationSettingsScreen(
         stringResource(R.string.notifications_battery_exempt)
     } else {
         stringResource(R.string.notifications_battery_restricted)
+    }
+
+    if (inlineControls) {
+        R1Check(R.string.notifications_background_title, config.enabled, userPubkey.isNotBlank(), ::onBackgroundToggle)
+        if (!permissionGranted || !notificationsEnabled) {
+            Text(stringResource(R.string.notifications_permission_required), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error)
+        }
+        R1Check(R.string.notifications_mentions, config.mentions, config.enabled) { save(config.copy(mentions = it)) }
+        R1Check(R.string.notifications_replies, config.replies, config.enabled) { save(config.copy(replies = it)) }
+        R1Check(R.string.notifications_reactions, config.reactions, config.enabled) { save(config.copy(reactions = it)) }
+        R1Check(R.string.notifications_direct_messages, config.directMessages, config.enabled) { save(config.copy(directMessages = it)) }
+        if (config.directMessages && dmRelays.isEmpty()) {
+            Text(stringResource(R.string.notifications_nip17_relays_missing), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error)
+        }
+        R1Check(R.string.notifications_zaps, config.zaps, config.enabled) { save(config.copy(zaps = it)) }
+        R1Check(R.string.notifications_reposts, config.reposts, config.enabled) { save(config.copy(reposts = it)) }
+        R1Link(R.string.notifications_open_system_settings) { openAppNotificationSettings(context) }
+        return
     }
 
     Scaffold(
