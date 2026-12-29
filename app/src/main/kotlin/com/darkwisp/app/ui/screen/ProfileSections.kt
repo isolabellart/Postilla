@@ -190,7 +190,12 @@ private fun ProfileTabs(
         .drawBehind {
             val x = center(selected) + (center(neighbor.coerceAtLeast(0)) - center(selected)) * progress() - scroll.value
             drawLine(Color(0x44817C70), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
-            drawCircle(Color(0xFFB8734F), 3.5.dp.toPx(), Offset(if (rtl) size.width - x else x, size.height - 5.dp.toPx()))
+            val cx = if (rtl) size.width - x else x
+            val y = size.height - 5.dp.toPx()
+            val start = widths[selected] ?: 0
+            val end = widths[neighbor] ?: start
+            val half = (start + (end - start) * progress() - 14.dp.toPx()).coerceAtLeast(0f) / 2f
+            drawLine(Color(0xFFB8734F), Offset(cx - half, y), Offset(cx + half, y), 2.dp.toPx())
         }.horizontalScroll(scroll).padding(horizontal = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically
     ) {

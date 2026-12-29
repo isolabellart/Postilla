@@ -16,6 +16,13 @@ object Nip23 {
         return latest
     }
 
+    /** Only authored publications, including the valid empty coordinate. */
+    internal fun byAuthor(events: List<NostrEvent>, author: String): List<NostrEvent> =
+        events.filter { it.kind == KIND_LONG_FORM && it.pubkey == author }
+            .groupBy(::dTag)
+            .mapNotNull { (d, versions) -> latestRevision(versions, author, d) }
+            .sortedWith(compareByDescending<NostrEvent> { it.created_at }.thenBy { it.id })
+
     fun dTag(event: NostrEvent): String =
         event.tags.firstOrNull { it.size >= 2 && it[0] == "d" }?.get(1).orEmpty()
 

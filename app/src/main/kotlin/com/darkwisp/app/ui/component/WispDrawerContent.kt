@@ -418,7 +418,7 @@ fun WispDrawerContent(
         if (pubkey != null) {
             NavigationDrawerItem(
                 icon = { Icon(painterResource(R.drawable.studio01_i035), contentDescription = null, modifier = Modifier.size(24.dp)) },
-                label = { Text(if (profile?.bancarella != null) "Bancarella" else stringResource(R.string.drawer_my_storefront)) },
+                label = { Text(if (profile?.takeIf { it.pubkey == pubkey }?.bancarella != null) "Bancarella" else stringResource(R.string.marketplace_storefront)) },
                 selected = false,
                 onClick = onMyStorefront,
                 modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)

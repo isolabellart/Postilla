@@ -1,0 +1,9 @@
+<resources>
+    <string name="profile_web_label">Website of etalage</string>
+    <string name="profile_web_help">Voer het adres van je website of je Bancarella in. Laat dit veld leeg om je Nostr-etalage te gebruiken.</string>
+    <string name="profile_website">Website</string>
+    <string name="profile_no_articles">Nog geen artikelen gepubliceerd</string>
+    <string name="rail_unseen">Onbekeken verhaal</string>
+    <string name="rail_seen">Bekeken verhaal</string>
+    <string name="profile_save_error">Profiel opslaan mislukt. Laad het opnieuw en probeer het nog eens.</string>
+</resources>

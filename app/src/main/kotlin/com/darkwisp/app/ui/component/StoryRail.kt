@@ -1,14 +1,14 @@
 package com.darkwisp.app.ui.component
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -19,7 +19,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
-import coil3.compose.AsyncImage
 import com.darkwisp.app.repo.LiveStream
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,7 +43,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -193,7 +191,7 @@ fun StoryRail(
 
     if ((!showStories || (currentUserPubkey == null && groups.isEmpty())) && liveStreams.isEmpty()) return
     val railState = rememberLazyListState()
-    var liveTarget by remember { mutableStateOf<LiveStream?>(null) }
+    var liveTarget by remember(currentUserPubkey) { mutableStateOf<LiveStream?>(null) }
     liveTarget?.let { stream ->
         val activity = stream.activity
         AlertDialog(onDismissRequest = { liveTarget = null },
@@ -205,7 +203,12 @@ fun StoryRail(
             }) { Text(stringResource(R.string.tab_live)) } },
             dismissButton = { TextButton(onClick = { liveTarget = null }) { Text(stringResource(R.string.btn_close)) } })
     }
-    val timeline = remember(groups, liveStreams) { homeTimeline(groups, liveStreams) }
+    val timeline = remember(groups, liveStreams, currentUserPubkey) {
+        // As in 2.0.42 the owner's published group follows the creation action.
+        val mine = groups.firstOrNull { it.pubkey == currentUserPubkey }
+        val ordered = homeTimeline(groups, liveStreams)
+        if (mine == null) ordered else ordered.partition { it.group === mine }.let { (own, rest) -> own + rest }
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -216,7 +219,7 @@ fun StoryRail(
             val description = stringResource(R.string.story_new)
             Box(Modifier.padding(start = 12.dp).size(58.dp)
                 .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onAddStory)) {
-                ProfilePicture(url = myProfile?.picture, size = 52, modifier = Modifier.align(Alignment.Center))
+                ProfilePicture(url = myProfile?.picture, size = 52, modifier = Modifier.align(Alignment.Center).clearAndSetSemantics { })
                 Box(Modifier.align(Alignment.TopEnd).size(24.dp)
                     .background(MaterialTheme.colorScheme.surface, CircleShape).padding(2.dp)
                     .background(com.darkwisp.app.ui.theme.PostillaPalette.Pigment, CircleShape),
@@ -240,16 +243,25 @@ fun StoryRail(
                     ?: stream?.activity?.hostPubkey ?: return@items
                 val version by remember(pubkey) { eventRepo.profileVersionFor(pubkey) }.collectAsState(initial = 0)
                 val profile = remember(pubkey, version) { eventRepo.getProfileData(pubkey) }
-                val label = if (group != null && pubkey == currentUserPubkey)
-                    stringResource(R.string.story_rail_yours) else profile?.displayString ?: pubkey.take(8)
-                Column(Modifier.width(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (stream != null) {
-                        AtelierStoryTile(stream.activity.image, profile?.picture, unseen = true, live = true,
-                            onClick = { liveTarget = stream }, description = stringResource(R.string.tab_live) + " · " + label)
-                    } else if (group != null) {
-                        val media = group.stories.lastOrNull()?.media
-                        AtelierStoryTile(media?.let { if (it.isVideo) it.previewUrl else it.url }, profile?.picture,
-                            group.hasUnseen, false, { onOpenGroup(group) }, description = label)
+                val label = profile?.displayString ?: pubkey.take(8)
+                val unseen = group?.hasUnseen == true
+                val status = stringResource(when {
+                    stream != null -> R.string.tab_live
+                    unseen -> R.string.rail_unseen
+                    else -> R.string.rail_seen
+                })
+                Column(Modifier.width(64.dp)
+                    .semantics { stateDescription = status }
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                        if (stream != null) liveTarget = stream
+                        else if (group != null) onOpenGroup(group)
+                    }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
+                        if (unseen && stream == null) {
+                            Box(Modifier.matchParentSize().border(1.5.dp, Color(0xFFB8734F), CircleShape))
+                        }
+                        ProfilePicture(url = profile?.picture, size = 52, modifier = Modifier.clearAndSetSemantics { })
+                        if (stream != null) LiveSignal(Modifier.align(Alignment.TopEnd))
                     }
                     Spacer(Modifier.height(2.dp))
                     Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -462,70 +474,25 @@ internal fun formatRemainingShort(seconds: Long): String = when {
     seconds >= 3600L -> "${seconds / 3600L}h"
     else -> "${(seconds / 60L).coerceAtLeast(1L)}m"
 }
-// Corner removed from image itself, rather than a colored overlay.
-private val AtelierCutCorner = GenericShape { size, _ ->
-    // Follow the vertical, rounded and horizontal inner edges of the official tab.
-    val unit = size.width / 48f
-    val edge = size.width - 19f * unit
-    moveTo(0f, 0f)
-    lineTo(edge, 0f)
-    lineTo(edge, 12f * unit)
-    quadraticTo(edge, 19f * unit, edge + 7f * unit, 19f * unit)
-    lineTo(size.width, 19f * unit)
-    lineTo(size.width, size.height)
-    lineTo(0f, size.height)
-    close()
-}
 
-/** Shape from signal 03, gold from 05. The dot and waves remain fully opaque. */
 @Composable
 private fun LiveSignal(modifier: Modifier) {
-    val gold = com.darkwisp.app.ui.theme.PostillaPalette.Gold
-    val halo by rememberInfiniteTransition(label = "live-signal").animateFloat(
-        initialValue = 0.04f, targetValue = 0.19f,
+    val pulse by rememberInfiniteTransition(label = "live-signal").animateFloat(
+        initialValue = .89f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
-        label = "live-halo"
+        label = "live-waves"
     )
-    Canvas(modifier) {
-        val unit = size.minDimension / 54f
-        drawCircle(gold, radius = 26f * unit, alpha = halo)
-        drawCircle(gold, radius = 5.22f * unit)
+    Canvas(modifier.size(24.dp).background(MaterialTheme.colorScheme.surface, CircleShape).padding(2.dp)) {
+        drawCircle(Color(0xFFD8B363))
+        val unit = size.minDimension * pulse / 64f
+        drawCircle(Color.Black, radius = 5.22f * unit)
         val stroke = Stroke(width = 5.3f * unit, cap = StrokeCap.Round)
         for (index in 0..1) {
             val radius = (if (index == 0) 13.24f else 23.93f) * unit
             val origin = Offset(center.x - radius, center.y - radius)
             val bounds = Size(radius * 2f, radius * 2f)
-            drawArc(gold, -44.3f, 88.6f, false, origin, bounds, style = stroke)
-            drawArc(gold, 135.7f, 88.6f, false, origin, bounds, style = stroke)
-        }
-    }
-}
-
-@Composable
-private fun AtelierStoryTile(imageUrl: String?, avatarUrl: String?, unseen: Boolean, live: Boolean, onClick: () -> Unit,
-    description: String? = null) {
-    val surface = MaterialTheme.colorScheme.surface
-    val palette = com.darkwisp.app.ui.theme.PostillaPalette
-    Box(Modifier.size(58.dp).clickable(onClick = onClick, onClickLabel = description)) {
-        Box(Modifier.align(Alignment.TopEnd).size(48.dp, 54.dp)
-            .clip(RoundedCornerShape(topStart = 8.dp, topEnd = if (unseen) 0.dp else 8.dp,
-                bottomStart = 2.dp, bottomEnd = 8.dp))
-            .then(if (unseen) Modifier.clip(AtelierCutCorner) else Modifier)
-            .background(palette.Ivory)) {
-            (imageUrl ?: avatarUrl)?.let { url ->
-                AsyncImage(model = com.darkwisp.app.images.displayModel(url, 128),
-                    contentDescription = description, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-            }
-        }
-        if (live) {
-            LiveSignal(Modifier.align(Alignment.TopEnd).size(17.dp))
-        } else if (unseen) {
-            Image(painterResource(R.drawable.forma_story_tab), null,
-                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(palette.Pigment),
-                modifier = Modifier.align(Alignment.TopEnd).size(17.dp))
-        }
-        Box(Modifier.align(Alignment.BottomStart).size(23.dp).background(surface, CircleShape), contentAlignment = Alignment.Center) {
-            ProfilePicture(url = avatarUrl, size = 20)
+            drawArc(Color.Black, -44.3f, 88.6f, false, origin, bounds, style = stroke)
+            drawArc(Color.Black, 135.7f, 88.6f, false, origin, bounds, style = stroke)
         }
     }
 }

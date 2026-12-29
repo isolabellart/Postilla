@@ -24,7 +24,8 @@ data class ProfileData(
      */
     val clinkOffer: String? = null,
     val updatedAt: Long,
-    val bancarella: String? = null
+    val bancarella: String? = null,
+    val website: String? = null
 ) {
     val displayString: String
         get() = displayName.takeUnlessBlank()
@@ -53,6 +54,7 @@ data class ProfileData(
                             ?: obj["offer"]?.jsonPrimitive?.content
                         ).takeUnlessBlank(),
                     bancarella = catalogUrl((obj["bancarella"] as? kotlinx.serialization.json.JsonPrimitive)?.content),
+                    website = catalogUrl((obj["website"] as? kotlinx.serialization.json.JsonPrimitive)?.content),
                     updatedAt = event.created_at
                 )
             } catch (_: Exception) {

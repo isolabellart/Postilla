@@ -116,6 +116,8 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
     private var topRelayUrls: List<String> = emptyList()
 
     private var extendedNetworkRepoRef: ExtendedNetworkRepository? = null
+    private val _articlesLoading = MutableStateFlow(false)
+    val articlesLoading: StateFlow<Boolean> = _articlesLoading
     private var isLoadingMoreNotes = false
     private var profileEventsJob: Job? = null
     private var initialHistoryJob: Job? = null
@@ -174,6 +176,7 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
         initialHistoryJob?.cancel()
         historyJob?.cancel()
         historyGeneration++
+        _articlesLoading.value = true
         noteHistory.clear()
         articleHistory.clear()
         isLoadingMoreNotes = false
@@ -276,6 +279,10 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
 
         val initialPages = mutableMapOf<Pair<String, String>, MutableMap<String, Long>>()
         initialHistoryJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                withTimeoutOrNull(12_000) { relayPool.eoseSignals.first { it == "userarticles" } }
+                if (!isLoadingMoreNotes) _articlesLoading.value = false
+            }
             relayPool.relayEoseSignals.collect { signal ->
                 val cursors = when (signal.subscriptionId) {
                     "userposts" -> noteHistory
@@ -804,20 +811,24 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadMoreNotes() {
+    fun loadMoreNotes(articlesOnly: Boolean = false) {
         if (isLoadingMoreNotes) return
         val pool = relayPoolRef ?: return
         isLoadingMoreNotes = true
+        _articlesLoading.value = true
         val generation = historyGeneration
         historyJob = viewModelScope.launch {
             try {
                 kotlinx.coroutines.coroutineScope {
-                    launch { pageHistory(pool, "userposts-more", listOf(1, Nip22.KIND_COMMENT, 5, 6, 1068, 6969, 20, 21, 22,
+                    if (!articlesOnly) launch { pageHistory(pool, "userposts-more", listOf(1, Nip22.KIND_COMMENT, 5, 6, 1068, 6969, 20, 21, 22,
                         Nip71.KIND_VIDEO_ADDRESSABLE_HORIZONTAL, Nip71.KIND_VIDEO_ADDRESSABLE_VERTICAL), noteHistory) }
                     launch { pageHistory(pool, "userarticles-more", listOf(30023), articleHistory) }
                 }
             } finally {
-                if (generation == historyGeneration) isLoadingMoreNotes = false
+                if (generation == historyGeneration) {
+                    isLoadingMoreNotes = false
+                    _articlesLoading.value = false
+                }
             }
         }
     }

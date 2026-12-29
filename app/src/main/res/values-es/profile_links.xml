@@ -1,0 +1,9 @@
+<resources>
+    <string name="profile_web_label">Sitio web o escaparate</string>
+    <string name="profile_web_help">Introduce la dirección de tu sitio web o de tu Bancarella. Déjalo en blanco para usar tu escaparate de Nostr.</string>
+    <string name="profile_website">Sitio web</string>
+    <string name="profile_no_articles">No hay artículos publicados</string>
+    <string name="rail_unseen">Historia sin ver</string>
+    <string name="rail_seen">Historia vista</string>
+    <string name="profile_save_error">No se pudo guardar el perfil. Vuelve a cargarlo e inténtalo de nuevo.</string>
+</resources>
