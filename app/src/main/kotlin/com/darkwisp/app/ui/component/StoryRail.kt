@@ -210,97 +210,93 @@ fun StoryRail(
         if (mine == null) ordered else ordered.partition { it.group === mine }.let { (own, rest) -> own + rest }
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+    LazyRow(
+        state = railState,
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 58.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Top
     ) {
-        // This action belongs to the account and stays outside the scrolling timeline.
         if (showStories && currentUserPubkey != null) {
-            val description = stringResource(R.string.story_new)
-            Box(Modifier.padding(start = 12.dp).size(58.dp)
-                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onAddStory)) {
-                ProfilePicture(url = myProfile?.picture, size = 52, modifier = Modifier.align(Alignment.Center).clearAndSetSemantics { })
-                Box(Modifier.align(Alignment.TopEnd).size(24.dp)
-                    .background(MaterialTheme.colorScheme.surface, CircleShape).padding(2.dp)
-                    .background(com.darkwisp.app.ui.theme.PostillaPalette.Pigment, CircleShape),
-                    contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Add, contentDescription = description, modifier = Modifier.size(16.dp),
-                        tint = androidx.compose.ui.graphics.Color.White)
+            item(key = "story-create") {
+                val description = stringResource(R.string.story_new)
+                Box(Modifier.size(58.dp)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onAddStory)) {
+                    ProfilePicture(url = myProfile?.picture, size = 52, modifier = Modifier.align(Alignment.Center).clearAndSetSemantics { })
+                    Box(Modifier.align(Alignment.TopEnd).size(24.dp)
+                        .background(MaterialTheme.colorScheme.surface, CircleShape).padding(2.dp)
+                        .background(com.darkwisp.app.ui.theme.PostillaPalette.Pigment, CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Add, contentDescription = description, modifier = Modifier.size(16.dp),
+                            tint = androidx.compose.ui.graphics.Color.White)
+                    }
                 }
             }
         }
-        LazyRow(
-            state = railState,
-            modifier = Modifier.weight(1f).heightIn(min = 58.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            items(timeline, key = { it.key }) { entry ->
-                val group = entry.group
-                val stream = entry.stream
-                val pubkey = group?.pubkey ?: stream?.activity?.streamerPubkey
-                    ?: stream?.activity?.hostPubkey ?: return@items
-                val version by remember(pubkey) { eventRepo.profileVersionFor(pubkey) }.collectAsState(initial = 0)
-                val profile = remember(pubkey, version) { eventRepo.getProfileData(pubkey) }
-                val label = profile?.displayString ?: pubkey.take(8)
-                val unseen = group?.hasUnseen == true
-                val status = stringResource(when {
-                    stream != null -> R.string.tab_live
-                    unseen -> R.string.rail_unseen
-                    else -> R.string.rail_seen
-                })
-                Column(Modifier.width(64.dp)
-                    .semantics { stateDescription = status }
-                    .clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                        if (stream != null) liveTarget = stream
-                        else if (group != null) onOpenGroup(group)
-                    }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
-                        if (unseen && stream == null) {
-                            Box(Modifier.matchParentSize().border(1.5.dp, Color(0xFFB8734F), CircleShape))
+        items(timeline, key = { it.key }) { entry ->
+            val group = entry.group
+            val stream = entry.stream
+            val pubkey = group?.pubkey ?: stream?.activity?.streamerPubkey
+                ?: stream?.activity?.hostPubkey ?: return@items
+            val version by remember(pubkey) { eventRepo.profileVersionFor(pubkey) }.collectAsState(initial = 0)
+            val profile = remember(pubkey, version) { eventRepo.getProfileData(pubkey) }
+            val label = profile?.displayString ?: pubkey.take(8)
+            val unseen = group?.hasUnseen == true
+            val status = stringResource(when {
+                stream != null -> R.string.tab_live
+                unseen -> R.string.rail_unseen
+                else -> R.string.rail_seen
+            })
+            Column(Modifier.width(64.dp)
+                .semantics { stateDescription = status }
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                    if (stream != null) liveTarget = stream
+                    else if (group != null) onOpenGroup(group)
+                }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
+                    if (unseen && stream == null) {
+                        Box(Modifier.matchParentSize().border(1.5.dp, Color(0xFFB8734F), CircleShape))
+                    }
+                    ProfilePicture(url = profile?.picture, size = 52, modifier = Modifier.clearAndSetSemantics { })
+                    if (stream != null) LiveSignal(Modifier.align(Alignment.TopEnd))
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+            }
+        }
+
+        if (showStories && trackedOwnStories.isNotEmpty()) {
+            item(key = "story-manager") {
+                val dueCount = trackedOwnStories.count { it.status == StoryCleanupStatus.WAITING }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .width(64.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenManager)
+                        ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Outlined.History,
+                                contentDescription = stringResource(R.string.story_manage),
+                                tint = if (dueCount > 0) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        ProfilePicture(url = profile?.picture, size = 52, modifier = Modifier.clearAndSetSemantics { })
-                        if (stream != null) LiveSignal(Modifier.align(Alignment.TopEnd))
                     }
                     Spacer(Modifier.height(2.dp))
-                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
-                }
-            }
-
-            if (showStories && trackedOwnStories.isNotEmpty()) {
-                item(key = "story-manager") {
-                    val dueCount = trackedOwnStories.count { it.status == StoryCleanupStatus.WAITING }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .width(64.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onOpenManager)
-                            ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Outlined.History,
-                                    contentDescription = stringResource(R.string.story_manage),
-                                    tint = if (dueCount > 0) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = if (dueCount > 0) stringResource(R.string.story_rail_cleanup_count, dueCount) else stringResource(R.string.story_rail_archive),
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = if (dueCount > 0) stringResource(R.string.story_rail_cleanup_count, dueCount) else stringResource(R.string.story_rail_archive),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

@@ -17,6 +17,7 @@ import com.darkwisp.app.nostr.Nip65
 import com.darkwisp.app.nostr.NipA3
 import com.darkwisp.app.nostr.LocalSigner
 import com.darkwisp.app.nostr.NostrEvent
+import com.darkwisp.app.repo.ZapTarget
 import com.darkwisp.app.nostr.NostrSigner
 import com.darkwisp.app.nostr.ProfileData
 import com.darkwisp.app.relay.OutboxRouter
@@ -587,7 +588,7 @@ class UserProfileViewModel(app: Application) : AndroidViewModel(app) {
         val router = outboxRouterRef
         if (router != null) {
             val eventsByAuthor = mapOf(targetPubkey to eventIds)
-            router.subscribeEngagementByAuthors("user-engage", eventsByAuthor, activeEngagementSubIds)
+            router.subscribeEngagementByAuthors("user-engage", eventsByAuthor, activeEngagementSubIds, articles = ZapTarget.articles(_rootNotes.value))
         } else {
             // Fallback: no router available, use read relays
             eventIds.chunked(50).forEachIndexed { index, batch ->

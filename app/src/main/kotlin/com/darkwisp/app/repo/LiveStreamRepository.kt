@@ -37,6 +37,7 @@ class LiveStreamRepository {
     private val _currentChatMessages = MutableStateFlow<List<LiveChatMessage>>(emptyList())
     val currentChatMessages: StateFlow<List<LiveChatMessage>> = _currentChatMessages
 
+    private val payments = ZapLedger(512)
     private val _streamZapTotal = MutableStateFlow(0L)
     val streamZapTotal: StateFlow<Long> = _streamZapTotal
 
@@ -159,11 +160,11 @@ class LiveStreamRepository {
      * Handle a stream-level zap receipt (kind 9735 with a-tag).
      * Inserts a zap announcement message into the chat list.
      */
-    fun addStreamZap(event: NostrEvent, aTagValue: String) {
-        if (!seenChatIds.add("zap-${event.id}")) return
-        val sats = Nip57.getZapAmountSats(event)
-        if (sats <= 0) return
+    @Synchronized fun addStreamZap(event: NostrEvent, aTagValue: String) {
+        val (hash, msats) = com.darkwisp.app.nostr.ZapReceipts.verifiedPayment(event) ?: return
         val zapperPubkey = Nip57.getZapperPubkey(event) ?: return
+        if (!payments.record(aTagValue, hash, msats, null, false)) return
+        val sats = msats / 1000L
         val zapMessage = Nip57.getZapMessage(event)
 
         val msg = LiveChatMessage(
@@ -182,19 +183,15 @@ class LiveStreamRepository {
         }
 
         if (aTagValue == currentStreamKey) {
-            _streamZapTotal.value += sats
+            _streamZapTotal.value = payments.sats(aTagValue)
             emitCurrentChat()
         }
     }
 
-    fun setCurrentStream(aTagValue: String?) {
+    @Synchronized fun setCurrentStream(aTagValue: String?) {
         currentStreamKey = aTagValue
         if (aTagValue != null) {
-            // Recalculate stream zap total from existing messages
-            val msgs = chatMessages[aTagValue]
-            _streamZapTotal.value = if (msgs != null) {
-                synchronized(msgs) { msgs.filter { it.isZapAnnouncement }.sumOf { it.zapAmountSats } }
-            } else 0L
+            _streamZapTotal.value = payments.sats(aTagValue)
             emitCurrentChat()
         } else {
             _streamZapTotal.value = 0L
@@ -219,7 +216,8 @@ class LiveStreamRepository {
         } else emptyList()
     }
 
-    fun clear() {
+    @Synchronized fun clear() {
+        payments.clear()
         streams.clear()
         chatMessages.clear()
         seenChatIds.clear()

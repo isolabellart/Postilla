@@ -5,6 +5,7 @@ import android.util.Log
 import com.darkwisp.app.nostr.ClientMessage
 import com.darkwisp.app.nostr.Filter
 import com.darkwisp.app.nostr.NostrEvent
+import com.darkwisp.app.repo.ZapTarget
 import com.darkwisp.app.nostr.ProfileData
 import com.darkwisp.app.relay.ConsoleLogType
 import com.darkwisp.app.relay.OutboxRouter
@@ -755,12 +756,19 @@ class FeedSubscriptionManager(
         _relayFeedStatus.value = RelayFeedStatus.Subscribing
         relayFeedEoseJob = scope.launch {
             try {
-                val events = fetchDittoTrendingNotes(
-                    generation = generation,
-                    subscriptionId = relayFeedSubId,
-                    timeframe = timeframe,
-                    sort = sort
-                )
+                val id = relayFeedSubId
+                val articles = async {
+                    try {
+                        fetchDittoTrending(generation, "$id-articles", timeframe, sort, articlesOnly = true)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+                val notes = fetchDittoTrending(generation, id, timeframe, sort)
+                val freshArticles = articles.await()
+                val events = (notes + freshArticles).distinctBy { it.id }
                 if (relayFeedGeneration != generation) return@launch
                 if (events.isEmpty()) {
                     _relayFeedStatus.value = RelayFeedStatus.NoEvents
@@ -815,7 +823,7 @@ class FeedSubscriptionManager(
         relayFeedEoseJob = scope.launch {
             try {
                 // Discover authors from Ditto's NIP-50 rising feed; no third-party trends API.
-                val events = fetchDittoTrendingNotes(
+                val events = fetchDittoTrending(
                     generation = generation,
                     subscriptionId = relayFeedSubId,
                     timeframe = _trendingTimeframe.value,
@@ -843,30 +851,34 @@ class FeedSubscriptionManager(
         }
     }
 
-    private suspend fun fetchDittoTrendingNotes(
+    private suspend fun fetchDittoTrending(
         generation: Int,
         subscriptionId: String,
         timeframe: TrendingTimeframe,
-        sort: DittoTrendingSort
+        sort: DittoTrendingSort,
+        articlesOnly: Boolean = false
     ): List<NostrEvent> {
+        val kind = if (articlesOnly) Nip23.KIND_LONG_FORM else 1
+        val limit = if (articlesOnly) 40 else 200
         val collected = linkedMapOf<String, NostrEvent>()
         val collector = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             relayPool.relayEvents.collect { relayEvent ->
                 if (relayEvent.subscriptionId != subscriptionId || relayFeedGeneration != generation) return@collect
                 val event = relayEvent.event
-                if (event.kind == 1) {
+                if (event.kind == kind) {
                     synchronized(collected) {
-                        if (event.id !in collected) collected[event.id] = event
+                        if (collected.size < limit && event.id !in collected) collected[event.id] = event
                     }
                 }
             }
         }
         val eoseAwaiter = scope.async(start = CoroutineStart.UNDISPATCHED) {
-            subManager.awaitEoseWithTimeout(subscriptionId, timeoutMs = 12_000)
+            subManager.awaitEoseWithTimeout(subscriptionId, timeoutMs = if (articlesOnly) 4_000L else 12_000L)
         }
         try {
             val since = System.currentTimeMillis() / 1000L - timeframe.hours * 3600L
-            val filter = DittoTrendingQuery.buildFilter(since = since, sort = sort, limit = 200)
+            val filter = if (articlesOnly) DittoTrendingQuery.articleFilter(since, sort)
+                else DittoTrendingQuery.buildFilter(since = since, sort = sort, limit = 200)
             val sent = relayPool.sendToRelayOrEphemeral(
                 RelayConfig.DITTO_RELAY_URL,
                 ClientMessage.req(subscriptionId, filter),
@@ -877,13 +889,13 @@ class FeedSubscriptionManager(
             val eoseReceived = eoseAwaiter.await()
             val snapshot = synchronized(collected) { collected.values.toList() }
             val verified = withContext(processingContext) {
-                snapshot.filter { it.kind == 1 && runCatching { it.verifySignature() }.getOrDefault(false) }
+                snapshot.filter { it.kind == kind && (!articlesOnly || it.created_at >= since) && runCatching { it.verifySignature() }.getOrDefault(false) }
                     .distinctBy { it.id }
             }
             if (verified.isEmpty() && !eoseReceived) {
                 throw IllegalStateException("Ditto relay did not answer before the timeout")
             }
-            return verified
+            return if (articlesOnly) DittoTrendingQuery.currentArticles(verified) else verified
         } finally {
             eoseAwaiter.cancel()
             collector.cancel()
@@ -926,7 +938,7 @@ class FeedSubscriptionManager(
     }
 
     private suspend fun fetchDittoEventStats(ids: List<String>, generation: Int) {
-        ids.distinct().take(200).chunked(100).forEachIndexed { index, chunk ->
+        ids.distinct().take(240).chunked(100).forEachIndexed { index, chunk ->
             if (relayFeedGeneration != generation) return
             val subId = "trending-ditto-stats-$generation-$index"
             val collector = scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1192,7 +1204,7 @@ class FeedSubscriptionManager(
             eventsByAuthor.getOrPut(event.pubkey) { mutableListOf() }.add(event.id)
         }
         val safetyNet = relayScoreBoard.getScoredRelays().take(5).map { it.url }
-        val relayCount = outboxRouter.subscribeEngagementByAuthors(batchSubId, eventsByAuthor, activeEngagementSubIds, safetyNet)
+        val relayCount = outboxRouter.subscribeEngagementByAuthors(batchSubId, eventsByAuthor, activeEngagementSubIds, safetyNet, articles = ZapTarget.articles(newEvents))
         engagementState.register(batchSubId, newEvents.map { it.id }.toSet())
 
         if (relayCount > 0) {
@@ -1379,12 +1391,13 @@ class FeedSubscriptionManager(
         }
         val safetyNet = relayScoreBoard.getScoredRelays().take(5).map { it.url }
         val since = notifRepo.getLatestNotifTimestamp()?.let { it - 5 * 60 }
-        outboxRouter.subscribeEngagementByAuthors("engage-notif", eventsByAuthor, activeEngagementSubIds, safetyNet, since)
+        val articles = ZapTarget.articles(eventIds.mapNotNull { eventRepo.peekEvent(it) })
+        outboxRouter.subscribeEngagementByAuthors("engage-notif", eventsByAuthor, activeEngagementSubIds, safetyNet, since, articles)
 
         val zapSubId = "engage-notif-zap"
         activeEngagementSubIds.add(zapSubId)
         val zapFilters = eventIds.chunked(OutboxRouter.MAX_ETAGS_PER_FILTER).map { chunk ->
-            Filter(kinds = listOf(9735), eTags = chunk, since = since)
+            Filter(kinds = listOf(9735), eTags = chunk, limit = 500)
         }
         val zapMsg = if (zapFilters.size == 1) ClientMessage.req(zapSubId, zapFilters[0])
         else ClientMessage.req(zapSubId, zapFilters)

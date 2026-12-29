@@ -61,6 +61,8 @@ Preview 2.0.29 encrypts private message content, attachment keys, reactions and 
 
 Living Mark keeps public signed receipts, payment identifiers, the verified service public key, Lightning address and validation time locally to reconstruct the artwork. Provider metadata can be requested to check incoming Zaps. Postilla does not treat an unverified receipt as proof of income.
 
+For public posts with Zap receipts, Postilla can fetch the author’s Lightning service key over HTTPS to authenticate payments. The service sees the public Lightning address and connection metadata (including the source IP or proxy exit). This lookup sends no payment request, event ID, reader identity or invoice.
+
 A crash report is written to app-internal storage when the app crashes. It includes the timestamp, app version, device manufacturer/model, Android version, and stack trace. It is **not automatically uploaded**. If the user chooses **Send Report**, the report is sent as a NIP-17 encrypted message to the Postilla developer through the app's fixed report-relay list.
 
 Optional diagnostic logging is disabled by default. When enabled by the user, diagnostic logs are stored in app-internal storage. The user may inspect, clear, or share those logs from the app's diagnostic flow. Shared logs may contain technical details and should be reviewed before sending.

@@ -25,6 +25,17 @@ class OutboxRouter(
          * exceed their limit. Chunking e-tags into multi-filter REQs avoids silent rejections.
          */
         const val MAX_ETAGS_PER_FILTER = 150
+
+        // Receipt history is independent of notification cursors and busy reply threads.
+        internal fun engagementFilters(ids: List<String>, since: Long?, articles: Map<String, String>): List<Filter> =
+            ids.distinct().chunked(MAX_ETAGS_PER_FILTER).flatMap { chunk ->
+                val addresses = chunk.mapNotNull { articles[it] }.distinct()
+                buildList<Filter> {
+                    add(Filter(kinds = listOf(1, Nip22.KIND_COMMENT, 5, 6, 7, 1018), eTags = chunk, limit = 500, since = since))
+                    add(Filter(kinds = listOf(9735), eTags = chunk, limit = 500))
+                    if (addresses.isNotEmpty()) add(Filter(kinds = listOf(9735), aTags = addresses, limit = 500))
+                }
+            }
     }
 
     /**
@@ -460,7 +471,8 @@ class OutboxRouter(
         eventsByAuthor: Map<String, List<String>>,
         activeSubIds: MutableList<String>,
         safetyNetRelays: List<String> = emptyList(),
-        since: Long? = null
+        since: Long? = null,
+        articles: Map<String, String> = emptyMap()
     ): Int {
         val targetedRelays = mutableSetOf<String>()
 
@@ -479,49 +491,22 @@ class OutboxRouter(
             }
         }
 
-        // Single sub ID sent to each relevant inbox relay — each relay independently
-        // tracks its own subscription, and closeOnAllRelays(prefix) cleans up all of them.
-        activeSubIds.add(prefix)
-
-        for ((relayUrl, eventIds) in relayToEventIds) {
-            val uniqueIds = eventIds.distinct()
-            val filters = uniqueIds.chunked(MAX_ETAGS_PER_FILTER).map { chunk ->
-                Filter(kinds = listOf(1, Nip22.KIND_COMMENT, 5, 6, 7, 1018, 9735), eTags = chunk, limit = 500, since = since)
-            }
-            val msg = if (filters.size == 1) ClientMessage.req(prefix, filters[0])
-            else ClientMessage.req(prefix, filters)
-            if (relayPool.sendToRelayOrEphemeral(relayUrl, msg)) {
-                targetedRelays.add(relayUrl)
-            }
-        }
-
-        // Fallback: authors without known relay lists → send to our read relays
+        // A second REQ using the same ID replaces the first on that relay. Union
+        // inbox, fallback and safety-net IDs before sending one request per URL.
         if (fallbackEventIds.isNotEmpty()) {
-            val uniqueIds = fallbackEventIds.distinct()
-            val filters = uniqueIds.chunked(MAX_ETAGS_PER_FILTER).map { chunk ->
-                Filter(kinds = listOf(1, Nip22.KIND_COMMENT, 5, 6, 7, 1018, 9735), eTags = chunk, limit = 500, since = since)
+            for (url in relayPool.getReadRelayUrls()) {
+                relayToEventIds.getOrPut(url) { mutableListOf() }.addAll(fallbackEventIds)
             }
-            val msg = if (filters.size == 1) ClientMessage.req(prefix, filters[0])
-            else ClientMessage.req(prefix, filters)
-            relayPool.sendToReadRelays(msg)
         }
-
-        // Safety net: send engagement queries for ALL event IDs to high-coverage relays.
-        // Catches engagement from authors whose inbox relays we don't know.
-        if (safetyNetRelays.isNotEmpty()) {
-            val allEventIds = eventsByAuthor.values.flatten().distinct()
-            if (allEventIds.isNotEmpty()) {
-                val filters = allEventIds.chunked(MAX_ETAGS_PER_FILTER).map { chunk ->
-                    Filter(kinds = listOf(1, Nip22.KIND_COMMENT, 5, 6, 7, 1018, 9735), eTags = chunk, limit = 500, since = since)
-                }
-                val msg = if (filters.size == 1) ClientMessage.req(prefix, filters[0])
-                else ClientMessage.req(prefix, filters)
-                for (url in safetyNetRelays) {
-                    if (relayPool.sendToRelayOrEphemeral(url, msg)) {
-                        targetedRelays.add(url)
-                    }
-                }
-            }
+        val allIds = eventsByAuthor.values.flatten().distinct()
+        for (url in safetyNetRelays.distinct()) {
+            relayToEventIds[url] = allIds.toMutableList()
+        }
+        activeSubIds.add(prefix)
+        for ((url, ids) in relayToEventIds) {
+            if (ids.isEmpty()) continue
+            val message = ClientMessage.req(prefix, engagementFilters(ids, since, articles))
+            if (relayPool.sendToRelayOrEphemeral(url, message)) targetedRelays.add(url)
         }
 
         return targetedRelays.size

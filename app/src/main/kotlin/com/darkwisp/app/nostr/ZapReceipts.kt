@@ -22,18 +22,31 @@ internal object ZapReceipts {
         providers[address]?.takeIf { it.expires > System.nanoTime() }
     }
 
-    // Only the active account's own address may trigger automatic resolution.
-    // Other profiles use provider information learned during user-initiated lookups.
-    suspend fun authenticate(event: NostrEvent, recipient: String, address: String, own: Boolean): Boolean {
+    private val publicLookups = Array(4) { Mutex() }
+
+    suspend fun authenticate(event: NostrEvent, recipient: String, address: String, own: Boolean,
+                             publicTarget: Boolean = false): Boolean {
         if (address.isBlank() || recipient != event.unique("p")) return false
-        if (own && cached(address) == null) lookup.withLock {
-            if (cached(address) == null) {
-                val info = Nip57.resolveLud16(address, HttpClientFactory.getShortTimeoutClient())
-                rememberProvider(address, info?.takeIf { it.allowsNostr }?.nostrPubkey)
+        val provider = cached(address)
+        if (provider == null && !own && !publicTarget) return false
+        if (provider != null && !event.pubkey.equals(provider.key, true)) return false
+        // Validate the request, signatures and invoice before contacting any service.
+        val proof = parseProof(event, recipient) ?: return false
+        if (provider == null) {
+            val lock = if (own) lookup else publicLookups[address.hashCode() and 3]
+            lock.withLock {
+                if (cached(address) == null) {
+                    val base = HttpClientFactory.getShortTimeoutClient()
+                    val client = if (own) base else base.newBuilder()
+                        .dns(PublicCatalogDns).followRedirects(false).followSslRedirects(false)
+                        .retryOnConnectionFailure(false).callTimeout(4, java.util.concurrent.TimeUnit.SECONDS).build()
+                    val info = Nip57.resolveLud16(address, client)
+                    if (cached(address) == null) rememberProvider(address, info?.takeIf { it.allowsNostr }?.nostrPubkey)
+                }
             }
         }
         val signer = cached(address)?.key ?: return false
-        val proof = checkReceipt(event, recipient, signer) ?: return false
+        if (!event.pubkey.equals(signer, true)) return false
         synchronized(this) {
             if (verified.size >= 4096) verified.remove(verified.keys.first())
             verified[event.id] = proof.hash to proof.msats
@@ -48,8 +61,11 @@ internal object ZapReceipts {
     private fun NostrEvent.unique(name: String) =
         tags.singleOrNull { it.firstOrNull() == name }?.getOrNull(1)
 
-    fun checkReceipt(receipt: NostrEvent, recipient: String, signer: String): Proof? = runCatching {
-        if (receipt.kind != 9735 || !receipt.pubkey.equals(signer, true) ||
+    fun checkReceipt(receipt: NostrEvent, recipient: String, signer: String): Proof? =
+        if (receipt.pubkey.equals(signer, true)) parseProof(receipt, recipient) else null
+
+    private fun parseProof(receipt: NostrEvent, recipient: String): Proof? = runCatching {
+        if (receipt.kind != 9735 ||
             receipt.unique("p") != recipient || !receipt.verifySignature()) return null
         val raw = receipt.unique("description")?.takeIf { it.length <= 65536 } ?: return null
         val request = NostrEvent.fromJson(raw)

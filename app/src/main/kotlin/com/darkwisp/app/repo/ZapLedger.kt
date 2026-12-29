@@ -4,9 +4,9 @@ package com.darkwisp.app.repo
 internal class ZapLedger(private val capacity: Int) {
     init { require(capacity > 0) }
 
+    private class Payment(val msats: Long, val detail: ZapDetail?, val own: Boolean)
     private class Entry {
-        val hashes = mutableSetOf<String>()
-        val details = mutableListOf<ZapDetail>()
+        val payments = linkedMapOf<String, Payment>()
         var msats = 0L
         var own = false
     }
@@ -17,16 +17,24 @@ internal class ZapLedger(private val capacity: Int) {
     fun record(target: String, hash: String, msats: Long, detail: ZapDetail?, own: Boolean): Boolean {
         if (target.isBlank() || hash.isBlank() || msats <= 0) return false
         val entry = targets.getOrPut(target) { Entry() }
-        if (msats > Long.MAX_VALUE - entry.msats || !entry.hashes.add(hash)) return false
+        if (msats > Long.MAX_VALUE - entry.msats || hash in entry.payments) return false
         entry.msats += msats
-        if (detail != null) entry.details.add(detail)
+        entry.payments[hash] = Payment(msats, detail, own)
         if (own) entry.own = true
         if (targets.size > capacity) targets.remove(targets.keys.first())
         return true
     }
 
+    // A receipt can be verified before its e-tag is known to identify an article.
+    @Synchronized fun bind(id: String, coordinate: String): Boolean {
+        if (id == coordinate) return false
+        val initial = targets.remove(id) ?: return false
+        initial.payments.forEach { (hash, p) -> record(coordinate, hash, p.msats, p.detail, p.own) }
+        return true
+    }
+
     @Synchronized fun sats(target: String): Long = (targets[target]?.msats ?: 0L) / 1000L
-    @Synchronized fun details(target: String): List<ZapDetail> = targets[target]?.details?.toList().orEmpty()
+    @Synchronized fun details(target: String): List<ZapDetail> = targets[target]?.payments?.values?.mapNotNull { it.detail }.orEmpty()
     @Synchronized fun hasOwn(target: String): Boolean = targets[target]?.own == true
     @Synchronized fun clear() = targets.clear()
 }

@@ -126,7 +126,7 @@ class PostillaNotificationService : Service() {
     )
 
     private data class PendingProfileLookup(
-        val relayUrl: String,
+        val relays: MutableSet<String>,
         val subscriptionId: String,
         val notifications: MutableList<NotificationPayload>
     )
@@ -137,6 +137,9 @@ class PostillaNotificationService : Service() {
     )
 
     private val notificationProfiles = LruCache<String, NotificationProfile>(MAX_PROFILE_CACHE_ENTRIES)
+    private val avatarBitmaps = object : LruCache<String, Bitmap>(2 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
     private val profileLookups = LinkedHashMap<String, PendingProfileLookup>()
     private val profileLookupTimeouts = mutableMapOf<String, Runnable>()
     private val avatarLoads = mutableSetOf<String>()
@@ -944,12 +947,12 @@ class PostillaNotificationService : Service() {
         payload: NotificationPayload
     ) {
         if (!isSpamModerationCandidate(event)) {
-            showNotificationForActor(relayUrl, payload)
+            serviceScope.launch { showNotificationForActor(relayUrl, payload) }
             return
         }
         val spamFilter = backgroundSpamFilter
         if (spamFilter == null) {
-            showNotificationForActor(relayUrl, payload)
+            serviceScope.launch { showNotificationForActor(relayUrl, payload) }
             return
         }
         val generation = connectionGeneration
@@ -992,21 +995,43 @@ class PostillaNotificationService : Service() {
         ?.takeIf { it.isNotBlank() }
         ?.take(MAX_NOTIFICATION_PREVIEW_CHARS)
 
-    private fun showNotificationForActor(relayUrl: String, payload: NotificationPayload) {
+    private suspend fun showNotificationForActor(relayUrl: String, payload: NotificationPayload) {
         val pubkey = payload.actorPubkey
         if (pubkey.isNullOrBlank()) {
             postNativeNotification(payload, profile = null, isUpdate = false)
             return
         }
-        val cached = notificationProfiles.get(pubkey)
-        if (cached != null) {
-            postNativeNotification(payload, cached, isUpdate = false)
-            return
+        val generation = connectionGeneration
+        val account = config.userPubkey
+        // ProfileRepository stores serialized ProfileData under p_<pubkey>. Never read disk on main.
+        val stored = withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = getSharedPreferences("wisp_profiles", MODE_PRIVATE)
+                    .getString("p_$pubkey", null) ?: return@runCatching null
+                val obj = JSONObject(raw)
+                if (obj.optString("pubkey") != pubkey) return@runCatching null
+                notificationProfile(obj)
+            }.getOrNull()
         }
+        if (stopped || generation != connectionGeneration || account != config.userPubkey) return
+        val cached = notificationProfiles.get(pubkey) ?: stored
+        postNativeNotification(payload, cached, isUpdate = false)
+        if (cached?.pictureUrl == null) requestProfileMetadata(relayUrl, pubkey, payload)
+    }
 
-        // Do not delay delivery while fetching kind-0: show a useful fallback first.
-        postNativeNotification(payload, profile = null, isUpdate = false)
-        requestProfileMetadata(relayUrl, pubkey, payload)
+    private fun notificationProfile(metadata: JSONObject): NotificationProfile? {
+        val displayName = NoticeIdentity.name(
+            metadata.optString("display_name").takeIf { it.isNotBlank() } ?: metadata.optString("displayName"),
+            metadata.optString("name")
+        ) ?: return null
+        val pictureUrl = metadata.optString("picture").trim().takeIf { raw ->
+            raw.length <= MAX_AVATAR_URL_LENGTH &&
+                runCatching {
+                    val uri = Uri.parse(raw)
+                    uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null
+                }.getOrDefault(false)
+        }
+        return NotificationProfile(displayName, pictureUrl)
     }
 
     private fun requestProfileMetadata(relayUrl: String, pubkey: String, payload: NotificationPayload) {
@@ -1018,11 +1043,11 @@ class PostillaNotificationService : Service() {
             return
         }
         if (profileLookups.size >= MAX_PROFILE_LOOKUPS) return
-        val socket = sockets[relayUrl] ?: return
-
+        val targets = NoticeIdentity.relays(relayUrl, payload.kind, config.readRelays.toList(), sockets.keys.toSet())
+        if (targets.isEmpty()) return
         nextProfileSubscriptionId++
         val subscriptionId = PROFILE_SUBSCRIPTION_PREFIX + nextProfileSubscriptionId
-        val lookup = PendingProfileLookup(relayUrl, subscriptionId, mutableListOf(payload))
+        val lookup = PendingProfileLookup(targets.toMutableSet(), subscriptionId, mutableListOf(payload))
         profileLookups[pubkey] = lookup
         val timeout = Runnable { closeProfileLookup(pubkey) }
         profileLookupTimeouts[pubkey] = timeout
@@ -1033,12 +1058,14 @@ class PostillaNotificationService : Service() {
             .put("authors", JSONArray().put(pubkey))
             .put("limit", 1)
         val request = JSONArray().put("REQ").put(subscriptionId).put(filter)
-        if (!socket.send(request.toString())) closeProfileLookup(pubkey)
+        val wire = request.toString()
+        lookup.relays.removeAll { sockets[it]?.send(wire) != true }
+        if (lookup.relays.isEmpty()) finishProfileLookup(pubkey)
     }
 
     private fun findProfileLookup(relayUrl: String, subscriptionId: String): Pair<String, PendingProfileLookup>? =
         profileLookups.entries.firstOrNull {
-            it.value.relayUrl == relayUrl && it.value.subscriptionId == subscriptionId
+            relayUrl in it.value.relays && it.value.subscriptionId == subscriptionId
         }?.let { it.key to it.value }
 
     private fun finishProfileLookup(pubkey: String): PendingProfileLookup? {
@@ -1048,7 +1075,8 @@ class PostillaNotificationService : Service() {
 
     private fun finishProfileLookup(relayUrl: String, subscriptionId: String, closeRelaySubscription: Boolean) {
         val lookup = findProfileLookup(relayUrl, subscriptionId) ?: return
-        finishProfileLookup(lookup.first)
+        lookup.second.relays.remove(relayUrl)
+        if (lookup.second.relays.isEmpty()) finishProfileLookup(lookup.first)
         if (closeRelaySubscription) {
             sockets[relayUrl]?.send(JSONArray().put("CLOSE").put(subscriptionId).toString())
         }
@@ -1056,20 +1084,14 @@ class PostillaNotificationService : Service() {
 
     private fun closeProfileLookup(pubkey: String) {
         val lookup = finishProfileLookup(pubkey) ?: return
-        sockets[lookup.relayUrl]?.send(
-            JSONArray().put("CLOSE").put(lookup.subscriptionId).toString()
-        )
+        val close = JSONArray().put("CLOSE").put(lookup.subscriptionId).toString()
+        lookup.relays.forEach { sockets[it]?.send(close) }
     }
 
     private fun clearProfileLookups() {
-        profileLookupTimeouts.values.forEach(handler::removeCallbacks)
-        profileLookupTimeouts.clear()
-        profileLookups.values.forEach { lookup ->
-            sockets[lookup.relayUrl]?.send(
-                JSONArray().put("CLOSE").put(lookup.subscriptionId).toString()
-            )
-        }
-        profileLookups.clear()
+        profileLookups.keys.toList().forEach(::closeProfileLookup)
+        notificationProfiles.evictAll()
+        avatarBitmaps.evictAll()
         pendingAvatarNotifications.clear()
         avatarLoads.clear()
     }
@@ -1078,22 +1100,10 @@ class PostillaNotificationService : Service() {
         val (pubkey, lookup) = findProfileLookup(relayUrl, subscriptionId) ?: return
         if (event.kind != 0 || event.pubkey != pubkey) return
         val metadata = runCatching { JSONObject(event.content) }.getOrNull() ?: return
-        val displayName = sequenceOf(
-            metadata.optString("display_name"),
-            metadata.optString("name")
-        ).map { it.trim().replace(Regex("\\s+"), " ").take(48) }
-            .firstOrNull { it.isNotBlank() } ?: "@${pubkey.take(10)}"
-        val pictureUrl = metadata.optString("picture").trim().takeIf { raw ->
-            raw.length <= MAX_AVATAR_URL_LENGTH &&
-                runCatching {
-                    val uri = Uri.parse(raw)
-                    uri.scheme == "https" && !uri.host.isNullOrBlank()
-                }.getOrDefault(false)
-        }
-        val profile = NotificationProfile(displayName, pictureUrl)
+        val profile = notificationProfile(metadata) ?: return
         notificationProfiles.put(pubkey, profile)
-        finishProfileLookup(pubkey)
-        sockets[relayUrl]?.send(JSONArray().put("CLOSE").put(subscriptionId).toString())
+        // A relay may have an older record without a picture. Keep the other requests alive.
+        if (profile.pictureUrl != null) closeProfileLookup(pubkey)
         lookup.notifications.forEach { postNativeNotification(it, profile, isUpdate = true) }
     }
 
@@ -1105,8 +1115,8 @@ class PostillaNotificationService : Service() {
         avatar: Bitmap? = null
     ) {
         val manager = getSystemService(NotificationManager::class.java) ?: return
+        val largeIcon = avatar ?: profile?.pictureUrl?.let(avatarBitmaps::get)
         val actorName = profile?.displayName
-            ?: payload.actorPubkey?.takeIf { it.length >= 8 }?.let { "@${it.take(10)}" }
             ?: if (payload.kind == 1059) getString(R.string.app_name)
             else getString(R.string.notification_actor_unknown)
         val action = getString(payload.actionResId)
@@ -1130,7 +1140,7 @@ class PostillaNotificationService : Service() {
             .setContentText(contentText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
             .setSubText(getString(R.string.app_name))
-            .setLargeIcon(avatar)
+            .setLargeIcon(largeIcon)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .setOnlyAlertOnce(isUpdate || (payload.kind == 1059 && payload.actorPubkey == null))
@@ -1184,7 +1194,7 @@ class PostillaNotificationService : Service() {
             dmTrace(if (payload.actorPubkey == null) "inbox_notice_posted" else "dm_posted")
         }
 
-        if (allowAvatarFetch && profile?.pictureUrl != null && avatar == null) {
+        if (allowAvatarFetch && profile?.pictureUrl != null && largeIcon == null) {
             queueAvatarDownload(profile.pictureUrl, payload, profile)
         }
     }
@@ -1232,13 +1242,18 @@ class PostillaNotificationService : Service() {
         ) pending.add(PendingAvatarNotification(payload, profile))
         if (!avatarLoads.add(pictureUrl)) return
 
+        val generation = connectionGeneration
         serviceScope.launch {
-            val bitmap = avatarDownloadSemaphore.withPermit {
-                downloadAvatarBitmap(pictureUrl)
-            }
+            val bitmap = try {
+                avatarDownloadSemaphore.withPermit { downloadAvatarBitmap(pictureUrl) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) { null }
+            if (stopped || generation != connectionGeneration) return@launch
             avatarLoads.remove(pictureUrl)
             val waiting = pendingAvatarNotifications.remove(pictureUrl).orEmpty()
             if (bitmap != null) {
+                avatarBitmaps.put(pictureUrl, bitmap)
                 waiting.forEach {
                     postNativeNotification(it.payload, it.profile, isUpdate = true, allowAvatarFetch = false, avatar = bitmap)
                 }

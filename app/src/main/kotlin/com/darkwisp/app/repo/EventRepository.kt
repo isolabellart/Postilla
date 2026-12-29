@@ -504,6 +504,11 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
             }
             val key = addressableKey(event)
             if (key != null) {
+                if (event.kind == Nip23.KIND_LONG_FORM && zapLedger.bind(event.id, key)) {
+                    zapDirty = true
+                    markEventVersionDirty(event.id)
+                    addressIndex[key]?.let { markEventVersionDirty(it.id) }
+                }
                 val existing = addressIndex[key]
                 if (existing == null || Nip01EventOrder.isNewer(event, existing)) {
                     if (existing != null && existing.id != event.id) addressIdIndex.remove(existing.id)
@@ -742,7 +747,8 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
             if (muteRepo?.isThreadMuted(threadRoot) == true) return
         }
         if (deletedEventsRepo?.isEventDeleted(event) == true) return
-        if (isWotFiltered(event.pubkey, event.kind)) return
+        // A verified provider is not the sender. Apply the trust filter to the zapper below.
+        if (checkedZap == null && isWotFiltered(event.pubkey, event.kind)) return
         // Track liveness: only count followed authors with recent active-content kinds,
         // so historical fetches, profile metadata, and strangers don't inflate the online count.
         if (event.kind == 1 || event.kind == 6 || event.kind == 7 || event.kind == Nip22.KIND_COMMENT || event.kind == 30023 || event.kind == 20 || event.kind == 21 || event.kind == 22 || Nip71.isAddressableVideoKind(event.kind)) {
@@ -920,10 +926,11 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
             30315 -> processUserStatus(event)
             9735 -> {
                 val (zapperPk, zapMessage) = resolveZapSender(event)
-                if (zapperPk != null && isWotFiltered(zapperPk, 9735)) return
-                val targetId = Nip57.getZappedEventId(event)
-                    ?: resolveAddressableTarget(event)
-                    ?: return
+                if (zapperPk != null && (muteRepo?.isBlocked(zapperPk) == true || isWotFiltered(zapperPk, 9735))) return
+                val reference = Nip57.getZappedEventId(event)
+                val targetId = ZapTarget.target(event, reference?.let { eventCache[it] }) {
+                    resolveAddressableTarget(event)
+                } ?: return
                 val (paymentHash, msats) = checkedZap ?: return
                 val sats = msats / 1000L
                 val detail = zapperPk?.let {
@@ -932,7 +939,9 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
                 if (!zapLedger.record(targetId, paymentHash, msats, detail,
                         zapperPk != null && zapperPk == currentUserPubkey)) return
                 zapDirty = true
-                markEventVersionDirty(targetId)
+                val current = synchronized(this) { addressIndex[targetId]?.id } ?: targetId
+                markEventVersionDirty(current)
+                if (reference != null && reference != current) markEventVersionDirty(reference)
                 if (eventCache[targetId]?.kind == Nip69.KIND_ZAP_POLL && sats > 0) {
                     addZapPollVote(event, targetId, sats, zapperPk)
                 }
@@ -1943,7 +1952,27 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
         reactionDirty = true
     }
 
-    fun getZapSats(eventId: String): Long = zapLedger.sats(eventId)
+    internal fun articleForZap(receipt: NostrEvent): NostrEvent? {
+        val key = ZapTarget.target(receipt, Nip57.getZappedEventId(receipt)?.let { eventCache[it] }) { null }
+        if (key == null || !key.startsWith("30023:")) return null
+        return synchronized(this) { addressIndex[key] }?.takeIf { !isPrivate(it.id) && isVisible(it) }
+    }
+
+    internal fun publicZapTarget(receipt: NostrEvent, recipient: String): Boolean {
+        val id = Nip57.getZappedEventId(receipt)
+        val address = receipt.tags.singleOrNull { it.firstOrNull() == "a" }?.getOrNull(1)
+        val post = id?.let(::peekEvent) ?: address?.let { synchronized(this) { addressIndex[it] } } ?: return false
+        if (post.pubkey != recipient || isPrivate(post.id) || !isVisible(post)) return false
+        if (address != null && address != addressableKey(post)) return false
+        return when (post.kind) {
+            1, 6, 20, 21, 22, 1068, 1111, 1311, 6969, 30023, 30311, 30402, 34235, 34236 -> true
+            else -> false
+        }
+    }
+
+    private fun zapKey(id: String) = eventCache[id]?.let(ZapTarget::key) ?: id
+
+    fun getZapSats(eventId: String): Long = zapLedger.sats(zapKey(eventId))
 
     fun getReactionEmojiUrl(eventId: String, emojiKey: String): String? {
         return reactionEmojiUrls.get(eventId)?.get(emojiKey)
@@ -1958,7 +1987,7 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
         return details.mapValues { (_, pubkeys) -> synchronized(pubkeys) { pubkeys.toList() } }
     }
 
-    fun getZapDetails(eventId: String): List<ZapDetail> = zapLedger.details(eventId)
+    fun getZapDetails(eventId: String): List<ZapDetail> = zapLedger.details(zapKey(eventId))
 
     fun addReplyCount(parentEventId: String, replyEventId: String): Boolean {
         // The thread index is the authority for both identity and count across collectors.
@@ -2197,7 +2226,7 @@ class EventRepository(val profileRepo: ProfileRepository? = null, val muteRepo: 
 
     fun hasUserReposted(eventId: String): Boolean = userReposts.get(eventId) == true
 
-    fun hasUserZapped(eventId: String): Boolean = zapLedger.hasOwn(eventId)
+    fun hasUserZapped(eventId: String): Boolean = zapLedger.hasOwn(zapKey(eventId))
 
     fun setAuthorFilter(pubkeys: Set<String>?) {
         _authorFilter.value = pubkeys
