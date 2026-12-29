@@ -1,5 +1,7 @@
 package com.darkwisp.app.ui.screen
 
+import com.darkwisp.app.ui.component.SetupColumn
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,14 +60,13 @@ fun OnboardingTopicsScreen(
     val suggestions by viewModel.suggestions.collectAsState()
     val selectedTopics by viewModel.selectedTopics.collectAsState()
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    SetupColumn {
         Column(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
         ) {
-            Spacer(Modifier.height(48.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

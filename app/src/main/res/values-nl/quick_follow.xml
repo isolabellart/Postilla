@@ -1,0 +1,6 @@
+<resources>
+    <string name="quick_follow_hint">Houd een profielfoto ingedrukt en bevestig om het profiel te volgen.</string>
+    <string name="quick_follow_empty">Er zijn nu geen suggesties. Je kunt doorgaan.</string>
+    <string name="quick_follow_public">Als je dit profiel volgt, wordt je openbare lijst op Nostr bijgewerkt.</string>
+    <string name="quick_follow_unconfirmed">Volgen is niet bevestigd. Controleer je lijst voordat je het opnieuw probeert.</string>
+</resources>

@@ -1,6 +1,6 @@
 package com.darkwisp.app.ui.screen
 
-import com.darkwisp.app.ui.component.FormaHeaderPigment
+import com.darkwisp.app.ui.component.StartupPigment
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.verticalScroll
@@ -146,7 +146,7 @@ fun AuthScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxWidth().statusBarsPadding().height(60.dp)) { FormaHeaderPigment() }
+        StartupPigment()
         if (onCancel != null) {
             IconButton(
                 onClick = onCancel,

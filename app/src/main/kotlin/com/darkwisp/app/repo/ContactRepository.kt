@@ -19,7 +19,7 @@ class ContactRepository(private val context: Context, pubkeyHex: String? = null)
     val followList: StateFlow<List<Nip02.FollowEntry>> = _followList
 
     private var followSet = HashSet<String>()
-    private var lastUpdated: Long = 0
+    @Volatile private var lastUpdated: Long = 0
 
     init {
         loadFromPrefs()
@@ -34,6 +34,10 @@ class ContactRepository(private val context: Context, pubkeyHex: String? = null)
         lastUpdated = event.created_at
         saveToPrefs(entries)
     }
+
+    /** Only an exact, synced revision may be extended from the welcome screen. */
+    internal fun matchesRevision(timestamp: Long, entries: List<Nip02.FollowEntry>): Boolean =
+        timestamp > 0 && lastUpdated == timestamp && _followList.value == entries
 
     fun isFollowing(pubkey: String): Boolean = followSet.contains(pubkey)
 

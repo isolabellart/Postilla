@@ -1,6 +1,16 @@
 package com.darkwisp.app.ui.component
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -37,6 +47,42 @@ fun BoxScope.FormaHeaderPigment(background: Color = MaterialTheme.colorScheme.ba
         contentScale = ContentScale.FillBounds,
         alpha = alpha
     )
+}
+
+/** Startup decoration has its own bounds. The ordinary toolbar stays at 116 × 60. */
+@Composable
+internal fun StartupPigment(opacity: () -> Float = { 1f }) {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+        val ratio = 124f / 70f
+        val width = minOf(145.dp, maxWidth * 0.45f, maxHeight * 0.23f * ratio)
+        Image(
+            painter = painterResource(if (dark) R.drawable.forma_pigment_dark else R.drawable.forma_pigment_light),
+            contentDescription = null,
+            modifier = Modifier.align(AbsoluteAlignment.TopRight).width(width).aspectRatio(ratio)
+                .graphicsLayer { alpha = opacity() * FormaTokens.HeaderPigmentAlpha },
+            contentScale = ContentScale.Fit
+        )
+    }
+}
+
+/** Keeps setup controls below the decoration, including when scrolled. */
+@Composable
+internal fun SetupColumn(
+    modifier: Modifier = Modifier,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Box(Modifier.fillMaxSize()) {
+        StartupPigment()
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+            Column(
+                Modifier.fillMaxSize().padding(top = minOf(82.dp, maxHeight * 0.23f)).then(modifier),
+                horizontalAlignment = horizontalAlignment,
+                content = content
+            )
+        }
+    }
 }
 
 /** Existing Material app-bar arrangement, insets and callbacks remain unchanged.

@@ -1,0 +1,6 @@
+<resources>
+    <string name="quick_follow_hint">长按头像并确认即可关注。</string>
+    <string name="quick_follow_empty">暂无推荐，可以继续。</string>
+    <string name="quick_follow_public">关注此用户将更新你在 Nostr 上的公开关注列表。</string>
+    <string name="quick_follow_unconfirmed">未确认关注成功。请先检查关注列表再重试。</string>
+</resources>

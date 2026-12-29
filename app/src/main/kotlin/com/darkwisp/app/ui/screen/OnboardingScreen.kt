@@ -1,5 +1,7 @@
 package com.darkwisp.app.ui.screen
 
+import com.darkwisp.app.ui.component.SetupColumn
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -72,11 +74,8 @@ fun OnboardingScreen(
     val relaysReady = discoveredRelays != null
     val continueEnabled = relaysReady && !publishing && uploading == null && name.isNotBlank()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp)
-            .verticalScroll(rememberScrollState()),
+    SetupColumn(
+        Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         if (onBack != null) {
