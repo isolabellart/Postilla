@@ -159,7 +159,9 @@ class ThreadViewModel : ViewModel() {
         spamAuthorCache: SpamAuthorCache? = null,
         safetyPrefs: SafetyPreferences? = null,
         contactRepo: ContactRepository? = null,
-        focusEventId: String? = null
+        focusEventId: String? = null,
+        explicitHints: List<String> = emptyList(),
+        hintedAuthor: String? = null
     ) {
         seedEventId = eventId
         scrollTargetId = null
@@ -343,12 +345,31 @@ class ThreadViewModel : ViewModel() {
             // Phase 1: Fetch root if not cached
             val needsFetchRoot = _rootEvent.value == null || _rootEvent.value?.id != rootId
             if (needsFetchRoot) {
-                val rootRequest = ClientMessage.req("thread-root", Filter(ids = listOf(rootId)))
-                relayPool.sendToAll(rootRequest)
-                for (url in topRelayUrls.distinct().take(8)) {
-                    relayPool.sendToRelayOrEphemeral(url, rootRequest)
+                val wanted = rootId
+                val hints = if (wanted == eventId) explicitHints else emptyList()
+                val target = com.darkwisp.app.nostr.SearchTarget.Event(wanted, hintedAuthor.takeIf { wanted == eventId }, hints)
+                val match = kotlinx.coroutines.CompletableDeferred<NostrEvent?>()
+                val lookup = launch {
+                    try {
+                        relayPool.discovery.resolve(target, topRelayUrls) { event, url ->
+                            if ((event.kind == 1 || event.kind == Nip22.KIND_COMMENT || Nip71.isAddressableVideoKind(event.kind)) &&
+                                eventRepo.isEventVisibleToUser(event)) {
+                                eventRepo.cacheEvent(event)
+                                eventRepo.addEventRelay(event.id, url)
+                                match.complete(event)
+                            }
+                        }
+                    } finally {
+                        match.complete(null)
+                    }
                 }
-                subManager.awaitEoseWithTimeout("thread-root", 5_000)
+                val result = match.await()
+                lookup.cancel()
+                if (result != null && rootId == wanted) {
+                    _rootEvent.value = result
+                    threadEvents[result.id] = result
+                    scheduleRebuild()
+                }
             }
 
             // Phase 2: Now we (hopefully) have the root — use outbox routing for replies

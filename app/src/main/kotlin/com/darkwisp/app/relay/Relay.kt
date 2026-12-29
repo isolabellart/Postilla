@@ -30,7 +30,8 @@ class Relay(
     /** Resolved on every (re)connect so a Tor toggle's new client is picked up
      *  without recreating the Relay. */
     private val clientProvider: () -> OkHttpClient,
-    private val scope: CoroutineScope? = null
+    private val scope: CoroutineScope? = null,
+    private val scopedRead: Boolean = false
 ) {
     @Volatile private var webSocket: WebSocket? = null
     private val connectLock = Any()
@@ -78,6 +79,7 @@ class Relay(
     private val reconnects = java.util.concurrent.atomic.AtomicInteger()
     private val pendingMessages = ConcurrentLinkedQueue<String>()
     private val maxPendingMessages = 50
+    private var remainingReadChars = 2_097_152
 
     private val _messages = MutableSharedFlow<RelayMessage>(extraBufferCapacity = 512)
     val messages: SharedFlow<RelayMessage> = _messages
@@ -240,6 +242,13 @@ class Relay(
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     if (generation != connectGeneration || this@Relay.webSocket !== webSocket) return
+                    if (scopedRead) {
+                        remainingReadChars -= text.length
+                        if (remainingReadChars < 0 || !RelayPayloadGuard.accepts(text.length)) {
+                            webSocket.cancel()
+                            return
+                        }
+                    }
                     if (!RelayPayloadGuard.accepts(text.length)) {
                         Log.w("RLC", "[Relay] Dropping oversized message from ${config.url}: ${text.length} chars")
                         return

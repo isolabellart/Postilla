@@ -5,7 +5,7 @@ sealed class SearchTarget {
     data class Text(val query: String) : SearchTarget()
     data class Nip05(val name: String, val domain: String) : SearchTarget()
     data class Profile(val pubkey: String, val relays: List<String>) : SearchTarget()
-    data class Event(val id: String, val author: String?, val relays: List<String>) : SearchTarget()
+    data class Event(val id: String, val author: String?, val relays: List<String>, val kind: Int? = null) : SearchTarget()
     data class Address(val kind: Int, val author: String, val d: String, val relays: List<String>) : SearchTarget()
     object Invalid : SearchTarget()
 
@@ -31,6 +31,7 @@ sealed class SearchTarget {
             return runCatching {
                 val (hrp, bytes) = Nip19.bech32Decode(lower)
                 require(Nip19.bech32Encode(hrp, bytes) == lower)
+                var eventKind: Int? = null
                 when (hrp) {
                     "npub", "note" -> require(bytes.size == 32)
                     "nprofile", "nevent", "naddr" -> {
@@ -44,7 +45,10 @@ sealed class SearchTarget {
                             if (type in listOf(0, 2, 3)) {
                                 require(fields.add(type))
                                 if (type == 0 && hrp != "naddr" || type == 2) require(length == 32)
-                                if (type == 3) require(length == 4)
+                                if (type == 3) {
+                                    require(length == 4)
+                                    if (hrp == "nevent") eventKind = java.nio.ByteBuffer.wrap(bytes, i, 4).int
+                                }
                             }
                             i += length
                         }
@@ -55,7 +59,7 @@ sealed class SearchTarget {
                 }
                 when (val ref = Nip19.decodeNostrUri(lower)) {
                     is NostrUriData.ProfileRef -> Profile(ref.pubkey, ref.relays)
-                    is NostrUriData.NoteRef -> Event(ref.eventId, ref.author, ref.relays)
+                    is NostrUriData.NoteRef -> Event(ref.eventId, ref.author, ref.relays, eventKind)
                     is NostrUriData.AddressRef -> {
                         val kind = requireNotNull(ref.kind)
                         val author = requireNotNull(ref.author)
@@ -71,7 +75,7 @@ sealed class SearchTarget {
 
     fun matches(event: NostrEvent): Boolean = when (this) {
         is Profile -> event.kind == 0 && event.pubkey == pubkey
-        is Event -> event.id == id && (author == null || author == event.pubkey)
+        is Event -> event.id == id && (author == null || author == event.pubkey) && (kind == null || kind == event.kind)
         is Address -> event.kind == kind && event.pubkey == author &&
             (kind !in 30000..39999 || event.tags.firstOrNull { it.size >= 2 && it[0] == "d" }?.get(1) == d)
         is Text -> true

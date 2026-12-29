@@ -87,7 +87,7 @@ fun ExistingUserOnboardingScreen(
     val owner = remember(feedViewModel, generation, switching) {
         if (switching) null else feedViewModel.getUserPubkey()
     }
-    var suggestions by remember(owner) { mutableStateOf<List<QuickProfile>?>(null) }
+    var suggestions by remember(owner) { mutableStateOf<List<QuickProfile>?>(QuickFollow.roster(owner)) }
     val discover = currentStep.ordinal <= OnboardingStep.QUICK_FOLLOW.ordinal
     LaunchedEffect(owner, discover) {
         if (discover) {
@@ -96,19 +96,19 @@ fun ExistingUserOnboardingScreen(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                emptyList()
+                QuickFollow.roster(owner)
             }
         }
     }
 
     val intro = remember {
-        Animatable(if (currentStep == OnboardingStep.WELCOME && ValueAnimator.areAnimatorsEnabled()) 0f else 1100f)
+        Animatable(if (currentStep == OnboardingStep.WELCOME && ValueAnimator.areAnimatorsEnabled()) 0f else 1500f)
     }
     LaunchedEffect(currentStep) {
         if (currentStep == OnboardingStep.WELCOME && intro.value == 0f) {
-            intro.animateTo(1100f, tween(1100, easing = LinearEasing))
+            intro.animateTo(1500f, tween(1500, easing = LinearEasing))
         } else {
-            intro.snapTo(1100f)
+            intro.snapTo(1500f)
         }
     }
 
@@ -116,7 +116,7 @@ fun ExistingUserOnboardingScreen(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
-        StartupPigment { welcomeFade(intro.value, 0, 350) }
+        StartupPigment { (intro.value / 700f).coerceIn(0f, 1f) }
         AnimatedContent(
             modifier = Modifier.fillMaxSize().safeDrawingPadding(),
             targetState = currentStep,
@@ -194,9 +194,9 @@ private fun WelcomeStep(elapsed: () -> Float, onContinue: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.graphicsLayer {
                     val ms = elapsed()
-                    alpha = welcomeFade(ms, 450, 950)
-                    val scale = if (ms < 790f) 0.94f + 0.078f * welcomeFade(ms, 450, 790)
-                        else 1f + 0.018f * (1f - welcomeFade(ms, 790, 950))
+                    alpha = welcomeFade(ms, 800, 1500)
+                    val scale = if (ms < 1276f) 0.94f + 0.078f * welcomeFade(ms, 800, 1276)
+                        else 1f + 0.018f * (1f - welcomeFade(ms, 1276, 1500))
                     scaleX = scale
                     scaleY = scale
                 }
@@ -209,7 +209,7 @@ private fun WelcomeStep(elapsed: () -> Float, onContinue: () -> Unit) {
 
             Text(
                 text = stringResource(R.string.onboarding_welcome_back),
-                modifier = Modifier.graphicsLayer { alpha = welcomeFade(elapsed(), 250, 550) },
+                modifier = Modifier.graphicsLayer { alpha = welcomeFade(elapsed(), 500, 1000) },
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
@@ -220,7 +220,7 @@ private fun WelcomeStep(elapsed: () -> Float, onContinue: () -> Unit) {
 
             Text(
                 text = stringResource(R.string.onboarding_lets_get_set_up),
-                modifier = Modifier.graphicsLayer { alpha = welcomeFade(elapsed(), 850, 1100) },
+                modifier = Modifier.graphicsLayer { alpha = welcomeFade(elapsed(), 1300, 1500) },
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center

@@ -96,7 +96,9 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     fun rekeyAuthPrefs(newPrefs: SharedPreferences?) {
         synchronized(authLock) {
             clearAccountAuthState()
+            discovery.shutdown()
             prefs = newPrefs
+            discovery = publicDiscovery()
             newPrefs?.getStringSet(PREF_APPROVED_AUTH_RELAYS, emptySet())?.let { userApprovedAuthRelays.addAll(it) }
         }
     }
@@ -117,7 +119,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     private val ephemeralLastUsed = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val relayCooldowns = java.util.concurrent.ConcurrentHashMap<String, Long>()
     @Volatile private var pinnedRelayUrls = emptySet<String>()
-    private var blockedUrls = emptySet<String>()
+    @Volatile private var blockedUrls = emptySet<String>()
     fun getBlockedUrls(): Set<String> = blockedUrls
 
     // --- Local relay ---
@@ -220,6 +222,13 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
         cacheWeightOf = ::estimateNostrEventCacheWeightBytes,
         verify = NostrEvent::verifySignature
     )
+    private fun publicDiscovery() = RelayDiscovery(this, prefs, { url ->
+        relays.firstOrNull { it.config.read && it.isConnected && it.config.url == url }
+    }, signatureVerifier::verify)
+
+    @Volatile internal var discovery = publicDiscovery()
+        private set
+
     val subscriptionTracker = SubscriptionTracker()
     private val seenEvents = LruCache<String, Boolean>(10000)
     private val seenLock = Any()
@@ -529,6 +538,8 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
             relay.messages.collect { msg ->
                 when (msg) {
                     is RelayMessage.EventMsg -> {
+                        // Scoped discovery validates and consumes its own ordered frames.
+                        if (msg.subscriptionId.startsWith("srd-")) return@collect
                         // Validate independently of delivery dedup, including bypass subscriptions.
                         // Awaiting admission/results also preserves EVENT-before-EOSE ordering.
                         if (!com.darkwisp.app.performance.RuntimePolicy.current(msg.event, System.currentTimeMillis() / 1000)) return@collect
@@ -1878,6 +1889,8 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     }
 
     fun disconnectAll() {
+        discovery.shutdown()
+        discovery = publicDiscovery()
         progress.reset()
         clearAuthSessions()
         relays.forEach { it.forceDisconnect() }

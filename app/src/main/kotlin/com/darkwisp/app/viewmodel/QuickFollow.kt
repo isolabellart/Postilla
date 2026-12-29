@@ -52,7 +52,7 @@ internal object QuickFollow {
         val prefix = "onb-quick-"
         pool.registerDedupBypass(prefix)
         val id = prefix + UUID.randomUUID()
-        val complete = mutableSetOf<String>()
+        val complete = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         val events = launch(start = CoroutineStart.UNDISPATCHED) {
             pool.relayEvents.collect {
                 if (it.subscriptionId == id && it.relayUrl in urls) receive(it.event)
@@ -75,31 +75,48 @@ internal object QuickFollow {
         } finally {
             events.cancel()
             pool.closeOnAllRelays(id)
+            events.join()
         }
         complete
     }
 
-    // Same creators and active-author discovery as OnboardingViewModel, scoped to
-    // the existing account's read relays. No shared selections or signup publication.
+    // Fixed identities. Display names are only placeholders until signed kind 0 arrives.
+    fun roster(owner: String?): List<QuickProfile> {
+        val creators = OnboardingViewModel.CREATOR_PUBKEYS
+        return listOf(
+            creators[1] to "utxo the webmaster",
+            creators[0] to "fiatjaf",
+            "f4db5270bd991b17bea1e6d035f45dee392919c29474bbac10342d223c74e0d0" to "isolabellart",
+            "8af9683c5868749cc3a261a0e006f3f53e4bea0aa81f31f0f027d684e7f0c0c8" to "Postilla",
+            "a1d770d6329338156befb90158277ce9683c66cb2901e860844e330f70a92efc" to "s̅h̅i̅v̅a̅",
+            "6e479b7a5671f58a7a5d04ecedb00c1345b8918a8f8e270dc807ddb2818dba28" to "Derek Ross",
+            "ee6ea13ab9fe5c4a68eaf9b1a34fe014a66b40117c50ee2a614f4cda959b6e74" to "Dr. The Daniel 🖖",
+            "590e15b38be0560309d02cf9dd203cb2d61d87272dd708af3d5a10526f29feb9" to "🟡 Beina",
+        ).filter { it.first != owner }.map { QuickProfile(it.first, it.second, "") }
+    }
+
     suspend fun suggestions(vm: FeedViewModel, owner: String): List<QuickProfile> = withContext(Dispatchers.Default) {
         val pool = vm.relayPool
+        val initial = roster(owner).filterNot { it.pubkey in vm.muteRepo.blockedPubkeys.value }
+        val keys = initial.map { it.pubkey }
+        if (keys.isEmpty()) return@withContext initial
         pool.awaitAnyConnected(timeoutMs = 3500)
         val reads = pool.getReadRelayUrls().filter(pool::isRelayConnected).take(5).toSet()
-        val authors = OnboardingViewModel.CREATOR_PUBKEYS.toMutableSet()
-        val since = System.currentTimeMillis() / 1000 - 1200
-        query(pool, reads, Filter(kinds = listOf(1), since = since, limit = 36), 1800) {
-            if (it.kind == 1 && it.created_at >= since && authors.size < 72) authors.add(it.pubkey)
-        }
-        val excluded = vm.contactRepo.followList.value.map { it.pubkey }.toSet() + vm.muteRepo.blockedPubkeys.value + owner
-        val keys = (authors - excluded).take(32)
-        if (keys.isEmpty()) return@withContext emptyList()
-        val profiles = keys.mapNotNull { vm.profileRepo.get(it) }.toMutableList()
+        val latest = mutableMapOf<String, NostrEvent>()
         query(pool, reads, Filter(kinds = listOf(0), authors = keys, limit = keys.size), 2600) {
-            if (it.kind == 0 && it.pubkey in keys && profiles.size < 200) {
-                ProfileData.fromEvent(it)?.let(profiles::add)
+            if (it.kind == 0 && it.pubkey in keys && it.created_at <= System.currentTimeMillis()/1000 + 30) {
+                val previous = latest[it.pubkey]
+                if (previous == null || com.darkwisp.app.nostr.Nip01EventOrder.isNewer(it, previous)) {
+                    latest[it.pubkey] = it
+                }
             }
         }
-        candidates(profiles, owner, excluded)
+        initial.map { item ->
+            val profile = latest[item.pubkey]?.let { ProfileData.fromEvent(it) } ?: return@map item
+            val name = NoticeIdentity.name(profile.displayName, profile.name) ?: item.name
+            val avatar = profile.picture?.trim()?.takeIf { it.length in 9..2048 && it.startsWith("https://") }
+            item.copy(name = name, picture = avatar.orEmpty())
+        }
     }
 
     // Only the explicit confirmation after a long press may call this method.

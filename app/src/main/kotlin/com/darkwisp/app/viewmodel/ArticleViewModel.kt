@@ -77,14 +77,14 @@ class ArticleViewModel : ViewModel() {
 
     private var articleObserver: Job? = null
 
-    fun loadArticle(kind: Int, author: String, dTag: String, eventRepo: EventRepository) {
+    fun loadArticle(kind: Int, author: String, dTag: String, eventRepo: EventRepository, hints: List<String> = emptyList()) {
         articleObserver?.cancel()
         articleObserver = viewModelScope.launch {
             val timeout = launch {
                 delay(8000)
                 _isLoading.value = false
             }
-            eventRepo.requestAddressableEvent(kind, author, dTag)
+            launch { eventRepo.metadataFetcher?.resolveAddress(kind, author, dTag, hints) }
             eventRepo.observeAddressableEvent(kind, author, dTag).collect { event ->
                 if (event != null && event.id != _article.value?.id) {
                     timeout.cancel()

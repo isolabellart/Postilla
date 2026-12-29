@@ -50,9 +50,12 @@ object Nip11 {
                     .url(httpUrl)
                     .addHeader("Accept", "application/nostr+json")
                     .build()
-                val response = client.newCall(request).execute()
-                if (!response.isSuccessful) return@withContext null
-                val body = response.body?.string() ?: return@withContext null
+                val body = client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@withContext null
+                    val source = response.body?.source() ?: return@withContext null
+                    if (source.request(131073L)) return@withContext null
+                    source.readUtf8()
+                }
                 val obj = json.parseToJsonElement(body).jsonObject
                 val limitation = try { obj["limitation"]?.jsonObject } catch (_: Exception) { null }
                 val nips = try {

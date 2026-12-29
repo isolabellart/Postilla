@@ -241,6 +241,7 @@ fun MarketplaceScreen(
     var categoriesMenuExpanded by remember { mutableStateOf(false) }
     var locationsMenuExpanded by remember { mutableStateOf(false) }
     val loading by viewModel.loading.collectAsState()
+    val incomplete by viewModel.incomplete.collectAsState()
     val error by viewModel.error.collectAsState()
     val naddrLookup by viewModel.naddrLookupState.collectAsState()
     val sellerProfileVersion by remember(eventRepository, inventorySeller) {
@@ -830,6 +831,11 @@ fun MarketplaceScreen(
                     )
                 }
             }
+            if (incomplete && !loading && naddrLookup == MarketplaceNaddrLookupState.Idle) {
+                item(key = "marketplace-partial") {
+                    Text(stringResource(R.string.search_partial_results), Modifier.padding(16.dp))
+                }
+            }
             when (val lookup = naddrLookup) {
                 MarketplaceNaddrLookupState.Loading -> item(key = "marketplace-naddr-loading") {
                     Box(
@@ -884,6 +890,9 @@ fun MarketplaceScreen(
                         )
                     }
                 }
+                MarketplaceNaddrLookupState.Incomplete -> item(key = "marketplace-incomplete") {
+                    Text(stringResource(R.string.search_partial_results), Modifier.padding(24.dp))
+                }
                 MarketplaceNaddrLookupState.NotFound -> item(key = "marketplace-naddr-not-found") {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         Text(
@@ -908,7 +917,8 @@ fun MarketplaceScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(
-                                    if (searchQuery.isNotBlank() || selectedCategory != null || selectedLocation != null) stringResource(R.string.marketplace_no_results)
+                                    if (incomplete) stringResource(R.string.search_no_confirmed_results)
+                                    else if (searchQuery.isNotBlank() || selectedCategory != null || selectedLocation != null) stringResource(R.string.marketplace_no_results)
                                     else stringResource(R.string.marketplace_empty),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
