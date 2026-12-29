@@ -198,7 +198,7 @@ internal class RelayDiscovery(
                     val discovery = Filter(kinds = listOf(10002), authors = listOf(author), limit = 1)
                     coroutineScope {
                         (reads.take(1) + RelayConfig.DEFAULT_INDEXER_RELAYS.take(2)).distinct().forEach { url ->
-                            launch { read(url, discovery, 4200) { lists.add(it) } }
+                            launch { read(url, discovery, 7000) { lists.add(it) } }
                         }
                     }
                     Nip01EventOrder.newest(lists)?.let { event ->

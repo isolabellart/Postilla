@@ -19,6 +19,8 @@ internal object DiscoveryPolicy {
         require(uri.scheme == "wss" && uri.rawAuthority.equals(host, true) && domain.matches(host))
         require(reserved.none { host.endsWith(it) })
         require(uri.rawQuery == null && uri.rawFragment == null && uri.rawPath.matches(Regex("""[/A-Za-z0-9._~-]*""")))
+        // URI.normalize() can retain leading parent segments above the root.
+        require(uri.rawPath.split('/').none { it == "." || it == ".." })
         require(uri.normalize() == uri)
         "wss://" + host + uri.rawPath.removeSuffixIfRoot()
     }.getOrNull()

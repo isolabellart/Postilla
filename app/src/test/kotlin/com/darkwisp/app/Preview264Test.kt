@@ -102,7 +102,8 @@ class Preview264Test {
         }
         for (bad in listOf("ws://relay.example.org", "wss://127.0.0.1", "wss://[::1]",
             "wss://u@relay.example.org", "wss://my.local", "wss://relay.example.org/path?token=1",
-            "wss://example.org/../ws", "wss://localhost", "wss://relay.example.org:44")) {
+            "wss://example.org/../ws", "wss://example.org/a/./ws", "wss://example.org/%2e%2e/ws",
+            "wss://localhost", "wss://relay.example.org:44")) {
             assertNull(bad, DiscoveryPolicy.url(bad))
         }
         assertEquals(DiscoveryPolicy.SCRUPLE, DiscoveryPolicy.url(DiscoveryPolicy.SCRUPLE))
