@@ -48,6 +48,8 @@ internal fun R1Heading(icon: Int, text: String) {
     }
 }
 
+internal fun profileEdge(x: Float, width: Float) = x < 17f || x > width - 17f
+
 internal fun profileAxis(x: Float, y: Float): Int = when {
     abs(y) > 9 && abs(y) >= abs(x) -> -1
     abs(x) >= 10 && abs(x) >= 1.18f * abs(y) -> 1
@@ -122,8 +124,7 @@ internal fun ProfileSections(
                     .pointerInput(selected, direction, labels.size) {
                         awaitEachGesture {
                             val start = awaitFirstDown(requireUnconsumed = false)
-                            if (animation?.isActive == true || start.position.x < 17.dp.toPx() ||
-                                start.position.x > size.width - 17.dp.toPx()) return@awaitEachGesture
+                            if (animation?.isActive == true || profileEdge(start.position.x / density, size.width / density)) return@awaitEachGesture
                             var locked = false
                             var released = false
                             var distance = 0f

@@ -597,12 +597,12 @@ fun UserProfileScreen(
     val listState = sections[selectedTab]
     val lifecycleOwner = LocalLifecycleOwner.current
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
-    var pendingOpenedNoteId by rememberSaveable(profilePubkey) { mutableStateOf<String?>(null) }
-    var pendingOpenedNoteIndex by rememberSaveable(profilePubkey) { mutableIntStateOf(0) }
-    var pendingOpenedNoteOffset by rememberSaveable(profilePubkey) { mutableIntStateOf(0) }
-    var pendingOpenedNoteTab by rememberSaveable(profilePubkey) { mutableIntStateOf(0) }
-    var pendingOpenedNotePinned by rememberSaveable(profilePubkey) { mutableStateOf(false) }
-    var profileWasPausedForNote by rememberSaveable(profilePubkey) { mutableStateOf(false) }
+    var pendingOpenedNoteId by rememberSaveable(userPubkey, profilePubkey) { mutableStateOf<String?>(null) }
+    var pendingOpenedNoteIndex by rememberSaveable(userPubkey, profilePubkey) { mutableIntStateOf(0) }
+    var pendingOpenedNoteOffset by rememberSaveable(userPubkey, profilePubkey) { mutableIntStateOf(0) }
+    var pendingOpenedNoteTab by rememberSaveable(userPubkey, profilePubkey) { mutableIntStateOf(0) }
+    var pendingOpenedNotePinned by rememberSaveable(userPubkey, profilePubkey) { mutableStateOf(false) }
+    var profileWasPausedForNote by rememberSaveable(userPubkey, profilePubkey) { mutableStateOf(false) }
 
     val handleProfileNoteClick: (NostrEvent) -> Unit = { event ->
         val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull {
@@ -652,7 +652,7 @@ fun UserProfileScreen(
             pendingOpenedNoteIndex
         }
 
-        sections[pendingOpenedNoteTab].scrollToItem(
+        sections[pendingOpenedNoteTab.coerceIn(sections.indices)].scrollToItem(
             index = targetIndex.coerceAtLeast(0),
             scrollOffset = -pendingOpenedNoteOffset
         )
@@ -762,25 +762,27 @@ fun UserProfileScreen(
         }
     ) { padding ->
         val galleryPosts by viewModel.galleryPosts.collectAsState()
-        val mediaItems by androidx.compose.runtime.produceState<List<MediaItem>>(
-            emptyList(), rootNotes, replies, sections[3]
-        ) {
-            snapshotFlow { savedTab == 3 || sections[3].layoutInfo.viewportSize.width > 0 }.first { it }
-            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                (rootNotes + replies)
-                    .sortedByDescending { it.created_at }
-                    .flatMap { event ->
-                        val imeta = parseImetaTags(event.tags)
-                        parseContent(event.content, imetaMap = imeta).mapNotNull { segment ->
-                            when (segment) {
-                                is ContentSegment.ImageSegment -> MediaItem(segment.meta.url, MediaType.IMAGE)
-                                is ContentSegment.VideoSegment -> MediaItem(segment.meta.url, MediaType.VIDEO)
-                                is ContentSegment.UnknownMediaSegment -> MediaItem(segment.meta.url, MediaType.IMAGE)
-                                else -> null
+        val mediaItems by key(userPubkey, profilePubkey) {
+            androidx.compose.runtime.produceState<List<MediaItem>>(
+                emptyList(), rootNotes, replies, sections[3]
+            ) {
+                snapshotFlow { savedTab == 3 || sections[3].layoutInfo.viewportSize.width > 0 }.first { it }
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    (rootNotes + replies)
+                        .sortedByDescending { it.created_at }
+                        .flatMap { event ->
+                            val imeta = parseImetaTags(event.tags)
+                            parseContent(event.content, imetaMap = imeta).mapNotNull { segment ->
+                                when (segment) {
+                                    is ContentSegment.ImageSegment -> MediaItem(segment.meta.url, MediaType.IMAGE)
+                                    is ContentSegment.VideoSegment -> MediaItem(segment.meta.url, MediaType.VIDEO)
+                                    is ContentSegment.UnknownMediaSegment -> MediaItem(segment.meta.url, MediaType.IMAGE)
+                                    else -> null
+                                }
                             }
                         }
-                    }
-                    .distinctBy { it.url }
+                        .distinctBy { it.url }
+                }
             }
         }
 

@@ -95,10 +95,10 @@ fun NotificationSettingsScreen(
                 notifiedNip29Groups = notifiedNip29Groups
             )
             config = next
-            if (next.enabled) NotificationServiceController.apply(context, next)
+            if (!inlineControls && next.enabled) NotificationServiceController.apply(context, next)
         } else {
             config = NotificationServiceController.load(context).copy(enabled = false, userPubkey = "")
-            NotificationServiceController.apply(context, config)
+            if (!inlineControls) NotificationServiceController.apply(context, config)
         }
     }
 
@@ -133,6 +133,12 @@ fun NotificationSettingsScreen(
     }
 
     if (inlineControls) {
+        // Opening a category is read-only. Refresh OS grants when returning from Settings.
+        androidx.lifecycle.compose.LifecycleResumeEffect(userPubkey) {
+            permissionGranted = hasNotificationPermission(context)
+            notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+            onPauseOrDispose {}
+        }
         R1Check(R.string.notifications_background_title, config.enabled, userPubkey.isNotBlank(), ::onBackgroundToggle)
         if (!permissionGranted || !notificationsEnabled) {
             Text(stringResource(R.string.notifications_permission_required), style = MaterialTheme.typography.bodySmall,

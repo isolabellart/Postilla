@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class R1NavigationTest {
+    @Test fun leaveSystemGesturesAtBothEdges() {
+        for (width in listOf(320f, 390f, 1024f)) {
+            assertTrue(profileEdge(16f, width))
+            assertTrue(profileEdge(width - 16f, width))
+            assertFalse(profileEdge(17f, width))
+            assertFalse(profileEdge(width / 2, width))
+        }
+    }
+
     @Test fun verticalAndTentativeMotionNeverAcquireHorizontalLock() {
         assertEquals(-1, profileAxis(12f, 12f))
         assertEquals(-1, profileAxis(-11f, 18f))
