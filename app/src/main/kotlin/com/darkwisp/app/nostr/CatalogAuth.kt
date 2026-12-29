@@ -20,6 +20,12 @@ internal fun catalogOrigin(link: String): String? {
     return "https://$host"
 }
 
+/** Only the approved HTTPS origin may open a scripted top-level document.
+ * A remembered grant permits session lookup, never a new signature. */
+internal fun catalogScriptAllowed(
+    origin: String, target: String, approved: Boolean, hasSessionGrant: Boolean
+): Boolean = (approved || hasSessionGrant) && origin == catalogOrigin(target)
+
 internal fun catalogTags(origin: String, challenge: String): List<List<String>>? {
     if (origin != catalogOrigin(origin) || !challenge.matches(Regex("[a-f0-9]{64}"))) return null
     return listOf(

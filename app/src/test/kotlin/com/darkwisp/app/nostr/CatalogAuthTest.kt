@@ -16,6 +16,22 @@ class CatalogAuthTest {
         }
     }
 
+    @Test fun scriptsRequireConsentOrAnExistingSessionGrant() {
+        assertFalse(catalogScriptAllowed(origin, origin, false, false))
+        assertTrue(catalogScriptAllowed(origin, "https://SHOP.example:443/store", true, false))
+        assertTrue(catalogScriptAllowed(origin, origin, false, true))
+        assertFalse(CatalogConsent(false).consume())
+    }
+
+    @Test fun consentCannotAuthorizeAnotherOriginOrLocalContent() {
+        for (target in listOf("https://shop.example.other.org", "https://shop.example@other.org",
+            "https://shop.example:8443", "http://shop.example", "file:///shop",
+            "content://shop.example/item", "data:text/html,hello", "about:blank")) {
+            assertFalse(catalogScriptAllowed(origin, target, true, false))
+            assertFalse(catalogScriptAllowed(origin, target, false, true))
+        }
+    }
+
     @Test fun fixedLoginTarget() {
         assertEquals(listOf(listOf("u", "$origin/api/nostr/login/verify"), listOf("method", "POST"),
             listOf("domain", "shop.example"), listOf("challenge", challenge)), catalogTags(origin, challenge))

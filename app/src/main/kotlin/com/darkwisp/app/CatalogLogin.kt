@@ -98,9 +98,17 @@ private fun fitStoreMenu(origin: String) = """
 })();
 """
 
-@SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
 @Composable
 internal fun CatalogLogin(link: String, signer: NostrSigner, grants: MutableSet<String>, close: () -> Unit) {
+    // A different shop or signer must never inherit the old WebView or its callbacks.
+    androidx.compose.runtime.key(link, signer) {
+        ScopedCatalogLogin(link, signer, grants, close)
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
+@Composable
+private fun ScopedCatalogLogin(link: String, signer: NostrSigner, grants: MutableSet<String>, close: () -> Unit) {
     val context = LocalContext.current
     val origin = remember(link) { catalogOrigin(link) }
     val key = signer.pubkeyHex
@@ -139,8 +147,13 @@ internal fun CatalogLogin(link: String, signer: NostrSigner, grants: MutableSet<
     val scope = rememberCoroutineScope()
     DisposableEffect(profile) {
         onDispose {
-            browser?.apply { stopLoading(); destroy() }
+            val previous = browser
             browser = null
+            previous?.apply {
+                settings.javaScriptEnabled = false
+                stopLoading()
+                destroy()
+            }
         }
     }
     LaunchedEffect(ready) {
@@ -164,7 +177,6 @@ internal fun CatalogLogin(link: String, signer: NostrSigner, grants: MutableSet<
                 if (!ready) LinearProgressIndicator(Modifier.fillMaxWidth())
                 AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = { ctx ->
                     val w = WebView(ctx)
-                    browser = w
                     try {
                         WebViewCompat.setProfile(w, profile)
                         w.settings.apply {
@@ -174,12 +186,31 @@ internal fun CatalogLogin(link: String, signer: NostrSigner, grants: MutableSet<
                             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             useWideViewPort = true
                             domStorageEnabled = true
-                            javaScriptEnabled = true
                         }
+                        val sessionGrant = checkSession && profile in grants
                         val consent = CatalogConsent(approved)
                         var signing = false
                         var firstPage = true
                         w.webViewClient = object : WebViewClient() {
+                            // shouldOverrideUrlLoading alone does not cover POST navigation.
+                            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                                if (request.isForMainFrame && catalogOrigin(request.url.toString()) != origin) {
+                                    return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
+                                }
+                                return null
+                            }
+
+                            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                                if (view !== browser || failed) return
+                                // loadDataWithBaseURL uses our local login document until ready.
+                                if (ready && catalogOrigin(url) != origin) {
+                                    view.settings.javaScriptEnabled = false
+                                    view.stopLoading()
+                                    ready = false
+                                    failed = true
+                                }
+                            }
+
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                                 !ready || catalogOrigin(request.url.toString()) != origin
                             override fun onPageFinished(view: WebView, url: String) {
@@ -222,8 +253,17 @@ internal fun CatalogLogin(link: String, signer: NostrSigner, grants: MutableSet<
                                 }
                             }
                         }
+                        // Install the origin and messaging guards before enabling any scripts.
+                        val allowed = catalogScriptAllowed(origin, link, approved, sessionGrant)
+                        w.settings.javaScriptEnabled = allowed
+                        check(allowed)
+                        browser = w
                         w.loadDataWithBaseURL("$origin/", loginDocument(key, origin), "text/html", "UTF-8", null)
-                    } catch (_: Exception) { failed = true }
+                    } catch (_: Exception) {
+                        browser = w // DisposableEffect owns cleanup also on initialization failure.
+                        w.settings.javaScriptEnabled = false
+                        failed = true
+                    }
                     w
                 })
             }
