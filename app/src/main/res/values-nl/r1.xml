@@ -1,0 +1,19 @@
+<resources>
+    <string name="r1_profile">Profiel</string>
+    <string name="r1_followers">Volgers</string>
+    <string name="r1_mute">Dempen</string>
+    <string name="r1_unmute">Dempen opheffen</string>
+    <string name="r1_language">Taal en vertalingen</string>
+    <string name="r1_content">Inhoud</string>
+    <string name="r1_performance">Prestaties en diagnostiek</string>
+    <string name="r1_about">Over Postilla</string>
+    <string name="r1_theme">Thema</string>
+    <string name="r1_bars">Balken automatisch verbergen</string>
+    <string name="r1_more">Meer opties</string>
+    <string name="r1_version">Versie</string>
+    <string name="r1_source">Broncode</string>
+    <string name="r1_store">Postilla op Zapstore</string>
+    <string name="r1_changes">Wijzigingslogboek</string>
+    <string name="r1_credits">Licenties en dankwoord</string>
+    <string name="r1_failed">Kan link niet openen</string>
+</resources>

@@ -1,58 +1,29 @@
 package com.darkwisp.app.ui.screen
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.Cloud
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.EmojiEmotions
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Translate
-import androidx.compose.material.icons.outlined.Router
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.TrackChanges
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.WifiTethering
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import com.darkwisp.app.ui.component.FormaIcon as Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.platform.LocalContext
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.darkwisp.app.BuildConfig
 import com.darkwisp.app.MainActivity
-import com.darkwisp.app.SafeStartupGuard
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.res.stringResource
 import com.darkwisp.app.R
-import com.darkwisp.app.ui.component.PostillaSettingsTitle
+import com.darkwisp.app.SafeStartupGuard
+import com.darkwisp.app.repo.InterfacePreferences
+import com.darkwisp.app.ui.component.FormaIcon as Icon
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
+import com.darkwisp.app.ui.theme.FormaAppearance
 
 private const val POSTILLA_PRIVACY_URL =
     "https://github.com/isolabellart/Postilla/blob/staging/postilla-v2.0.29-security-20261212/docs/PRIVACY.md"
@@ -60,6 +31,13 @@ private const val POSTILLA_PRIVACY_URL =
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsHubScreen(
+    prefs: InterfacePreferences,
+    account: String,
+    appearance: FormaAppearance,
+    onSelectAppearance: (FormaAppearance) -> Unit,
+    onChanged: () -> Unit,
+    onLegacyDmChanged: () -> Unit,
+    notificationControls: @Composable () -> Unit,
     onBack: () -> Unit,
     onInterface: () -> Unit,
     onTranslations: () -> Unit,
@@ -77,6 +55,8 @@ fun SettingsHubScreen(
     onRelayHealth: () -> Unit,
     onConsole: () -> Unit
 ) {
+    var open by rememberSaveable(account) { mutableStateOf<String?>(null) }
+    val scroll = key(account) { rememberScrollState() }
     val performance = androidx.compose.runtime.saveable.rememberSaveable {
         androidx.compose.runtime.mutableStateOf(false)
     }
@@ -84,10 +64,12 @@ fun SettingsHubScreen(
         androidx.compose.runtime.mutableStateOf(false)
     }
     if (images.value) {
+        BackHandler { images.value = false }
         com.darkwisp.app.images.ImageSettingsScreen { images.value = false }
         return
     }
     if (performance.value) {
+        BackHandler { performance.value = false }
         com.darkwisp.app.performance.PerformanceScreen(
             back = { performance.value = false }, images = { images.value = true },
             relayHealth = onRelayHealth, appearance = onInterface
@@ -100,7 +82,7 @@ fun SettingsHubScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    PostillaSettingsTitle(stringResource(R.string.drawer_settings), Icons.Outlined.Settings)
+                    R1Heading(R.drawable.studio01_i012, stringResource(R.string.drawer_settings))
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -111,75 +93,69 @@ fun SettingsHubScreen(
             )
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            val entries = listOf(
-                Triple(R.string.drawer_interface, Icons.Outlined.Tune, onInterface),
-                Triple(R.string.perf_title, Icons.Outlined.TrackChanges, { performance.value = true }),
-                Triple(R.string.image_settings, Icons.Outlined.Image, { images.value = true }),
-                Triple(R.string.drawer_translations, Icons.Outlined.Translate, onTranslations),
-                Triple(R.string.nav_notifications, Icons.Outlined.Notifications, onNotifications),
-                Triple(R.string.drawer_relays, Icons.Outlined.WifiTethering, onRelays),
-                Triple(R.string.drawer_media_servers, Icons.Outlined.Cloud, onMediaServers),
-                Triple(R.string.drawer_media_center, Icons.Outlined.Cloud, onMediaCenter),
-                Triple(R.string.living_mark_title, Icons.Outlined.EmojiEmotions, onLivingMark),
-                Triple(R.string.drawer_keys, Icons.Outlined.Key, onKeys),
-                Triple(R.string.drawer_safety, Icons.Outlined.Block, onSafety),
-                Triple(R.string.drawer_proof_of_work, Icons.Outlined.Shield, onPow),
-                Triple(R.string.drawer_social_graph, Icons.Outlined.Hub, onSocialGraph),
-                Triple(R.string.drawer_custom_emojis, Icons.Outlined.EmojiEmotions, onCustomEmojis),
-                Triple(R.string.drawer_payment_targets, Icons.Outlined.TrackChanges, onPaymentTargets),
-                Triple(R.string.drawer_relay_health, Icons.Outlined.Router, onRelayHealth),
-                Triple(R.string.drawer_console, Icons.Outlined.BugReport, onConsole),
-                Triple(R.string.drawer_privacy_security, Icons.Outlined.Shield) {
-                    uriHandler.openUri(POSTILLA_PRIVACY_URL)
-                }
-            )
-            val visibleEntries = if (BuildConfig.BUILD_TYPE == "staging") entries + Triple(
-                R.string.safe_start_test_title, Icons.Outlined.BugReport, {
-                    if (SafeStartupGuard.requestPreviewTest(context)) {
-                        context.startActivity(Intent(context, MainActivity::class.java)
-                            .setAction(Intent.ACTION_MAIN)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-                    } else {
-                        Toast.makeText(context, R.string.safe_start_retry_failed, Toast.LENGTH_LONG).show()
+        Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(scroll)
+            .padding(horizontal = 15.dp).padding(top = 8.dp, bottom = 96.dp)) {
+            R1Accordion(open, { open = it }) { group ->
+                when (group) {
+                    R1Group.LOOK -> {
+                        R1Interface(prefs, appearance, onSelectAppearance, onChanged)
+                        R1Link(R.string.r1_more, onInterface)
                     }
-                }
-            ) else entries
-            visibleEntries.forEach { (labelRes, icon, action) ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .clickable(onClick = action)
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val studioAsset = when (labelRes) {
-                        R.string.perf_title -> R.drawable.studio01_i098
-                        R.string.living_mark_title -> R.drawable.studio01_i034
-                        R.string.drawer_media_center -> R.drawable.studio01_i028
-                        R.string.drawer_proof_of_work -> R.drawable.studio01_i068
-                        else -> null
+                    R1Group.LANGUAGE -> {
+                        R1Language(prefs)
+                        R1Link(R.string.drawer_translations, onTranslations)
                     }
-                    if (studioAsset != null) {
-                        Icon(
-                            androidx.compose.ui.res.painterResource(studioAsset),
-                            contentDescription = null, modifier = Modifier.size(24.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    } else {
-                        Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp),
-                            tint = MaterialTheme.colorScheme.primary)
+                    R1Group.ALERTS -> {
+                        notificationControls()
+                        R1Link(R.string.r1_more, onNotifications)
                     }
-                    Spacer(Modifier.width(14.dp))
-                    Text(
-                        text = stringResource(labelRes),
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1
-                    )
+                    R1Group.CONTENT -> {
+                        R1Link(R.string.drawer_social_graph, onSocialGraph)
+                        R1Link(R.string.drawer_custom_emojis, onCustomEmojis)
+                        R1Link(R.string.drawer_proof_of_work, onPow)
+                        R1Link(R.string.drawer_media_servers, onMediaServers)
+                        R1Link(R.string.drawer_media_center, onMediaCenter)
+                        R1Link(R.string.living_mark_title, onLivingMark)
+                    }
+                    R1Group.PRIVACY -> {
+                        R1Link(R.string.drawer_keys, onKeys)
+                        R1Link(R.string.drawer_safety, onSafety)
+                        R1Link(R.string.drawer_privacy_security) {
+                            runCatching { uriHandler.openUri(POSTILLA_PRIVACY_URL) }.onFailure {
+                                Toast.makeText(context, R.string.r1_failed, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                        val legacy by prefs.legacyDmEnabled.collectAsState()
+                        R1Check(R.string.settings_legacy_dm_title, legacy) {
+                            prefs.setLegacyDmEnabled(it)
+                            onLegacyDmChanged()
+                        }
+                        Text(stringResource(R.string.settings_legacy_dm_description),
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
+                        R1Link(R.string.drawer_payment_targets, onPaymentTargets)
+                    }
+                    R1Group.RELAYS -> {
+                        R1Link(R.string.drawer_relays, onRelays)
+                        R1Link(R.string.drawer_relay_health, onRelayHealth)
+                    }
+                    R1Group.PERFORMANCE -> {
+                        R1Link(R.string.image_settings) { images.value = true }
+                        R1Link(R.string.perf_title) { performance.value = true }
+                        R1Link(R.string.drawer_console, onConsole)
+                        if (BuildConfig.BUILD_TYPE == "staging") {
+                            R1Link(R.string.safe_start_test_title) {
+                                if (SafeStartupGuard.requestPreviewTest(context)) {
+                                    context.startActivity(Intent(context, MainActivity::class.java)
+                                        .setAction(Intent.ACTION_MAIN)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                                } else {
+                                    Toast.makeText(context, R.string.safe_start_retry_failed, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }
+                    R1Group.INFO -> R1Info()
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
             }
         }
     }
