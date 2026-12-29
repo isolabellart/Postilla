@@ -155,14 +155,13 @@ jobs:
           set -euo pipefail
           manifest="zapstore.yaml"
           screenshots=(
-            "01-home-feed.jpg"
-            "02-profile.jpg"
-            "03-marketplace.jpg"
-            "04-notifications.jpg"
-            "05-chat.jpg"
-            "06-wallet.jpg"
-            "07-settings.jpg"
-            "08-translations.jpg"
+            "01-home.png"
+            "02-profile.png"
+            "03-marketplace.png"
+            "04-quick-follow.png"
+            "05-interface.png"
+            "06-settings.png"
+            "07-drawer.png"
           )
           for screenshot in "${screenshots[@]}"; do
             path="fastlane/metadata/android/en-US/images/zapstore/$screenshot"
@@ -176,11 +175,11 @@ jobs:
             }
           done
           count="$(grep -Ec '^  - \./fastlane/metadata/android/en-US/images/zapstore/' "$manifest")"
-          [[ "$count" == "8" ]] || {
-            echo "::error::Expected exactly 8 Zapstore screenshots, found $count."
+          [[ "$count" == "7" ]] || {
+            echo "::error::Expected exactly 7 Zapstore screenshots, found $count."
             exit 1
           }
-          echo "All eight Zapstore screenshots exist and are referenced by zapstore.yaml."
+          echo "All seven Zapstore screenshots exist and are referenced by zapstore.yaml."
 
       - name: Set up JDK 21
         if: steps.signing.outputs.ready == 'true'
