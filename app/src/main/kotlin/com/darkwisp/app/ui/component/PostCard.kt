@@ -45,7 +45,7 @@ import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -134,7 +134,7 @@ fun PostCard(
     event: NostrEvent,
     profile: ProfileData?,
     onReply: () -> Unit,
-    onProfileClick: () -> Unit = {},
+    onProfileClick: (() -> Unit)? = null,
     onNavigateToProfile: ((String) -> Unit)? = null,
     onNoteClick: () -> Unit = {},
     onReact: (String) -> Unit = {},
@@ -193,8 +193,20 @@ fun PostCard(
     onTranslate: () -> Unit = {},
     quoteDepth: Int = 0,
     modifier: Modifier = Modifier,
-    showDivider: Boolean = true
+    showDivider: Boolean = true,
+    onHashtagClick: ((String) -> Unit)? = null
 ) {
+    val openAuthor: () -> Unit = onProfileClick ?: { onNavigateToProfile?.invoke(event.pubkey) }
+    val privateHashtags = isPrivate || eventRepo?.isPrivate(event.id) == true
+    val sharePublicStory = onShareAsStory?.takeIf {
+        !privateHashtags && eventRepo?.canOfferStory(event) == true
+    }
+    val contentActions = remember(noteActions, privateHashtags, onNavigateToProfile, onHashtagClick) {
+        noteActions?.copy(
+            onProfileClick = onNavigateToProfile ?: noteActions.onProfileClick,
+            onHashtagClick = (onHashtagClick ?: noteActions.onHashtagClick).takeUnless { privateHashtags }
+        )
+    }
     val displayName = remember(event.pubkey, profile?.displayString) {
         profile?.displayString
             ?: event.pubkey.take(8) + "..." + event.pubkey.takeLast(4)
@@ -352,7 +364,7 @@ fun PostCard(
             ProfilePicture(
                 url = profile?.picture,
                 showFollowBadge = isFollowingAuthor && !isOwnEvent,
-                onClick = onProfileClick,
+                onClick = openAuthor,
                 onLongPress = if (!isOwnEvent) onFollowAuthor else null
             )
             Spacer(Modifier.width(10.dp))
@@ -366,7 +378,7 @@ fun PostCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .clickable(onClick = onProfileClick)
+                            .clickable(onClick = openAuthor)
                     )
                     profile?.nip05?.let { nip05 ->
                         Spacer(Modifier.width(4.dp))
@@ -374,7 +386,7 @@ fun PostCard(
                             nip05 = nip05,
                             pubkey = event.pubkey,
                             nip05Repo = nip05Repo,
-                            onClick = onProfileClick,
+                            onClick = openAuthor,
                             showHandle = false
                         )
                     }
@@ -419,11 +431,11 @@ fun PostCard(
                         }
                     },
                     enabled = !isTranslating && translationState.status != TranslationStatus.SAME_LANGUAGE,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     if (isTranslating) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.offset(x = 8.dp).size(16.dp),
                             strokeWidth = 1.5.dp,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -445,7 +457,7 @@ fun PostCard(
                                 translationState.status == TranslationStatus.DONE && showTranslation
                             ) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.offset(x = 8.dp).size(20.dp)
                         )
                     }
                 }
@@ -472,20 +484,20 @@ fun PostCard(
                 val clipboardManager = LocalClipboardManager.current
                 IconButton(
                     onClick = { menuExpanded = true },
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         Icons.Default.MoreVert,
                         contentDescription = stringResource(R.string.cd_more_options),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.size(18.dp)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.offset(x = 10.dp).size(24.dp)
                     )
                 }
                 PostillaDropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false }
                 ) {
-                    val danger = Color(0xFFE05252)
+                    val danger = MaterialTheme.colorScheme.error
                     NSpamFeedbackMenuAction(
                         event = event,
                         eventRepo = eventRepo,
@@ -523,7 +535,7 @@ fun PostCard(
                     if (onMuteThread != null) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.btn_mute_thread), color = danger) },
-                            leadingIcon = { Icon(Icons.Outlined.VolumeOff, contentDescription = null, tint = danger) },
+                            leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i052), contentDescription = null, tint = danger) },
                             onClick = {
                                 menuExpanded = false
                                 onMuteThread()
@@ -538,13 +550,13 @@ fun PostCard(
                             onAddToList()
                         }
                     )
-                    if (onShareAsStory != null) {
+                    if (sharePublicStory != null) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.story_add_to_story)) },
-                            leadingIcon = { Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i045), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                             onClick = {
                                 menuExpanded = false
-                                onShareAsStory()
+                                sharePublicStory()
                             }
                         )
                     }
@@ -601,38 +613,40 @@ fun PostCard(
                             } catch (_: Exception) {}
                         }
                     )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.btn_copy_note_id)) },
-                        leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                        onClick = {
-                            menuExpanded = false
-                            try {
-                                val relays = eventRepo?.getEventRelays(event.id)?.take(3)?.toList() ?: emptyList()
-                                val neventId = Nip19.neventEncode(
-                                    eventId = event.id.hexToByteArray(),
-                                    relays = relays,
-                                    author = event.pubkey.hexToByteArray()
-                                )
-                                clipboardManager.setText(AnnotatedString(neventId))
-                            } catch (_: Exception) {}
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.btn_copy_note_text)) },
-                        leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                        onClick = {
-                            menuExpanded = false
-                            clipboardManager.setText(AnnotatedString(event.content))
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.btn_copy_note_json)) },
-                        leadingIcon = { Icon(Icons.Outlined.DataObject, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                        onClick = {
-                            menuExpanded = false
-                            clipboardManager.setText(AnnotatedString(event.toJson()))
-                        }
-                    )
+                    NoteCopyMenu(event.id, menuExpanded) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.btn_copy_note_id)) },
+                            leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            onClick = {
+                                menuExpanded = false
+                                try {
+                                    val relays = eventRepo?.getEventRelays(event.id)?.take(3)?.toList() ?: emptyList()
+                                    val neventId = Nip19.neventEncode(
+                                        eventId = event.id.hexToByteArray(),
+                                        relays = relays,
+                                        author = event.pubkey.hexToByteArray()
+                                    )
+                                    clipboardManager.setText(AnnotatedString(neventId))
+                                } catch (_: Exception) {}
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.btn_copy_note_text)) },
+                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            onClick = {
+                                menuExpanded = false
+                                clipboardManager.setText(AnnotatedString(event.content))
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.btn_copy_note_json)) },
+                            leadingIcon = { Icon(Icons.Outlined.DataObject, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            onClick = {
+                                menuExpanded = false
+                                clipboardManager.setText(AnnotatedString(event.toJson()))
+                            }
+                        )
+                    }
                     val translating = translationState.status == TranslationStatus.IDENTIFYING_LANGUAGE ||
                         translationState.status == TranslationStatus.DOWNLOADING_MODEL ||
                         translationState.status == TranslationStatus.TRANSLATING
@@ -647,7 +661,14 @@ fun PostCard(
                                 }
                             )
                         },
-                        leadingIcon = { Icon(Icons.Outlined.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        leadingIcon = {
+                            Icon(
+                                painterResource(if (translationState.status == TranslationStatus.DONE && showTranslation)
+                                    R.drawable.studio01_i047 else R.drawable.studio01_i046),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
                         enabled = !translating && translationState.status != TranslationStatus.SAME_LANGUAGE,
                         onClick = {
                             menuExpanded = false
@@ -839,7 +860,8 @@ fun PostCard(
                     eventRepo = eventRepo,
                     onProfileClick = onNavigateToProfile,
                     onNoteClick = onQuotedNoteClick,
-                    noteActions = noteActions,
+                    noteActions = contentActions,
+                    onHashtagClick = (onHashtagClick ?: contentActions?.onHashtagClick).takeUnless { privateHashtags },
                     authorPubkey = event.pubkey,
                     quoteDepth = quoteDepth
                 )
@@ -874,7 +896,8 @@ fun PostCard(
                             eventRepo = eventRepo,
                             onProfileClick = onNavigateToProfile,
                             onNoteClick = onQuotedNoteClick,
-                            noteActions = noteActions,
+                            noteActions = contentActions,
+                    onHashtagClick = (onHashtagClick ?: contentActions?.onHashtagClick).takeUnless { privateHashtags },
                             quoteDepth = quoteDepth
                         )
                     }
@@ -972,7 +995,7 @@ fun PostCard(
                 userReactionEmojis = userReactionEmojis,
                 onRepost = onRepost,
                 onQuote = onQuote,
-                onShareAsStory = onShareAsStory,
+                onShareAsStory = sharePublicStory,
                 hasUserReposted = hasUserReposted,
                 repostCount = repostCount,
                 onZap = onZap,
@@ -1414,7 +1437,7 @@ internal fun TopZapperBanner(
                 )
             } else if (useZapBolt) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_bolt),
+                    painter = painterResource(R.drawable.studio01_i043),
                     contentDescription = null,
                     tint = orange,
                     modifier = Modifier.size(13.dp)

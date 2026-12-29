@@ -130,4 +130,25 @@ class Nip17GiftWrapIntegrityTest {
             throwaway.privkey.fill(0)
         }
     }
+
+    @Test fun malformedDecryptedRumorIsNotASignerOutage() = runBlocking {
+        val sender = Keys.generate()
+        val recipient = Keys.generate()
+        try {
+            val wrap = Nip17.createGiftWrap(sender.privkey, sender.pubkey, recipient.pubkey, "fixture")
+            assertTrue(Nip17.addressedTo(wrap, recipient.pubkey.toHex()))
+            assertTrue(!Nip17.addressedTo(wrap, sender.pubkey.toHex()))
+            val seal = NostrEvent.create(sender.privkey, sender.pubkey, 13, "fixture")
+            for (invalid in listOf("{", "[]", """{"kind":14,"tags":false}""")) {
+                var first = true
+                val result = Nip17.unwrapGiftWrapWithDecrypt(wrap) { _, _ ->
+                    if (first) { first = false; seal.toJson() } else invalid
+                }
+                assertTrue(result is Nip17.GiftWrapUnwrapResult.Invalid)
+            }
+        } finally {
+            sender.privkey.fill(0)
+            recipient.privkey.fill(0)
+        }
+    }
 }

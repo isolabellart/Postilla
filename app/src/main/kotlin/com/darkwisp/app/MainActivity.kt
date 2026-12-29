@@ -1,6 +1,10 @@
 package com.darkwisp.app
 
 import android.content.Context
+import androidx.core.view.doOnPreDraw
+import com.darkwisp.app.performance.PerformanceMode
+import com.darkwisp.app.performance.PerformanceStats
+import com.darkwisp.app.performance.Mode
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
@@ -18,7 +22,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -32,6 +35,10 @@ import com.darkwisp.app.ui.component.MediaSettings
 import com.darkwisp.app.ui.component.PipController
 import com.darkwisp.app.ui.component.PostillaUpdateBanner
 import com.darkwisp.app.ui.theme.PostillaTheme
+import com.darkwisp.app.ui.theme.FormaTextSize
+import com.darkwisp.app.ui.theme.FormaAppearance
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -43,6 +50,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 
 class MainActivity : FragmentActivity() {
+    private val startupToken = Any()
+    private var recoveryMode = false
     var deepLinkUri = mutableStateOf<String?>(null)
         private set
     var deepLinkFocusEventId = mutableStateOf<String?>(null)
@@ -73,17 +82,40 @@ class MainActivity : FragmentActivity() {
         super.attachBaseContext(LocaleRepository.wrapContext(newBase, language))
     }
 
+    private fun applyAppearanceBars(isDarkTheme: Boolean) {
+        enableEdgeToEdge(
+            statusBarStyle = if (isDarkTheme) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            },
+            navigationBarStyle = if (isDarkTheme) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            }
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
-        super.onCreate(savedInstanceState)
+        recoveryMode = SafeStartupGuard.shouldRecover(this)
+        if (!recoveryMode) SafeStartupGuard.enterNormal(startupToken)
+        // Recovery bypasses the previous navigation and composition state.
+        super.onCreate(if (recoveryMode) null else savedInstanceState)
+        if (recoveryMode) {
+            showSafeStartupScreen()
+            return
+        }
         com.darkwisp.app.ui.component.NsecPasteGuard.setActivity(this)
-        enableEdgeToEdge()
+        applyAppearanceBars(InterfacePreferences(this).getAppearance().isDark)
         deepLinkUri.value = intent?.getStringExtra(EXTRA_NOTIFICATION_TARGET_URI)
             ?: intent?.data?.toString()
         deepLinkFocusEventId.value = intent?.getStringExtra(EXTRA_NOTIFICATION_FOCUS_EVENT_ID)
         deepLinkReferencedEventId.value = intent?.getStringExtra(EXTRA_NOTIFICATION_REFERENCED_EVENT_ID)
         deepLinkDmPeerPubkey.value = intent?.getStringExtra(EXTRA_NOTIFICATION_DM_PEER_PUBKEY)
         deepLinkDmConversationKey.value = intent?.getStringExtra(EXTRA_NOTIFICATION_DM_CONVERSATION_KEY)
+        if (PerformanceStats.preview) window.decorView.doOnPreDraw { PerformanceStats.drawn() }
         setContent {
             val updateOffer by PostillaUpdateManager.availableUpdate.collectAsState()
             var updateDownloading by remember { mutableStateOf(false) }
@@ -116,17 +148,37 @@ class MainActivity : FragmentActivity() {
             var wifiAvailable by remember {
                 mutableStateOf(ConnectivityFlow.isWifiConnected(this@MainActivity))
             }
-            var cellularAvailable by remember { mutableStateOf(false) }
+            var offline by remember { mutableStateOf(ConnectivityFlow.isOffline(this@MainActivity)) }
+            val mode by PerformanceMode.mode.collectAsState()
+            val limited by PerformanceMode.restricted.collectAsState()
+            val foreground by PerformanceMode.foreground.collectAsState()
+            DisposableEffect(Unit) {
+                val monitor = object : android.content.BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) = PerformanceMode.refresh(context)
+                }
+                androidx.core.content.ContextCompat.registerReceiver(
+                    this@MainActivity, monitor, android.content.IntentFilter().apply {
+                        addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+                        addAction(android.net.ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED)
+                    }, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                onDispose { unregisterReceiver(monitor) }
+            }
+            var cellularAvailable by remember { mutableStateOf(ConnectivityFlow.isCellularConnected(this@MainActivity)) }
             LaunchedEffect(Unit) {
                 ConnectivityFlow.observe(this@MainActivity).collect {
                     // Inspect Android's active default network, not merely any available
                     // Wi-Fi/cellular transport reported by NetworkCallback.
+                    offline = ConnectivityFlow.isOffline(this@MainActivity)
+                    PerformanceStats.offline = offline
                     wifiAvailable = ConnectivityFlow.isWifiConnected(this@MainActivity)
                     cellularAvailable = ConnectivityFlow.isCellularConnected(this@MainActivity)
                 }
             }
-            var isDarkTheme by rememberSaveable { mutableStateOf(prefs.getBoolean("dark_theme", true)) }
-            var isLargeText by remember { mutableStateOf(interfacePrefs.isLargeText()) }
+            var appearanceKey by remember { mutableStateOf(interfacePrefs.getAppearance().key) }
+            val appearance = FormaAppearance.fromStored(appearanceKey, true)
+            val isDarkTheme = appearance.isDark
+            var textSize by remember { mutableStateOf(interfacePrefs.getTextSize()) }
             var mediaSettings by remember {
                 mutableStateOf(MediaSettings(
                     autoLoadMedia = interfacePrefs.isAutoLoadMedia(),
@@ -153,31 +205,21 @@ class MainActivity : FragmentActivity() {
                 onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
             }
 
-            LaunchedEffect(isDarkTheme) {
-                enableEdgeToEdge(
-                    statusBarStyle = if (isDarkTheme) {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                    },
-                    navigationBarStyle = if (isDarkTheme) {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                    }
-                )
-            }
+            LaunchedEffect(isDarkTheme) { applyAppearanceBars(isDarkTheme) }
 
             val pipActive by PipController.pipState.collectAsState()
+            val imageSettings by com.darkwisp.app.images.PublicImages.settings.collectAsState()
+            val saveData = imageSettings.quality == com.darkwisp.app.images.Quality.SAVE || mode == Mode.SAVE
             val effectiveMediaSettings = mediaSettings.copy(
-                autoLoadMedia = mediaSettings.autoLoadMedia &&
+                autoLoadMedia = !saveData && mediaSettings.autoLoadMedia &&
                     (wifiAvailable || (cellularAvailable && mediaSettings.allowCellularAutoLoad)),
-                videoAutoPlay = mediaSettings.videoAutoPlay && wifiAvailable && pipActive == null
+                videoAutoPlay = !saveData && !limited && foreground && mediaSettings.videoAutoPlay && wifiAvailable && pipActive == null
             )
 
-            PostillaTheme(isDarkTheme = isDarkTheme, isLargeText = isLargeText) {
+            PostillaTheme(appearance = appearance, textSize = textSize) {
                 CompositionLocalProvider(LocalMediaSettings provides effectiveMediaSettings) {
-                    Column(modifier = Modifier.fillMaxSize()) {
+                    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                        if (offline) com.darkwisp.app.performance.OfflineNotice()
                         updateOffer?.let { offer ->
                             PostillaUpdateBanner(
                                 versionName = offer.versionName,
@@ -226,14 +268,15 @@ class MainActivity : FragmentActivity() {
                             deepLinkDmPeerPubkey.value = null
                             deepLinkDmConversationKey.value = null
                         },
-                        isDarkTheme = isDarkTheme,
-                        onToggleTheme = {
-                            isDarkTheme = !isDarkTheme
-                            prefs.edit().putBoolean("dark_theme", isDarkTheme).apply()
+                        appearance = appearance,
+                        onSelectAppearance = { selected ->
+                            interfacePrefs.setAppearance(selected)
+                            appearanceKey = selected.key
                         },
-                        isLargeText = isLargeText,
+                        isLargeText = textSize == FormaTextSize.LARGE,
                         onInterfaceChanged = {
-                            isLargeText = interfacePrefs.isLargeText()
+                            appearanceKey = interfacePrefs.getAppearance().key
+                            textSize = interfacePrefs.getTextSize()
                             mediaSettings = MediaSettings(
                                 autoLoadMedia = interfacePrefs.isAutoLoadMedia(),
                                 videoAutoPlay = interfacePrefs.isVideoAutoPlay(),
@@ -249,8 +292,27 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        PerformanceMode.foreground.value = true
+        if (!recoveryMode) PerformanceMode.refresh(this)
+        if (!recoveryMode) SafeStartupGuard.enterNormal(startupToken)
+    }
+
+    override fun onStop() {
+        PerformanceMode.foreground.value = false
+        SafeStartupGuard.leaveNormal(startupToken)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        SafeStartupGuard.leaveNormal(startupToken)
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (recoveryMode) return
         setIntent(intent)
         deepLinkUri.value = intent.getStringExtra(EXTRA_NOTIFICATION_TARGET_URI)
             ?: intent.data?.toString()

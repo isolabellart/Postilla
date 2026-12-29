@@ -40,7 +40,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -48,7 +48,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -106,7 +106,7 @@ fun CustomEmojiScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showCreateSetDialog = true }, modifier = Modifier.padding(bottom = 88.dp)) {
+            FloatingActionButton(onClick = { showCreateSetDialog = true }, modifier = Modifier.padding(bottom = 0.dp)) {
                 Icon(Icons.Default.Add, contentDescription = "Create Emoji Set")
             }
         }
@@ -357,7 +357,7 @@ fun CustomEmojiScreen(
                 )
             }
 
-            item { Spacer(Modifier.height(112.dp)) }
+            item { Spacer(Modifier.height(16.dp)) }
         }
     }
 

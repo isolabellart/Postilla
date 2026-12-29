@@ -23,6 +23,7 @@ import com.darkwisp.app.nostr.Nip88
 import com.darkwisp.app.nostr.Nip65
 import com.darkwisp.app.nostr.NipA3
 import com.darkwisp.app.nostr.NostrEvent
+import kotlinx.coroutines.launch
 import com.darkwisp.app.nostr.Stories
 import com.darkwisp.app.nostr.NostrSigner
 import com.darkwisp.app.nostr.toHex
@@ -91,7 +92,8 @@ class EventRouter(
     private val onRelayFeedEventReceived: () -> Unit,
     private val isNip04Enabled: () -> Boolean = { true },
     private val storyRepo: com.darkwisp.app.repo.StoryRepository? = null,
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    private val receiptScope: kotlinx.coroutines.CoroutineScope
 ) {
     /**
      * IDs of the user's own recent events used to build the notif-replies-etag subscription.
@@ -113,11 +115,82 @@ class EventRouter(
         return true
     }
 
+    private val pendingZapProfiles = PendingZapProfiles()
+
     fun clearSelfDataTimestamps() {
+        pendingZapProfiles.clear()
         selfDataTimestamps.clear()
     }
 
+    private fun recordDmZap(event: NostrEvent, sender: String?, generation: Long?) {
+        if (generation == null) return
+        val target = event.tags.singleOrNull { it.firstOrNull() == "e" }?.getOrNull(1) ?: return
+        val (conversation, message) = dmRepo.findByRumorId(target) ?: return
+        val (payment, msats) = com.darkwisp.app.nostr.ZapReceipts.verifiedPayment(event) ?: return
+        if (msats < 1000L) return
+        // A message-local identifier keeps the payment hash and invoice out of DM storage.
+        val key = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("dm-zap:$target:$payment".toByteArray()).toHex()
+        dmRepo.addZap(conversation, message,
+            DmZap(sender ?: event.pubkey, msats / 1000L, event.created_at, key), generation)
+    }
+
+    private val receiptSlots = kotlinx.coroutines.sync.Semaphore(256)
+
     suspend fun processRelayEvent(event: NostrEvent, relayUrl: String, subscriptionId: String) {
+        if (event.kind != 9735) return route(event, relayUrl, subscriptionId)
+        // Keep slow provider checks off the single relay collector, with bounded backpressure.
+        receiptSlots.acquire()
+        receiptScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            try {
+                route(event, relayUrl, subscriptionId)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Log.w("EventRouter", "Receipt processing failed")
+            }
+        }.invokeOnCompletion { receiptSlots.release() }
+    }
+
+    private suspend fun route(event: NostrEvent, relayUrl: String, subscriptionId: String) {
+        // The bounded trends collector verifies and groups article revisions before insertion.
+        if (subscriptionId.startsWith("trending-feed-") && subscriptionId.endsWith("-articles")) return
+        val zapGeneration = if (event.kind == 9735) getUserPubkey()?.let { dmRepo.inboxGeneration(it) } else null
+        if (event.kind == 9735) {
+            val recipient = event.tags.singleOrNull { it.firstOrNull() == "p" }?.getOrNull(1) ?: return
+            val account = getUserPubkey()
+            val profile = eventRepo.getProfileData(recipient)
+            if (profile == null) {
+                if (account != null && zapGeneration != null) {
+                    pendingZapProfiles.offer(recipient, event, relayUrl, subscriptionId, account, zapGeneration)
+                }
+                // Metadata may have arrived while the receipt was being queued.
+                if (eventRepo.getProfileData(recipient) != null) {
+                    receiptScope.launch(kotlinx.coroutines.Dispatchers.Default) { replayReceipts(recipient) }
+                } else metadataFetcher.addToPendingProfiles(recipient)
+                return
+            }
+            val address = profile.lud16?.takeIf { it.isNotBlank() } ?: return
+            val live = if (subscriptionId.startsWith("live-zap-"))
+                event.tags.singleOrNull { it.firstOrNull() == "a" }?.getOrNull(1)?.let { liveStreamRepo?.getActivity(it) }
+                else null
+            val publicTarget = recipient != account && !subscriptionId.startsWith("dm") &&
+                (eventRepo.publicZapTarget(event, recipient) || live?.hostPubkey == recipient || live?.streamerPubkey == recipient)
+            if (!com.darkwisp.app.nostr.ZapReceipts.authenticate(event, recipient, address, recipient == account, publicTarget)) return
+            if (getUserPubkey() != account || eventRepo.getProfileData(recipient)?.lud16 != address ||
+                (account != null && dmRepo.inboxGeneration(account) != zapGeneration)) return
+            if (subscriptionId.startsWith("thread-reactions") ||
+                subscriptionId.startsWith("article-engage") ||
+                subscriptionId.startsWith("hashtag-engage-")) {
+                eventRepo.addEvent(event)
+                eventRepo.addEventRelay(event.id, relayUrl)
+                val sender = eventRepo.resolveZapSender(event).first
+                if (sender != null && eventRepo.getProfileData(sender) == null) {
+                    metadataFetcher.addToPendingProfiles(sender)
+                }
+                return
+            }
+        }
         if (event.kind == Nip88.KIND_POLL_RESPONSE) {
             Log.d("POLL", "[EventRouter] received kind 1018 id=${event.id.take(12)} sub=$subscriptionId relay=$relayUrl")
         }
@@ -143,19 +216,7 @@ class EventRouter(
                     9735 -> {
                         eventRepo.addEvent(event)
                         eventRepo.addEventRelay(event.id, relayUrl)
-                        // Associate with a DM message if the e-tag points to a known rumorId
-                        val eTagId = event.tags.firstOrNull { it.size >= 2 && it[0] == "e" }?.get(1)
-                        if (eTagId != null) {
-                            val (convKey, msgId) = dmRepo.findByRumorId(eTagId)
-                                ?.let { it.first to it.second } ?: (null to null)
-                            if (convKey != null && msgId != null) {
-                                val sats = Nip57.getZapAmountSats(event)
-                                if (sats > 0) {
-                                    val zapperPubkey = eventRepo.resolveZapSender(event).first ?: event.pubkey
-                                    dmRepo.addZap(convKey, msgId, DmZap(zapperPubkey, sats, event.created_at))
-                                }
-                            }
-                        }
+                        recordDmZap(event, eventRepo.resolveZapSender(event).first, zapGeneration)
                     }
                     1, Nip22.KIND_COMMENT -> {
                         eventRepo.cacheEvent(event)
@@ -241,18 +302,7 @@ class EventRouter(
                 if (zapperPubkey != null && eventRepo.getProfileData(zapperPubkey) == null) {
                     metadataFetcher.addToPendingProfiles(zapperPubkey)
                 }
-                // Associate with a DM message if the e-tag points to a known rumorId
-                val eTagId = event.tags.firstOrNull { it.size >= 2 && it[0] == "e" }?.get(1)
-                if (eTagId != null) {
-                    val found = dmRepo.findByRumorId(eTagId)
-                    if (found != null) {
-                        val sats = Nip57.getZapAmountSats(event)
-                        if (sats > 0) {
-                            val zapper = zapperPubkey ?: event.pubkey
-                            dmRepo.addZap(found.first, found.second, DmZap(zapper, sats, event.created_at))
-                        }
-                    }
-                }
+                recordDmZap(event, zapperPubkey, zapGeneration)
             }
         } else if (subscriptionId == "thread-root" || subscriptionId == "thread-replies" ||
                    subscriptionId.startsWith("thread-reactions")) {
@@ -402,8 +452,10 @@ class EventRouter(
             if (event.kind == Nip51.KIND_DM_RELAYS) {
                 relayListRepo.updateDmRelaysFromEvent(event)
                 val myPubkey = getUserPubkey()
-                if (myPubkey != null && event.pubkey == myPubkey && isNewestSelfData(event)) {
-                    val urls = Nip51.parseRelaySet(event)
+                if (myPubkey != null && event.pubkey == myPubkey && keyRepo.getPubkeyHex() == myPubkey) {
+                    // A replayed older event must not overwrite a newer persisted revocation.
+                    val urls = relayListRepo.getDmRelays(myPubkey) ?: return
+                    if (getUserPubkey() != myPubkey) return
                     keyRepo.saveDmRelays(urls)
                     relayPool.updateDmRelays(urls)
                     appContext?.let { NotificationServiceController.updateDmRelays(it, myPubkey, urls) }
@@ -492,22 +544,6 @@ class EventRouter(
                 val myPubkey = getUserPubkey()
                 if (myPubkey != null && event.pubkey == myPubkey) {
                     relaySetRepo.updateFavoriteRelaysFromEvent(event)
-                }
-            }
-            if (event.kind == Nip51.KIND_SIMPLE_GROUPS) {
-                val myPubkey = getUserPubkey()
-                if (myPubkey != null && event.pubkey == myPubkey && isNewestSelfData(event)) {
-                    val groups = Nip51.parseSimpleGroups(event)
-                    val repo = groupRepo
-                    if (repo != null && groups.isNotEmpty()) {
-                        val existing = repo.getJoinedGroupKeys().toSet()
-                        for (entry in groups) {
-                            val key = Pair(entry.relayUrl, entry.groupId)
-                            if (key !in existing) {
-                                repo.addGroup(entry.relayUrl, entry.groupId, localName = entry.name)
-                            }
-                        }
-                    }
                 }
             }
             if (event.kind == Nip30.KIND_USER_EMOJI_LIST) {
@@ -608,12 +644,25 @@ class EventRouter(
                 if (myPubkey != null && event.pubkey == myPubkey) contactRepo.updateFromEvent(event)
             }
         }
+        // Delivery before metadata must still pass the complete provider, signature and invoice path.
+        if (event.kind == 0 && eventRepo.getProfileData(event.pubkey) != null) {
+            replayReceipts(event.pubkey)
+        }
+    }
+
+    private suspend fun replayReceipts(recipient: String) {
+        val owner = getUserPubkey()
+        val generation = owner?.let { dmRepo.inboxGeneration(it) }
+        for (item in pendingZapProfiles.take(recipient, owner, generation)) {
+            if (getUserPubkey() != item.account || dmRepo.inboxGeneration(item.account) != item.generation) break
+            processRelayEvent(item.event, item.relay, item.subscription)
+        }
     }
 
     companion object {
         private val SELF_DATA_KINDS = intArrayOf(
             0, 3, 5, 10002, 10050, 10007, 10006,
-            Nip51.KIND_MUTE_LIST, Nip51.KIND_SIMPLE_GROUPS, Nip51.KIND_BOOKMARK_LIST,
+            Nip51.KIND_MUTE_LIST, Nip51.KIND_BOOKMARK_LIST,
             Nip51.KIND_PIN_LIST, Blossom.KIND_SERVER_LIST, Nip51.KIND_FOLLOW_SET,
             Nip51.KIND_INTEREST_SET, Nip51.KIND_BOOKMARK_SET, Nip51.KIND_RELAY_SET,
             Nip51.KIND_FAVORITE_RELAYS, Nip30.KIND_USER_EMOJI_LIST, Nip30.KIND_EMOJI_SET
@@ -623,6 +672,7 @@ class EventRouter(
     @OptIn(kotlin.ExperimentalStdlibApi::class)
     private suspend fun processLegacyDm(event: NostrEvent, relayUrl: String) {
         val myPubkey = getUserPubkey() ?: return
+        val generation = dmRepo.inboxGeneration(myPubkey) ?: return
         val taggedPeer = event.tags.firstOrNull { it.size >= 2 && it[0] == "p" }?.get(1)
         val peerPubkey = Nip04DmRouting.peerPubkey(myPubkey, event.pubkey, taggedPeer) ?: return
         if (muteRepo.isBlocked(peerPubkey)) return
@@ -636,7 +686,7 @@ class EventRouter(
             val sharedSecret = Nip04.computeSharedSecret(keypair.privkey, peerPubkey.hexToByteArray())
             try { Nip04.decrypt(event.content, sharedSecret) } finally { sharedSecret.wipe() }
         } catch (error: Exception) {
-            Log.w("EventRouter", "Failed to decrypt NIP-04 event ${event.id.take(12)}: ${error.message}")
+            Log.w("EventRouter", "Failed to decrypt NIP-04 event")
             return
         }
         val (displayText, encryptedMedia) = EncryptedMedia.decodeNip04Content(plaintext)
@@ -651,27 +701,32 @@ class EventRouter(
             encryptedFileMetadata = encryptedMedia,
             protocol = DmProtocol.NIP04
         )
-        dmRepo.addMessage(msg, DmRepository.conversationKey(listOf(peerPubkey, myPubkey)))
+        dmRepo.addMessage(msg, DmRepository.conversationKey(listOf(peerPubkey, myPubkey)), generation)
     }
 
     private fun processGiftWrap(event: NostrEvent, relayUrl: String) {
+        val owner = getUserPubkey() ?: return
+        if (!Nip17.addressedTo(event, owner)) return
+        val generation = dmRepo.inboxGeneration(owner) ?: return
         dmRepo.updateLatestGiftWrapTimestamp(event.created_at)
         // Remote signer mode: store raw gift wraps, decrypt later when user views DMs
         if (keyRepo.getSigningMode() == SigningMode.REMOTE) {
-            dmRepo.addPendingGiftWrap(event, relayUrl)
+            dmRepo.addPendingGiftWrap(event, relayUrl, generation)
             return
         }
 
         val keypair = keyRepo.getKeypair() ?: return
         val myPubkey = keypair.pubkey.toHex()
 
+        if (myPubkey != owner) return
         val rumor = try {
             Nip17.unwrapGiftWrap(keypair.privkey, event)
         } catch (e: Exception) {
-            Log.w("EventRouter", "Failed to unwrap gift wrap ${event.id}: ${e.message}")
+            Log.w("EventRouter", "Failed to unwrap gift wrap")
             null
         } ?: return
 
+        if (dmRepo.inboxGeneration(owner) != generation) return
         if (rumor.kind == Stories.KIND_STORY_VIEW_RECEIPT) {
             if (!muteRepo.isBlocked(rumor.pubkey)) storyRepo?.ingestStoryView(rumor)
             return
@@ -696,7 +751,7 @@ class EventRouter(
             val emojiUrl = if (emojiContent.startsWith(":") && emojiContent.endsWith(":")) {
                 Nip30.parseEmojiTags(rumor.tags)[emojiContent.removeSurrounding(":")]
             } else null
-            dmRepo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, emojiContent, rumor.createdAt, emojiUrl))
+            dmRepo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, emojiContent, rumor.createdAt, emojiUrl), generation)
             return
         }
 
@@ -732,7 +787,7 @@ class EventRouter(
             debugGiftWrapJson = event.toJson(),
             debugRumorJson = Nip17.rumorToJson(rumor)
         )
-        dmRepo.addMessage(msg, convKey)
+        dmRepo.addMessage(msg, convKey, generation)
     }
 
     private fun handlePrivateReplyReaction(rumor: Nip17.Rumor, myPubkey: String) {

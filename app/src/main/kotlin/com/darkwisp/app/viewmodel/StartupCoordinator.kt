@@ -67,7 +67,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.File
 import kotlin.coroutines.CoroutineContext
 
 private const val MARKETPLACE_WATCHLIST_DTAG = "dark-wisp-marketplace-watchlist"
@@ -141,6 +140,7 @@ class StartupCoordinator(
         private set
 
     fun resetForAccountSwitch(clearPersisted: Boolean = false) {
+        liveRequested = false
         // Cancel all background jobs
         eventProcessingJob?.cancel()
         metadataSweepJob?.cancel()
@@ -154,7 +154,7 @@ class StartupCoordinator(
         notifSeedJob?.cancel()
         marketplaceWatchlistNotificationsJob?.cancel()
         relayPool.closeOnAllRelays(MARKETPLACE_WATCHLIST_NOTIF_SUB_ID)
-        feedSub.reset()
+        feedSub.reset(clearSelection = clearPersisted)
 
         // Stop lifecycle manager and disconnect relays
         lifecycleManager.stop()
@@ -187,135 +187,6 @@ class StartupCoordinator(
 
         // Reset state
         relaysInitialized = false
-    }
-
-    fun resetForAnonSwitch() {
-        eventProcessingJob?.cancel()
-        metadataSweepJob?.cancel()
-        ephemeralCleanupJob?.cancel()
-        relayListRefreshJob?.cancel()
-        followWatcherJob?.cancel()
-        authCompletedJob?.cancel()
-        notifRefreshJob?.cancel()
-        startupJob?.cancel()
-        healthSnapshotJob?.cancel()
-        notifSeedJob?.cancel()
-        marketplaceWatchlistNotificationsJob?.cancel()
-        relayPool.closeOnAllRelays(MARKETPLACE_WATCHLIST_NOTIF_SUB_ID)
-        feedSub.reset()
-
-        lifecycleManager.stop()
-        relayPool.disconnectAll()
-        nwcRepo.disconnect()
-
-        metadataFetcher.clear()
-        eventRepo.clearAll()
-        customEmojiRepo.clear()
-        dmRepo.clear()
-        notifRepo.clear()
-        contactRepo.clear()
-        muteRepo.clear()
-        bookmarkRepo.clear()
-        bookmarkSetRepo.clear()
-        relaySetRepo.clear()
-        pinRepo.clear()
-        listRepo.clear()
-        blossomRepo.clear()
-        interestRepo.clear()
-        extendedNetworkRepo.clear()
-        relayScoreBoard.clear()
-        relayHintStore.clear()
-        healthTracker.clear()
-        relayListRepo.clear()
-        nip05Repo.clear()
-        relayPool.clearSeenEvents()
-        eventRouter.clearSelfDataTimestamps()
-
-        relaysInitialized = false
-    }
-
-    fun initForAnonMode() {
-        // Lightweight init that subscribes a global feed without self-data or DMs/notifications.
-        // Uses only default relays — no account-specific relay config.
-        if (relaysInitialized) return
-
-        // Set up relay pool with default relays only (no account-specific relay config)
-        relayPool.healthTracker = healthTracker
-        relayPool.appIsActive = true
-        relayPool.updateBlockedUrls(keyRepo.getBlockedRelays())
-        relayPool.setPinnedRelays(emptySet())
-        relayPool.updateRelays(RelayConfig.DEFAULTS)
-        relayPool.updateDmRelays(emptyList())
-
-        // Main event processing loop
-        eventProcessingJob = scope.launch(processingContext) {
-            relayPool.relayEvents.collect { (event, relayUrl, subscriptionId) ->
-                try {
-                    eventRouter.processRelayEvent(event, relayUrl, subscriptionId)
-                } catch (e: Exception) {
-                    Log.e("StartupCoord", "processRelayEvent crashed", e)
-                }
-            }
-        }
-
-        // Profile sweep
-        metadataSweepJob = scope.launch(processingContext) {
-            delay(3_000)
-            metadataFetcher.sweepMissingProfiles()
-            delay(5_000)
-            metadataFetcher.sweepMissingProfiles()
-            delay(7_000)
-            metadataFetcher.sweepMissingProfiles()
-            while (true) {
-                delay(120_000)
-                metadataFetcher.sweepMissingProfiles()
-            }
-        }
-
-        // Periodic ephemeral relay cleanup
-        ephemeralCleanupJob = scope.launch {
-            while (true) {
-                delay(60_000)
-                relayPool.cleanupEphemeralRelays()
-                eventRepo.trimSeenEvents()
-                relayHintStore.flush()
-            }
-        }
-
-        // Periodic health snapshot
-        healthSnapshotJob = scope.launch(processingContext) {
-            while (true) {
-                delay(60_000)
-                if (!DiagnosticLogger.isEnabled) continue
-                val pk = getUserPubkey()
-                DiagnosticLogger.log("HEALTH", "pubkey=${pk?.take(8)} " +
-                    "eventProcessingJob.active=${eventProcessingJob?.isActive} " +
-                    "connectedRelays=${relayPool.connectedCount.value}")
-            }
-        }
-
-        feedSub.subscribeFeed()
-
-        // Publish anon profile so the generated name appears on the network
-        val anonName = keyRepo.getAnonSessionName()
-        if (anonName != null) {
-            val s = getSigner()
-            if (s != null) {
-                scope.launch {
-                    delay(2_000) // let relay connections settle
-                    try {
-                        val jsonContent = """{"name":"$anonName","display_name":"$anonName"}"""
-                        val event = s.signEvent(kind = 0, content = jsonContent)
-                        val msg = ClientMessage.event(event)
-                        relayPool.sendToWriteRelays(msg)
-                    } catch (e: Exception) {
-                        Log.e("StartupCoord", "Failed to publish anon profile", e)
-                    }
-                }
-            }
-        }
-
-        relaysInitialized = true
     }
 
     fun reloadForNewAccount() {
@@ -354,20 +225,6 @@ class StartupCoordinator(
 
     fun initRelays() {
         Log.d("StartupCoord", "initRelays() called, relaysInitialized=$relaysInitialized")
-
-        // Anon mode: use lightweight init that skips self-data, DMs, and follows
-        if (keyRepo.getAnonSessionPubkey() != null) {
-            Log.d("StartupCoord", "initRelays: anon mode detected, using initForAnonMode")
-            if (TorPreferences.isEnabled()) {
-                scope.launch {
-                    TorManager.awaitOnIfEnabled()
-                    initForAnonMode()
-                }
-            } else {
-                initForAnonMode()
-            }
-            return
-        }
 
         if (relaysInitialized) { Log.d("StartupCoord", "initRelays: already initialized, returning"); return }
         relaysInitialized = true
@@ -621,6 +478,37 @@ class StartupCoordinator(
 
             val follows: List<String>
 
+            val owner = getUserPubkey()
+            val cachedAuthors = cachedFollows.map { it.pubkey }
+            fun seedStartupFeed(authors: List<String>) = launch {
+                val persistence = eventPersistence ?: return@launch
+                val account = owner ?: return@launch
+                val seedAuthors = authors.toSet() + account
+                // First paint is independent of relay discovery. Verify bounded slices
+                // on IO, then apply them on the same dispatcher as incoming events.
+                val pages = if (Runtime.getRuntime().maxMemory() <= 256L * 1024 * 1024)
+                    listOf(64, 192) else listOf(96, 416)
+                var offset = 0L
+                for (size in pages) {
+                    if (getUserPubkey() != account) break
+                    val cached = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        persistence.seedCache(limit = size, authors = seedAuthors, offset = offset)
+                    }
+                    if (cached.isNotEmpty()) {
+                        withContext(processingContext) {
+                            if (getUserPubkey() != account) return@withContext
+                            eventRepo.seedFromObjectBox(cached)
+                            eventRepo.rebuildFeedFromCache(sinceTimestamp = 0L)
+                            com.darkwisp.app.performance.PerformanceStats.seed(cached.size)
+                        }
+                    }
+                    offset += size
+                    if (offset == pages.first().toLong()) delay(350)
+                }
+            }
+            feedSub.applyAuthorFilterForFeedType(feedSub.feedType.value)
+            val localSeed = seedStartupFeed(cachedAuthors)
+
             if (isColdStart) {
                 Log.d("StartupCoord", "init: cold start (${cachedFollows.size} cached follows, needsRecompute=${relayScoreBoard.needsRecompute()})")
 
@@ -679,6 +567,7 @@ class StartupCoordinator(
                 // Warm start: connect + background self-data refresh, no discovery UI
                 Log.d("StartupCoord", "init: warm start (${cachedFollows.size} cached follows, scoreboard valid)")
                 feedSub._initLoadingState.value = InitLoadingState.WarmLoading
+                follows = cachedAuthors
 
                 relayPool.awaitAnyConnected(minCount = minOf(3, relayCount), timeoutMs = 5_000)
                 // Fire-and-forget self-data refresh — catch exceptions so a self-data failure
@@ -693,32 +582,15 @@ class StartupCoordinator(
                     }
                     awaitEmojiListThenFetchSets()
                 }
-
-                follows = cachedFollows.map { it.pubkey }
             }
 
             // Subscribe feed with current follow list and relay routing.
             Log.d("StartupCoord", "Subscribing feed, feedType=${feedSub.feedType.value}")
             feedSub.applyAuthorFilterForFeedType(feedSub.feedType.value)
 
-            // Seed eventCache from ObjectBox so the feed is populated immediately on warm
-            // starts, before the relay response arrives. The relay subscription only needs
-            // to top up with events newer than the saved since timestamp.
-            // Filtered to the current account's follow set so switching accounts never seeds
-            // the other account's posts; all query + cache rebuild runs off the main thread.
-            eventPersistence?.let { persistence ->
-                val seedAuthors = (follows.toSet() + listOfNotNull(getUserPubkey()))
-                    .ifEmpty { null }
-                val cached = withContext(processingContext) {
-                    persistence.seedCache(limit = 2000, authors = seedAuthors)
-                }
-                if (cached.isNotEmpty()) {
-                    withContext(processingContext) {
-                        eventRepo.seedFromObjectBox(cached)
-                        eventRepo.rebuildFeedFromCache()
-                    }
-                    Log.d("StartupCoord", "Seeded ${cached.size} events from ObjectBox into feed cache")
-                }
+            if (isColdStart && cachedAuthors.toSet() != follows.toSet()) {
+                localSeed.cancel()
+                seedStartupFeed(follows)
             }
 
             feedSub._initLoadingState.value = InitLoadingState.Subscribing
@@ -799,7 +671,7 @@ class StartupCoordinator(
             0, 3, 10002, 10050, 10007, 10006,
             Nip51.KIND_FAVORITE_RELAYS, Nip51.KIND_MUTE_LIST, Nip51.KIND_PIN_LIST,
             Nip51.KIND_BOOKMARK_LIST, Blossom.KIND_SERVER_LIST,
-            Nip51.KIND_SIMPLE_GROUPS, Nip30.KIND_USER_EMOJI_LIST
+            Nip30.KIND_USER_EMOJI_LIST
         )
         // Parameterized replaceable events (many per kind per author):
         val addressableKinds = listOf(
@@ -858,24 +730,8 @@ class StartupCoordinator(
             keyRepo.updateAccountMetadata(myPubkey, profile.displayString, profile.picture)
         }
 
-        // Cache the user's avatar locally for instant loading screen display.
-        if (profile?.picture != null) {
-            val localFile = profileRepo.getLocalAvatar(myPubkey)
-            val urlFile = File(profileRepo.avatarDir, "${myPubkey}.url")
-            val cachedUrl = if (urlFile.exists()) urlFile.readText() else null
-            if (localFile == null || cachedUrl != profile.picture) {
-                scope.launch {
-                    profileRepo.cacheAvatar(myPubkey, profile.picture)
-                    urlFile.writeText(profile.picture)
-                }
-            }
-        }
-
-        // Apply default DM relays if the user has none set (e.g. new account or never configured).
-        // This must be a suspend call — kind 10050 events from the self-data subscription may
-        // still be buffered in EventRouter's processing loop even after EOSE, so we wait
-        // reactively for them to arrive before concluding the user has no DM relays.
         applyDefaultDmRelaysIfEmpty(myPubkey)
+        if (getUserPubkey() != myPubkey) return
 
         // Seed NotificationRepository from ObjectBox before subscribing to relays —
         // kinds 1, 6, 7, 9735 are already persisted, so cached notifications appear
@@ -907,74 +763,50 @@ class StartupCoordinator(
         subscribeDmsAndNotifications(myPubkey)
     }
 
-    /**
-     * If the user has no DM relays after fetching self-data, apply defaults and broadcast.
-     *
-     * The self-data subscription already requests kind 10050 from indexer relays, but events
-     * are processed asynchronously by EventRouter. We must wait for that processing to
-     * complete before concluding the user has no DM relays. Additionally, we query the
-     * user's write relays (outbox) as a second source in case indexers don't have it.
-     */
+    /** A timeout is not proof of an unconfigured identity. Only provision a newly generated key. */
     private suspend fun applyDefaultDmRelaysIfEmpty(myPubkey: String) {
-        // Fast path: already have DM relays from local storage (previous session) or
-        // from EventRouter processing the self-data response.
-        val cachedDmRelays = keyRepo.getDmRelays()
-        if (cachedDmRelays.isNotEmpty()) {
-            Log.d("StartupCoord", "DM relays already set: $cachedDmRelays")
-            onDmRelaysChanged(myPubkey, cachedDmRelays)
+        if (myPubkey != getUserPubkey() || keyRepo.getPubkeyHex() != myPubkey) return
+        val cached = keyRepo.getDmRelays()
+        if (cached.isNotEmpty()) {
+            onDmRelaysChanged(myPubkey, cached)
             return
         }
+        if (relayListRepo.getDmRelays(myPubkey) != null) return
 
-        // The kind 10050 event may still be buffered in EventRouter's processing loop
-        // even though EOSE arrived. Also query the user's write relays as a fallback
-        // source — indexer relays may not have the latest kind 10050.
-        val writeRelayUrls = relayPool.getWriteRelayUrls()
-        if (writeRelayUrls.isNotEmpty()) {
-            val dmRelayFilter = Filter(kinds = listOf(Nip51.KIND_DM_RELAYS), authors = listOf(myPubkey), limit = 1)
-            val reqMsg = ClientMessage.req("dm-relay-check", listOf(dmRelayFilter))
-            for (url in writeRelayUrls) {
-                relayPool.sendToRelayOrEphemeral(url, reqMsg)
-            }
+        val subId = "dm_relay_self_" + java.util.UUID.randomUUID().toString()
+        val filter = Filter(kinds = listOf(Nip51.KIND_DM_RELAYS), authors = listOf(myPubkey), limit = 1)
+        val req = ClientMessage.req(subId, listOf(filter))
+        try {
+            for (url in relayPool.getWriteRelayUrls()) relayPool.sendToRelayOrEphemeral(url, req)
+            withTimeoutOrNull(8_000) { keyRepo.dmRelaysFlow.first { it.isNotEmpty() } }
+        } finally {
+            subManager.closeSubscription(subId)
         }
 
-        // Wait reactively for DM relays to arrive from either source.
-        val arrived = withTimeoutOrNull(8_000) {
-            keyRepo.dmRelaysFlow.first { it.isNotEmpty() }
-        }
-
-        // Clean up the fallback subscription
-        subManager.closeSubscription("dm-relay-check")
-
-        if (arrived != null) {
-            Log.d("StartupCoord", "DM relays arrived during wait: $arrived")
-            return
-        }
-
-        // After thorough checking, user genuinely has no DM relays — apply defaults.
-        // Double-check one more time in case of a late arrival.
-        if (keyRepo.getDmRelays().isNotEmpty()) {
-            Log.d("StartupCoord", "DM relays arrived just before default application: ${keyRepo.getDmRelays()}")
-            return
-        }
-
-        val defaults = RelayConfig.DEFAULT_DM_RELAYS
-        keyRepo.saveDmRelays(defaults)
-        relayPool.updateDmRelays(defaults)
-        onDmRelaysChanged(myPubkey, defaults)
-        Log.d("StartupCoord", "Applied default DM relays: $defaults")
-
-        // Publish kind 10050 so other clients and relays know our DM relays
-        val s = getSigner() ?: return
+        fun pending() = getUserPubkey() == myPubkey && keyRepo.getPubkeyHex() == myPubkey &&
+            keyRepo.isNewInboxPending(myPubkey) && relayListRepo.getDmRelays(myPubkey) == null
+        if (!pending()) return
+        val s = getSigner()?.takeIf { it.pubkeyHex == myPubkey } ?: return
         scope.launch {
-            val tags = Nip51.buildRelaySetTags(defaults)
-            val event = s.signEvent(kind = Nip51.KIND_DM_RELAYS, content = "", tags = tags)
+            if (!pending() || getSigner() !== s) return@launch
+            val defaults = RelayConfig.DEFAULT_DM_RELAYS
+            val event = try {
+                s.signEvent(kind = Nip51.KIND_DM_RELAYS, content = "", tags = Nip51.buildRelaySetTags(defaults))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Log.w("StartupCoord", "Initial DM inbox signing unavailable")
+                return@launch
+            }
+            if (!pending() || getSigner() !== s || event.pubkey != myPubkey ||
+                event.kind != Nip51.KIND_DM_RELAYS || Nip51.parseRelaySet(event) != defaults) return@launch
+            keyRepo.saveDmRelays(defaults)
+            relayPool.updateDmRelays(defaults)
+            onDmRelaysChanged(myPubkey, defaults)
             val msg = ClientMessage.event(event)
             relayPool.sendToWriteRelays(msg)
             relayPool.sendToDmRelays(msg)
-            for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
-                relayPool.sendToRelayOrEphemeral(url, msg)
-            }
-            Log.d("StartupCoord", "Published default DM relay list (kind ${Nip51.KIND_DM_RELAYS})")
+            for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) relayPool.sendToRelayOrEphemeral(url, msg)
         }
     }
 
@@ -1051,7 +883,7 @@ class StartupCoordinator(
         }
 
         subscribeMarketplaceWatchlistNotifications(myPubkey)
-        subscribeLiveStreams(myPubkey)
+        syncLiveDiscovery(refresh = true)
     }
 
     /**
@@ -1161,12 +993,23 @@ class StartupCoordinator(
         }
     }
 
-    private fun subscribeLiveStreams(myPubkey: String) {
+    private var liveRequested = false
+
+    @Synchronized
+    internal fun syncLiveDiscovery(refresh: Boolean = false) {
+        // Chat subscriptions for a specific open stream are independent of Home discovery.
+        if (refresh) relayPool.registerDedupBypass("live-chat-")
+        val wanted = feedSub.discovery().live
+        if (!refresh && wanted == liveRequested) return
+        liveRequested = wanted
+        if (!wanted) {
+            relayPool.closeOnAllRelays("live-activities")
+            relayPool.closeOnAllRelays("live-chat-discovery")
+            return
+        }
         // Bypass dedup for live chat subs — the discovery sub and per-stream sub both
         // receive kind 1311 events and must each reach EventRouter independently.
         // Without this, whichever sub wins the dedup race silently drops the other copy.
-        relayPool.registerDedupBypass("live-chat-")
-
         // Subscription 1: discover live activities
         val activityFilter = Filter(kinds = listOf(30311), limit = 50)
         relayPool.sendToReadRelays(ClientMessage.req("live-activities", activityFilter))

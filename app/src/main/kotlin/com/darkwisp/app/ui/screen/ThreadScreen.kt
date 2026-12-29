@@ -25,7 +25,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -36,7 +36,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.res.stringResource
 import com.darkwisp.app.R
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,6 +78,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThreadScreen(
+    onShareAsStory: (NostrEvent) -> Unit,
     viewModel: ThreadViewModel,
     eventRepo: EventRepository,
     contactRepo: ContactRepository,
@@ -191,7 +192,7 @@ fun ThreadScreen(
 
     val resolvedEmojisState = rememberUpdatedState(resolvedEmojis)
     val unicodeEmojisState = rememberUpdatedState(unicodeEmojis)
-    val noteActions = remember(userPubkey, onMarketplaceListingClick, onCurationClick) {
+    val noteActions = remember(userPubkey, onMarketplaceListingClick, onCurationClick, onHashtagClick) {
         NoteActions(
             onReply = onReply,
             onReact = onReact,
@@ -360,6 +361,7 @@ fun ThreadScreen(
                                         userReactionEmojis = userEmojis,
                                         onRepost = { onRepost(event) },
                                         onQuote = { onQuote(event) },
+                                        onShareAsStory = { onShareAsStory(event) },
                                         hasUserReposted = hasUserReposted,
                                         repostCount = repostCount,
                                         onZap = { onZap(event) },
@@ -408,6 +410,7 @@ fun ThreadScreen(
                                         userReactionEmojis = userEmojis,
                                         onRepost = { onRepost(event) },
                                         onQuote = { onQuote(event) },
+                                        onShareAsStory = { onShareAsStory(event) },
                                         hasUserReposted = hasUserReposted,
                                         repostCount = repostCount,
                                         onZap = { onZap(event) },
@@ -501,6 +504,7 @@ fun ThreadScreen(
                                         userReactionEmojis = userEmojis,
                                         onRepost = { onRepost(event) },
                                         onQuote = { onQuote(event) },
+                                        onShareAsStory = { onShareAsStory(event) },
                                         hasUserReposted = hasUserReposted,
                                         repostCount = repostCount,
                                         onZap = { onZap(event) },

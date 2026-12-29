@@ -45,13 +45,15 @@ import com.darkwisp.app.repo.ProfileRepository
 import com.darkwisp.app.repo.RelayListRepository
 import com.darkwisp.app.R
 import com.darkwisp.app.ui.util.GifToMp4Converter
-import com.darkwisp.app.ui.util.MediaCompressor
+import com.darkwisp.app.ui.util.ImageOptimizer
+import com.darkwisp.app.ui.util.ImageOptimizationMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -362,8 +364,13 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
         }
     }
 
-    fun uploadMedia(uris: List<Uri>, contentResolver: ContentResolver, signer: NostrSigner? = null) {
+    fun uploadMedia(uris: List<Uri>, contentResolver: ContentResolver, signer: NostrSigner? = null,
+        imageMode: ImageOptimizationMode = ImageOptimizationMode.ORIGINAL,
+        preparedImage: Pair<Uri, com.darkwisp.app.ui.util.MediaCompressor.Result>? = null) {
+        if (uris.isEmpty() || _uploadProgress.value != null) return
+        _uploadProgress.value = "Uploading..."
         viewModelScope.launch {
+            try {
             val total = uris.size
             for ((index, uri) in uris.withIndex()) {
                 // Gallery mode limits: 1 video max, 21 images max, no mixing
@@ -391,26 +398,36 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
                 }
                 try {
                     _uploadProgress.value = if (total > 1) "Uploading ${index + 1}/$total..." else "Uploading..."
-                    val (rawBytes, rawMime, rawExt) = readFileFromUri(contentResolver, uri)
-                    val (bytes, mime, ext) = when {
-                        rawMime == "image/gif" -> GifToMp4Converter.convert(rawBytes, getApplication())
-                        rawMime.startsWith("image/") -> MediaCompressor.compressForContent(rawBytes, rawMime).asTriple()
-                        else -> Triple(rawBytes, rawMime, rawExt)
+                    // Use exactly the bytes measured in the dialog, not a second encoding.
+                    val (bytes, mime, ext) = if (preparedImage != null && preparedImage.first == uri) {
+                        preparedImage.second.asTriple()
+                    } else {
+                        val (rawBytes, rawMime, rawExt) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readFileFromUri(contentResolver, uri) }
+                        when {
+                            rawMime == "image/gif" -> GifToMp4Converter.convert(rawBytes, getApplication())
+                            rawMime.startsWith("image/") -> ImageOptimizer.optimize(rawBytes, rawMime, rawExt, imageMode).asTriple()
+                            else -> Triple(rawBytes, rawMime, rawExt)
+                        }
                     }
                     // Re-extract dimensions from post-pipeline bytes so dim tags match what's uploaded.
-                    val dims = extractDimensionsFromBytes(bytes, mime)
-                    val videoPosterBytes = if (_galleryMode.value && mime.startsWith("video/")) createVideoPosterBytes(bytes) else null
+                    val galleryVideo = _galleryMode.value && mime.startsWith("video/")
+                    val metadataStarted = android.os.SystemClock.elapsedRealtime()
+                    val dims = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { extractDimensionsFromBytes(bytes, mime) }
+                    val videoPosterBytes = if (galleryVideo) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { createVideoPosterBytes(bytes) } else null
                     val videoPosterUrl = videoPosterBytes?.let { poster ->
                         runCatching { blossomRepo.uploadMedia(poster, "image/jpeg", "jpg", signer) }
                             .onFailure { android.util.Log.w("PostillaGallery", "Video poster upload failed", it) }
                             .getOrNull()
                     }
-                    val thumbhash = when {
-                        mime.startsWith("image/") -> createThumbhash(bytes)
-                        videoPosterBytes != null -> createThumbhash(videoPosterBytes)
-                        else -> null
+                    val thumbhash = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        when {
+                            mime.startsWith("image/") -> createThumbhash(bytes)
+                            videoPosterBytes != null -> createThumbhash(videoPosterBytes)
+                            else -> null
+                        }
                     }
-                    val url = blossomRepo.uploadMedia(bytes, mime, ext, signer)
+                    android.util.Log.d("PostillaUpload", "Metadata ready after ${android.os.SystemClock.elapsedRealtime() - metadataStarted} ms; bytes=${bytes.size}")
+                    val url = blossomRepo.uploadMedia(bytes, mime, ext, signer, preserveBytes = mime.startsWith("image/"))
                     _uploadedUrls.value = _uploadedUrls.value + url
                     _uploadedMediaMeta[url] = UploadedMediaMeta(
                         mimeType = mime,
@@ -429,12 +446,16 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
                         _content.value = TextFieldValue(newText, TextRange(newText.length))
                         savedStateHandle["draft_content"] = newText
                     }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
                 } catch (e: Exception) {
                     _error.value = "Upload failed: ${e.message}"
                     break
                 }
             }
-            _uploadProgress.value = null
+            } finally {
+                _uploadProgress.value = null
+            }
         }
     }
 
@@ -658,6 +679,40 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
     }
 
 
+    internal val draftTranslation = DraftTranslation(viewModelScope)
+    private var draftObserver: Job? = null
+
+    internal fun endDraftTranslation() {
+        draftObserver?.cancel()
+        draftObserver = null
+        draftTranslation.stop()
+    }
+
+    // Called only after an explicit composer action. Never reuse consent on a later draft.
+    internal fun beginDraftTranslation(
+        repository: com.darkwisp.app.repo.TranslationRepository,
+        target: String = "en",
+        cloudConsent: Boolean = false
+    ) {
+        endDraftTranslation()
+        val owner = keyRepo.getPubkeyHex() ?: return
+        if (target == "system" || com.darkwisp.app.repo.LocaleRepository.supportedLanguages.none { it.code == target }) return
+        val engine = repository.currentEngine()
+        draftObserver = viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(content, mentions, privateReply) { value, ranges, privateMode ->
+                DraftSource(owner, materializeMentions(value.text, ranges).first, privateMode, target, engine)
+            }.distinctUntilChanged().collect { draft ->
+                draftTranslation.update(draft, cloudConsent) { source ->
+                    if (keyRepo.getPubkeyHex() != owner || repository.currentEngine() != engine ||
+                        _privateReply.value != source.privateReply ||
+                        materializeMentions(_content.value.text, _mentions.value).first != source.text) {
+                        com.darkwisp.app.repo.TranslationState()
+                    } else repository.translateTransient(source.text, "it", target, engine)
+                }
+            }
+        }
+    }
+
     fun publish(
         relayPool: RelayPool,
         replyTo: NostrEvent? = null,
@@ -672,7 +727,13 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
     ) {
         val rawText = _content.value.text
         val (materialized, _) = materializeMentions(rawText, _mentions.value)
-        val text = materialized.trim()
+        val preview = draftTranslation.preview.value
+        val text = if (preview?.selected == true) {
+            val owner = keyRepo.getPubkeyHex() ?: return
+            if (signer?.pubkeyHex != owner) return
+            val current = preview.source.copy(author = owner, text = materialized, privateReply = _privateReply.value)
+            draftTranslation.publicationText(current)?.trim() ?: return
+        } else materialized.trim()
 
         // Gallery posts can have an empty caption — the media is the content
         if (text.isBlank() && !_galleryMode.value) {
@@ -1259,9 +1320,13 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
         contentResolver: ContentResolver,
         uri: Uri
     ): Triple<ByteArray, String, String> {
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw Exception("Cannot read file")
         val mimeType = contentResolver.getType(uri) ?: "application/octet-stream"
+        val bytes = contentResolver.openInputStream(uri)?.use {
+            if (mimeType.startsWith("image/") && mimeType != "image/gif") {
+                ImageOptimizer.readBounded(it, ImageOptimizer.MAX_UPLOAD_BYTES)
+                    ?: throw IllegalArgumentException(getApplication<android.app.Application>().getString(R.string.image_opt_too_large))
+            } else it.readBytes()
+        } ?: throw Exception("Cannot read file")
         val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "bin"
         return Triple(bytes, mimeType, ext)
     }
@@ -1388,6 +1453,7 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
     }
 
     fun loadDraft(draft: Nip37.Draft) {
+        endDraftTranslation()
         currentDraftId = draft.dTag
         val text = draft.content
         _content.value = TextFieldValue(text, TextRange(text.length))
@@ -1488,6 +1554,7 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
     }
 
     fun clear() {
+        endDraftTranslation()
         currentDraftId = null
         _content.value = TextFieldValue()
         _mentions.value = emptyList()

@@ -4,6 +4,8 @@ import android.app.Application
 import android.util.Log
 import androidx.profileinstaller.ProfileVerifier
 import coil3.ImageLoader
+import com.darkwisp.app.images.PublicImages
+import com.darkwisp.app.images.ImageTraffic
 import coil3.SingletonImageLoader
 import coil3.gif.AnimatedImageDecoder
 import coil3.memory.MemoryCache
@@ -29,6 +31,7 @@ class WispApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        com.darkwisp.app.performance.PerformanceStats.started()
         CrashHandler.install(this)
         DiagnosticLogger.init(this)
         TorPreferences.init(this)
@@ -49,10 +52,21 @@ class WispApp : Application(), SingletonImageLoader.Factory {
         // keep it off the main thread so it doesn't gate first frame. Rates populate
         // asynchronously regardless, and consumers already handle the empty initial map.
         MainScope().launch(Dispatchers.IO) {
+            com.darkwisp.app.performance.PerformanceMode.load(this@WispApp)
+            PublicImages.load(this@WispApp)
             ExchangeRateRepository.init(applicationContext)
+            com.darkwisp.app.performance.PublicVideo.initialize(applicationContext)
         }
         PostillaUpdateScheduler.schedule(this)
         reportBaselineProfileStatus()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            com.darkwisp.app.performance.PerformanceMode.pressure()
+            com.darkwisp.app.performance.PerformanceStats.trim()
+        }
     }
 
     // Sideloaded installs get no install-time AOT from the store, so surface whether the
@@ -67,6 +81,7 @@ class WispApp : Application(), SingletonImageLoader.Factory {
         executor.execute {
             try {
                 val status = ProfileVerifier.getCompilationStatusAsync().get(20, TimeUnit.SECONDS)
+                com.darkwisp.app.performance.PerformanceStats.compiled = status.isCompiledWithProfile
                 val msg = "compiledWithProfile=${status.isCompiledWithProfile} " +
                     "enqueuedForCompilation=${status.hasProfileEnqueuedForCompilation()} " +
                     "installResultCode=${status.profileInstallResultCode}"
@@ -79,9 +94,30 @@ class WispApp : Application(), SingletonImageLoader.Factory {
         executor.shutdown()
     }
 
+    @OptIn(coil3.annotation.ExperimentalCoilApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     override fun newImageLoader(context: android.content.Context): ImageLoader {
+        val small = Runtime.getRuntime().maxMemory() <= 256L * 1024 * 1024
         return ImageLoader.Builder(context)
+            .diskCache { PublicImages.disk(context) }
+            .decoderCoroutineContext(Dispatchers.Default.limitedParallelism(if (small) 2 else 3))
+            .apply {
+                if (ImageTraffic.preview) eventListenerFactory {
+                    object : coil3.EventListener() {
+                        private var decoding = false
+                        override fun decodeStart(request: coil3.request.ImageRequest, decoder: coil3.decode.Decoder, options: coil3.request.Options) {
+                            decoding = true
+                        }
+                        override fun decodeEnd(request: coil3.request.ImageRequest, decoder: coil3.decode.Decoder, options: coil3.request.Options, result: coil3.decode.DecodeResult?) {
+                            decoding = false
+                        }
+                        override fun onError(request: coil3.request.ImageRequest, result: coil3.request.ErrorResult) {
+                            if (decoding && request.diskCachePolicy.readEnabled) ImageTraffic.decodeErrors.incrementAndGet()
+                        }
+                    }
+                }
+            }
             .components {
+                add(PublicImages)
                 add(AnimatedImageDecoder.Factory())
                 add(VideoFrameDecoder.Factory())
                 // Coil caches the callFactory lambda's result forever; the delegating
@@ -89,7 +125,7 @@ class WispApp : Application(), SingletonImageLoader.Factory {
                 // toggle applies to image loading without an app restart.
                 add(OkHttpNetworkFetcherFactory(callFactory = {
                     Call.Factory { request -> HttpClientFactory.getImageClient().newCall(request) }
-                }))
+                }, cacheStrategy = { PublicImages }))
             }
             .memoryCache {
                 MemoryCache.Builder()

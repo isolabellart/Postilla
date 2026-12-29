@@ -15,6 +15,11 @@ import okhttp3.OkHttpClient
 
 
 
+internal class UnconfirmedZap : Exception()
+
+internal fun matchingOutgoingStatus(hash: String, rows: List<WalletTransaction>): TransactionStatus? =
+    rows.singleOrNull { it.type == "outgoing" && it.paymentHash.equals(hash, ignoreCase = true) }?.status
+
 class ZapSender(
     private val keyRepo: KeyRepository,
     private val getWalletProvider: () -> WalletProvider,
@@ -23,7 +28,8 @@ class ZapSender(
     /** Provider, not a captured client: ZapSender outlives Tor toggles and must
      *  resolve the current client per LNURL request. */
     private val httpClient: () -> OkHttpClient,
-    private val interfacePrefs: InterfacePreferences
+    private val interfacePrefs: InterfacePreferences,
+    private val generation: () -> Long = { 0L }
 ) {
     var signer: NostrSigner? = null
 
@@ -34,9 +40,15 @@ class ZapSender(
         /** In-memory map of payment hash → recipient pubkey for outgoing zaps. */
         private val _zapRecipients = LinkedHashMap<String, String>()
         private var prefs: SharedPreferences? = null
+        private var pendingStories: SharedPreferences? = null
+        private lateinit var resourcesContext: Context
+        fun uncertainMessage(): String = resourcesContext.getString(com.darkwisp.app.R.string.zap_check_before_retry)
+        fun storyActionError(): String = resourcesContext.getString(com.darkwisp.app.R.string.story_reaction_unconfirmed)
 
         /** Call once from Application.onCreate to enable persistence. */
         fun init(context: Context) {
+            resourcesContext = context.applicationContext
+            pendingStories = context.getSharedPreferences("postilla_pending_story_payments", Context.MODE_PRIVATE)
             prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             // Load persisted entries into memory
             synchronized(_zapRecipients) {
@@ -87,12 +99,45 @@ class ZapSender(
         isPrivate: Boolean = false,
         extraTags: List<List<String>> = emptyList(),
         extraRelayHints: List<String> = emptyList(),
-        eventCreatedAt: Long? = null
+        eventCreatedAt: Long? = null,
+        story: Boolean = false
     ): Result<Unit> {
+        val owner = keyRepo.getPubkeyHex() ?: return Result.failure(Exception("No signer or keypair available"))
+        val epoch = generation()
+        val wallet = getWalletProvider()
+        val originalSigner = signer
+        fun current() = generation() == epoch && keyRepo.getPubkeyHex() == owner &&
+            getWalletProvider() === wallet && originalSigner === signer
+        fun invalid() = Result.failure<Unit>(SecurityException("Lightning invoice does not match the Zap request"))
+        if (amountMsats <= 0L) return invalid()
+        // Persist only the payment hash, never the invoice, preimage or keys.
+        // Missing history (e.g. no list_transactions permission) is inconclusive.
+        val pendingKey = if (story && eventId != null) "$owner/$eventId" else null
+        val storage = pendingStories
+        if (pendingKey != null) {
+            if (storage == null) return invalid()
+            val previous = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                storage.getString(pendingKey, null)
+            }
+            if (previous != null) {
+                val status = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                    matchingOutgoingStatus(previous, wallet.listTransactions(limit = 100).getOrNull().orEmpty())
+                }
+                if (!current() || status == null || status == TransactionStatus.PENDING)
+                    return Result.failure(UnconfirmedZap())
+                val cleared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    storage.edit().remove(pendingKey).commit()
+                }
+                if (!cleared) return Result.failure(UnconfirmedZap())
+                // A tap reconciling a settled transfer must never start another payment.
+                if (status == TransactionStatus.COMPLETED) return Result.success(Unit)
+            }
+        }
         // 1. LNURL discovery
         val payInfo = Nip57.resolveLud16(recipientLud16, httpClient())
             ?: return Result.failure(Exception("Could not resolve lightning address"))
 
+        if (!current() || payInfo.nostrPubkey?.matches(Regex("(?i)^[0-9a-f]{64}$")) != true) return invalid()
         if (!payInfo.allowsNostr) {
             return Result.failure(Exception("Recipient does not support Nostr zaps"))
         }
@@ -108,14 +153,16 @@ class ZapSender(
         // on a publicly readable relay. The anon-tag envelope hides the sender
         // identity as a second layer in case the LNURL ignores `relays` or one
         // of the DM relays turns out to serve reads unauthed.
+        fun privateRelays(): List<String> {
+            val theirs = relayListRepo.getDmRelays(recipientPubkey).orEmpty()
+            val ours = relayPool.getDmRelayUrls()
+            if (theirs.isEmpty() || ours.isEmpty()) return emptyList()
+            return (listOf(theirs.first(), ours.first()) + theirs + ours).distinct().take(5)
+        }
         val relayUrls = if (isPrivate) {
-            val recipientDmRelays = relayListRepo.getDmRelays(recipientPubkey) ?: emptyList()
-            val ourDmRelays = relayPool.getDmRelayUrls()
-            val combined = (ourDmRelays + recipientDmRelays).distinct().take(5)
-            if (combined.isEmpty()) {
+            privateRelays().ifEmpty {
                 return Result.failure(Exception("Private zaps require DM relays on both sides"))
             }
-            combined
         } else {
             val recipientRelays = relayListRepo.getReadRelays(recipientPubkey) ?: emptyList()
             val ourRelays = relayPool.getReadRelayUrls()
@@ -196,6 +243,8 @@ class ZapSender(
             }
         }
 
+        if (!current() || (!isPrivate && !isAnonymous && zapRequest.pubkey != owner) ||
+            (isPrivate && relayUrls != privateRelays())) return invalid()
         // 3. Fetch invoice from LNURL callback
         val bolt11 = Nip57.fetchInvoice(payInfo.callback, amountMsats, zapRequest, httpClient())
             ?: return Result.failure(Exception("Could not get invoice from lightning provider"))
@@ -214,11 +263,26 @@ class ZapSender(
             return Result.failure(SecurityException("Lightning invoice does not match the Zap request"))
         }
 
+        if (!current() || (isPrivate && relayUrls != privateRelays())) return invalid()
         // 5. Record zap recipient for transaction history display
         recordZap(bolt11, recipientPubkey)
 
         // 6. Pay via wallet
-        val payResult = getWalletProvider().payInvoice(bolt11)
-        return payResult.map { }
+        if (pendingKey != null) {
+            val hash = Bolt11.decode(bolt11)?.paymentHash?.takeIf { it.isNotBlank() } ?: return invalid()
+            val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                storage?.edit()?.putString(pendingKey, hash)?.commit() == true
+            }
+            if (!saved || !current()) return invalid()
+        }
+        val payResult = wallet.payInvoice(bolt11)
+        if (payResult.getOrNull()?.settlement != PaymentSettlement.COMPLETED) {
+            if (pendingKey != null || payResult.isSuccess) return Result.failure(UnconfirmedZap())
+            return payResult.map { }
+        }
+        if (pendingKey != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            storage?.edit()?.remove(pendingKey)?.commit()
+        }
+        return Result.success(Unit)
     }
 }

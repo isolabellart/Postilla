@@ -777,14 +777,15 @@ class NotificationRepository(
         val (zapperPubkey, message) = eventRepo?.resolveZapSender(event) ?: (null to "")
         if (zapperPubkey == null) return false
         val zapETag = event.tags.firstOrNull { it.size >= 2 && it[0] == "e" }
-            ?: return mergeProfileZap(event, zapperPubkey, amount)
-        val referencedId = zapETag[1]
-        val zapHint = zapETag.getOrNull(2)?.takeIf { it.startsWith("wss://") || it.startsWith("ws://") }
+        val article = eventRepo?.articleForZap(event)
+        val referencedId = article?.id ?: zapETag?.get(1) ?: return mergeProfileZap(event, zapperPubkey, amount)
+        val zapHint = zapETag?.getOrNull(2)?.takeIf { it.startsWith("wss://") || it.startsWith("ws://") }
         val key = "reactions:$referencedId"
         // Secondary dedup: guard against LRU eviction in seenEvents allowing
         // the same 9735 event to be re-processed on periodic refresh cycles.
-        val zapEventIds = zapEventIdsByGroup.getOrPut(key) { mutableSetOf() }
-        if (!zapEventIds.add(event.id)) return false
+        val paymentKey = article?.let(ZapTarget::key) ?: key
+        val zapEventIds = zapEventIdsByGroup.getOrPut(paymentKey) { mutableSetOf() }
+        if (!zapEventIds.add(com.darkwisp.app.nostr.ZapReceipts.payment(event) ?: return false)) return false
         val isPrivate = Nip57.isPrivateZap(event)
         val entry = ZapEntry(pubkey = zapperPubkey, sats = amount, message = message, createdAt = event.created_at, receiptEventId = event.id, isPrivate = isPrivate)
         val emoji = NotificationGroup.ZAP_EMOJI
@@ -842,6 +843,8 @@ class NotificationRepository(
     }
 
     private fun mergeProfileZap(event: NostrEvent, zapperPubkey: String, amount: Long): Boolean {
+        val hash = com.darkwisp.app.nostr.ZapReceipts.payment(event) ?: return false
+        if (!zapEventIdsByGroup.getOrPut("profile") { mutableSetOf() }.add(hash)) return false
         val message = eventRepo?.resolveZapSender(event)?.second ?: Nip57.getZapMessage(event)
         val recipientPubkey = event.tags.firstOrNull { it.size >= 2 && it[0] == "p" }?.get(1) ?: return false
         val flatZapId = "profilezap:${event.id}"

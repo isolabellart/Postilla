@@ -16,14 +16,14 @@ import androidx.compose.material.icons.filled.MoreVert
 import com.darkwisp.app.ui.component.PostillaDropdownMenu as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,6 +56,7 @@ fun BookmarkSetScreen(
     onDeleteList: (() -> Unit)? = null,
     onNoteClick: (NostrEvent) -> Unit = {},
     onQuotedNoteClick: ((String) -> Unit)? = null,
+    onHashtagClick: ((String) -> Unit)? = null,
     onReply: (NostrEvent) -> Unit = {},
     onReact: (NostrEvent, String) -> Unit = { _, _ -> },
     onProfileClick: (String) -> Unit = {},
@@ -252,6 +253,7 @@ fun BookmarkSetScreen(
                             onNavigateToProfile = onProfileClick,
                             onNoteClick = { onNoteClick(event) },
                             onQuotedNoteClick = onQuotedNoteClick,
+                            onHashtagClick = onHashtagClick,
                             onReact = { emoji -> onReact(event, emoji) },
                             userReactionEmojis = userEmojis,
                             likeCount = likeCount,

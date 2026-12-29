@@ -1,6 +1,7 @@
 package com.darkwisp.app.ui.component
 
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,14 +38,25 @@ fun MarketplaceAvailabilityBadge(
     }
 
     Surface(modifier = modifier, color = containerColor, contentColor = contentColor, shape = RoundedCornerShape(6.dp)) {
-        Text(
-            label,
-            modifier = Modifier.padding(
-                horizontal = if (compact) 6.dp else 9.dp,
-                vertical = if (compact) 3.dp else 4.dp
-            ),
-            style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium
-        )
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            val statusIcon = when (availability.state) {
+                Nip99.AvailabilityState.AVAILABLE -> R.drawable.studio01_i074
+                Nip99.AvailabilityState.SOLD_OUT -> R.drawable.studio01_i075
+                Nip99.AvailabilityState.UNKNOWN -> null
+            }
+            if (statusIcon != null) FormaIcon(
+                androidx.compose.ui.res.painterResource(statusIcon), null,
+                Modifier.padding(start = 6.dp).size(if (compact) 14.dp else 18.dp), tint = contentColor
+            )
+            Text(
+                label,
+                modifier = Modifier.padding(
+                    horizontal = if (compact) 6.dp else 9.dp,
+                    vertical = if (compact) 3.dp else 4.dp
+                ),
+                style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium
+            )
+        }
     }
 }
 

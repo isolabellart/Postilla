@@ -49,7 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -58,10 +58,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -138,6 +141,12 @@ fun DmConversationScreen(
     ensureRecipientDmRelays: suspend (String) -> Boolean = { false }
 ) {
     val messages by viewModel.messages.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(viewModel, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            viewModel.messages.collect { viewModel.markVisibleMessagesRead(it) }
+        }
+    }
     val messageText by viewModel.messageText.collectAsState()
     val sending by viewModel.sending.collectAsState()
     val sendError by viewModel.sendError.collectAsState()
@@ -424,6 +433,7 @@ fun DmConversationScreen(
                             translationRepo?.getState(translationKey) ?: TranslationState()
                         }
                         DmBubble(
+                            activeAccount = userPubkey,
                             message = msg,
                             isSent = msg.senderPubkey == userPubkey,
                             isSelected = selectedMessageId == msg.id,
@@ -581,7 +591,7 @@ fun DmConversationScreen(
                             ) {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Icon(
-                                        Icons.Filled.Add,
+                                        androidx.compose.ui.res.painterResource(R.drawable.studio01_i058),
                                         contentDescription = stringResource(R.string.cd_attach_media),
                                         tint = if (uploadProgress == null && !sending) MaterialTheme.colorScheme.onSurfaceVariant
                                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),

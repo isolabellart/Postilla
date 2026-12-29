@@ -45,7 +45,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -54,7 +54,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -146,7 +146,7 @@ fun DmListScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                Icons.Outlined.Forum,
+                                androidx.compose.ui.res.painterResource(R.drawable.studio01_i003),
                                 contentDescription = null,
                                 modifier = Modifier.size(24.dp),
                                 tint = MaterialTheme.colorScheme.primary
@@ -212,14 +212,14 @@ onClick = {
             when (selectedTab) {
                 "private" -> FloatingActionButton(
                     onClick = onNewGroupDm,
-                    modifier = Modifier.padding(bottom = 88.dp),
+                    modifier = Modifier.padding(bottom = 0.dp),
                     containerColor = MaterialTheme.colorScheme.primary,
                 ) {
                     Icon(Icons.Outlined.GroupAdd, contentDescription = stringResource(R.string.cd_new_group_dm))
                 }
                 "classic" -> FloatingActionButton(
                     onClick = onNewLegacyDm,
-                    modifier = Modifier.padding(bottom = 88.dp),
+                    modifier = Modifier.padding(bottom = 0.dp),
                     containerColor = MaterialTheme.colorScheme.primary,
                 ) {
                     Icon(Icons.Outlined.MailOutline, contentDescription = stringResource(R.string.action_new_legacy_dm))
@@ -258,7 +258,7 @@ onClick = {
                     Icon(
                         Icons.Outlined.Lock,
                         contentDescription = null,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(24.dp),
                         tint = MaterialTheme.colorScheme.primary
                     )
                 }
@@ -272,7 +272,7 @@ onClick = {
                         Icon(
                             Icons.Outlined.MailOutline,
                             contentDescription = null,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(24.dp),
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -345,7 +345,8 @@ private fun DmListContent(
             )
         }
     } else {
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 112.dp)) {
+        LazyColumn(state = com.darkwisp.app.ui.component.sectionListState(com.darkwisp.app.ui.component.BottomTab.MESSAGES),
+            modifier = Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
             items(items = visibleConversations, key = { "${it.protocol.key}:${it.conversationKey}" }, contentType = { "conversation" }) { convo ->
                 val key = "${convo.protocol.key}:${convo.conversationKey}"
                 ConversationRow(
@@ -390,7 +391,7 @@ private fun GroupListContent(
             )
         }
     } else {
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 112.dp)) {
+        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
             items(items = groups, key = { "${it.relayUrl}|${it.groupId}" }) { room ->
                 val key = "${room.relayUrl}|${room.groupId}"
                 GroupRoomRow(
@@ -694,11 +695,23 @@ private fun ConversationRow(
             }
         }
 
-        Text(
-            text = formatTimestamp(convo.lastMessageAt),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = formatTimestamp(convo.lastMessageAt),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (convo.hasUnread) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape)
+                )
+            }
+        }
     }
 }
 

@@ -1,0 +1,19 @@
+<resources>
+    <string name="r1_profile">プロフィール</string>
+    <string name="r1_followers">フォロワー</string>
+    <string name="r1_mute">ミュート</string>
+    <string name="r1_unmute">ミュート解除</string>
+    <string name="r1_language">言語と翻訳</string>
+    <string name="r1_content">コンテンツ</string>
+    <string name="r1_performance">パフォーマンスと診断</string>
+    <string name="r1_about">アプリ情報</string>
+    <string name="r1_theme">テーマ</string>
+    <string name="r1_bars">バーを自動的に隠す</string>
+    <string name="r1_more">その他の設定</string>
+    <string name="r1_version">バージョン</string>
+    <string name="r1_source">ソースコード</string>
+    <string name="r1_store">Zapstore で Postilla を見る</string>
+    <string name="r1_changes">変更履歴</string>
+    <string name="r1_credits">ライセンスとクレジット</string>
+    <string name="r1_failed">リンクを開けません</string>
+</resources>

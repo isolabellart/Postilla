@@ -169,6 +169,8 @@ object Nip17 {
 
         val sealJson = try {
             decrypt(giftWrap.content, giftWrap.pubkey)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             null
         } ?: return GiftWrapUnwrapResult.DecryptionUnavailable
@@ -179,19 +181,32 @@ object Nip17 {
 
         val rumorJson = try {
             decrypt(seal.content, seal.pubkey)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             null
         } ?: return GiftWrapUnwrapResult.DecryptionUnavailable
 
-        val rumor = parseVerifiedRumor(seal, rumorJson) ?: return GiftWrapUnwrapResult.Invalid
+        val rumor = try {
+            parseVerifiedRumor(seal, rumorJson)
+        } catch (_: IllegalArgumentException) {
+            null
+        } ?: return GiftWrapUnwrapResult.Invalid
         return GiftWrapUnwrapResult.Success(rumor)
     }
+
+    internal fun addressedTo(wrap: NostrEvent, owner: String): Boolean =
+        wrap.kind == 1059 && owner.isNotBlank() &&
+            wrap.tags.singleOrNull { it.firstOrNull() == "p" }?.getOrNull(1) == owner
 
     private fun isValidSeal(seal: NostrEvent): Boolean =
         seal.kind == 13 && seal.tags.isEmpty() && seal.verifySignature()
 
     private fun parseVerifiedRumor(seal: NostrEvent, rumorJson: String): Rumor? {
         val rumorObj = json.parseToJsonElement(rumorJson).jsonObject
+        for (field in listOf("id", "pubkey", "content")) {
+            if ((rumorObj[field] as? JsonPrimitive)?.isString != true) return null
+        }
         val kind = rumorObj["kind"]?.jsonPrimitive?.content?.toIntOrNull() ?: return null
         if (kind != 14 && kind != 7 && kind != 15 && kind != 1 &&
             kind != Stories.KIND_STORY_VIEW_RECEIPT
@@ -201,7 +216,7 @@ object Nip17 {
         val rumorPubkey = rumorObj["pubkey"]?.jsonPrimitive?.content ?: return null
         val createdAt = rumorObj["created_at"]?.jsonPrimitive?.content?.toLongOrNull() ?: return null
         val tags = rumorObj["tags"]?.jsonArray?.map { tagArr ->
-            tagArr.jsonArray.map { it.jsonPrimitive.content }
+            tagArr.jsonArray.map { if (!it.jsonPrimitive.isString) return null else it.jsonPrimitive.content }
         } ?: return null
         val content = rumorObj["content"]?.jsonPrimitive?.content ?: return null
 

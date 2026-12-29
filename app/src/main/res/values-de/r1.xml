@@ -1,0 +1,19 @@
+<resources>
+    <string name="r1_profile">Profil</string>
+    <string name="r1_followers">Follower</string>
+    <string name="r1_mute">Stummschalten</string>
+    <string name="r1_unmute">Stummschaltung aufheben</string>
+    <string name="r1_language">Sprache und Übersetzung</string>
+    <string name="r1_content">Inhalte</string>
+    <string name="r1_performance">Leistung und Diagnose</string>
+    <string name="r1_about">Über Postilla</string>
+    <string name="r1_theme">Design</string>
+    <string name="r1_bars">Leisten automatisch ausblenden</string>
+    <string name="r1_more">Weitere Optionen</string>
+    <string name="r1_version">Version</string>
+    <string name="r1_source">Quellcode</string>
+    <string name="r1_store">Postilla auf Zapstore</string>
+    <string name="r1_changes">Änderungsprotokoll</string>
+    <string name="r1_credits">Lizenzen und Mitwirkende</string>
+    <string name="r1_failed">Link konnte nicht geöffnet werden</string>
+</resources>

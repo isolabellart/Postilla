@@ -1,6 +1,25 @@
 package com.darkwisp.app.ui.component
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.collectAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import com.darkwisp.app.repo.LiveStream
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +43,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -158,152 +176,127 @@ fun StoryRail(
     eventRepo: EventRepository,
     onOpenGroup: (StoryAuthorGroup) -> Unit,
     onAddStory: () -> Unit,
-    onOpenManager: () -> Unit
+    onOpenManager: () -> Unit,
+    showStories: Boolean = true,
+    liveStreams: List<LiveStream> = emptyList(),
+    onStreamClick: ((String, String, String?) -> Unit)? = null
 ) {
-    val myGroup = currentUserPubkey?.let { pk -> storyGroups.firstOrNull { it.pubkey == pk } }
-    val otherGroups = storyGroups.filter { it.pubkey != currentUserPubkey }
-    val myProfile = remember(currentUserPubkey) {
+    val groups = if (showStories) storyGroups else emptyList()
+    val myVersion = currentUserPubkey?.let { pk ->
+        remember(pk) { eventRepo.profileVersionFor(pk) }.collectAsState(initial = 0).value
+    } ?: 0
+    val myProfile = remember(currentUserPubkey, myVersion) {
         currentUserPubkey?.let { eventRepo.getProfileData(it) }
     }
 
-    if (currentUserPubkey == null && otherGroups.isEmpty()) return
+    if ((!showStories || (currentUserPubkey == null && groups.isEmpty())) && liveStreams.isEmpty()) return
+    val railState = rememberLazyListState()
+    var liveTarget by remember(currentUserPubkey) { mutableStateOf<LiveStream?>(null) }
+    liveTarget?.let { stream ->
+        val activity = stream.activity
+        AlertDialog(onDismissRequest = { liveTarget = null },
+            title = { Text(activity.title ?: stringResource(R.string.tab_live)) },
+            text = { Text(eventRepo.getProfileData(activity.streamerPubkey ?: activity.hostPubkey)?.displayString ?: activity.hostPubkey.take(8)) },
+            confirmButton = { TextButton(onClick = {
+                liveTarget = null
+                onStreamClick?.invoke(activity.hostPubkey, activity.dTag, activity.relayHints.firstOrNull())
+            }) { Text(stringResource(R.string.tab_live)) } },
+            dismissButton = { TextButton(onClick = { liveTarget = null }) { Text(stringResource(R.string.btn_close)) } })
+    }
+    val timeline = remember(groups, liveStreams, currentUserPubkey) {
+        // As in 2.0.42 the owner's published group follows the creation action.
+        val mine = groups.firstOrNull { it.pubkey == currentUserPubkey }
+        val ordered = homeTimeline(groups, liveStreams)
+        if (mine == null) ordered else ordered.partition { it.group === mine }.let { (own, rest) -> own + rest }
+    }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        LazyRow(
-            modifier = Modifier
-                .padding(top = 8.dp)
-                .heightIn(min = 56.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (currentUserPubkey != null) {
-                item(key = "new-story") {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
-                        StoryRingAvatar(
-                            imageUrl = myProfile?.picture,
-                            size = 38.dp,
-                            hasStories = false,
-                            hasUnseen = false,
-                            showAddBadge = true,
-                            onClick = onAddStory
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = stringResource(R.string.story_new),
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-                if (myGroup != null) {
-                    item(key = "my-story") {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
-                            StoryRingAvatar(
-                                imageUrl = myProfile?.picture,
-                                size = 38.dp,
-                                hasStories = true,
-                                hasUnseen = myGroup.hasUnseen,
-                                showAddBadge = false,
-                                onClick = { onOpenGroup(myGroup) }
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = stringResource(R.string.story_rail_yours),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
-                        }
+    LazyRow(
+        state = railState,
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 58.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        if (showStories && currentUserPubkey != null) {
+            item(key = "story-create") {
+                val description = stringResource(R.string.story_new)
+                Box(Modifier.size(58.dp)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onAddStory)) {
+                    ProfilePicture(url = myProfile?.picture, size = 52, modifier = Modifier.align(Alignment.Center).clearAndSetSemantics { })
+                    Box(Modifier.align(Alignment.TopEnd).size(24.dp)
+                        .background(MaterialTheme.colorScheme.surface, CircleShape).padding(2.dp)
+                        .background(com.darkwisp.app.ui.theme.PostillaPalette.Pigment, CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Add, contentDescription = description, modifier = Modifier.size(16.dp),
+                            tint = androidx.compose.ui.graphics.Color.White)
                     }
                 }
             }
+        }
+        items(timeline, key = { it.key }) { entry ->
+            val group = entry.group
+            val stream = entry.stream
+            val pubkey = group?.pubkey ?: stream?.activity?.streamerPubkey
+                ?: stream?.activity?.hostPubkey ?: return@items
+            val version by remember(pubkey) { eventRepo.profileVersionFor(pubkey) }.collectAsState(initial = 0)
+            val profile = remember(pubkey, version) { eventRepo.getProfileData(pubkey) }
+            val label = profile?.displayString ?: pubkey.take(8)
+            val unseen = group?.hasUnseen == true
+            val status = stringResource(when {
+                stream != null -> R.string.tab_live
+                unseen -> R.string.rail_unseen
+                else -> R.string.rail_seen
+            })
+            Column(Modifier.width(64.dp)
+                .semantics { stateDescription = status }
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                    if (stream != null) liveTarget = stream
+                    else if (group != null) onOpenGroup(group)
+                }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
+                    if (unseen && stream == null) {
+                        Box(Modifier.matchParentSize().border(1.5.dp, Color(0xFFB8734F), CircleShape))
+                    }
+                    ProfilePicture(url = profile?.picture, size = 52, modifier = Modifier.clearAndSetSemantics { })
+                    if (stream != null) LiveSignal(Modifier.align(Alignment.TopEnd))
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+            }
+        }
 
-            items(otherGroups, key = { it.pubkey }) { group ->
-                val profile = remember(group.pubkey) { eventRepo.getProfileData(group.pubkey) }
-                val label = profile?.displayString ?: group.pubkey.take(8)
-                val latestIsVideo = group.stories.lastOrNull()?.media?.isVideo == true
-
+        if (showStories && trackedOwnStories.isNotEmpty()) {
+            item(key = "story-manager") {
+                val dueCount = trackedOwnStories.count { it.status == StoryCleanupStatus.WAITING }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.width(64.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        StoryRingAvatar(
-                            imageUrl = profile?.picture,
-                            size = 38.dp,
-                            hasStories = true,
-                            hasUnseen = group.hasUnseen,
-                            onClick = { onOpenGroup(group) }
-                        )
-                        if (latestIsVideo) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(18.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Outlined.PlayArrow,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(12.dp),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
+                    modifier = Modifier
+                        .width(64.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenManager)
+                        ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Outlined.History,
+                                contentDescription = stringResource(R.string.story_manage),
+                                tint = if (dueCount > 0) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = label,
+                        text = if (dueCount > 0) stringResource(R.string.story_rail_cleanup_count, dueCount) else stringResource(R.string.story_rail_archive),
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (group.hasUnseen) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (group.hasUnseen) MaterialTheme.colorScheme.onSurface
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-            }
-
-            if (trackedOwnStories.isNotEmpty()) {
-                item(key = "story-manager") {
-                    val dueCount = trackedOwnStories.count { it.status == StoryCleanupStatus.WAITING }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .width(64.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onOpenManager)
-                            ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Outlined.History,
-                                    contentDescription = stringResource(R.string.story_manage),
-                                    tint = if (dueCount > 0) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = if (dueCount > 0) stringResource(R.string.story_rail_cleanup_count, dueCount) else stringResource(R.string.story_rail_archive),
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
             }
         }
@@ -476,4 +469,26 @@ internal fun formatRemainingShort(seconds: Long): String = when {
     seconds <= 0L -> "0m"
     seconds >= 3600L -> "${seconds / 3600L}h"
     else -> "${(seconds / 60L).coerceAtLeast(1L)}m"
+}
+
+@Composable
+private fun LiveSignal(modifier: Modifier) {
+    val pulse by rememberInfiniteTransition(label = "live-signal").animateFloat(
+        initialValue = .89f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+        label = "live-waves"
+    )
+    Canvas(modifier.size(24.dp).background(MaterialTheme.colorScheme.surface, CircleShape).padding(2.dp)) {
+        drawCircle(Color(0xFFD8B363))
+        val unit = size.minDimension * pulse / 64f
+        drawCircle(Color.Black, radius = 5.22f * unit)
+        val stroke = Stroke(width = 5.3f * unit, cap = StrokeCap.Round)
+        for (index in 0..1) {
+            val radius = (if (index == 0) 13.24f else 23.93f) * unit
+            val origin = Offset(center.x - radius, center.y - radius)
+            val bounds = Size(radius * 2f, radius * 2f)
+            drawArc(Color.Black, -44.3f, 88.6f, false, origin, bounds, style = stroke)
+            drawArc(Color.Black, 135.7f, 88.6f, false, origin, bounds, style = stroke)
+        }
+    }
 }

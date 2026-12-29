@@ -1,0 +1,19 @@
+<resources>
+    <string name="r1_profile">Профиль</string>
+    <string name="r1_followers">Подписчики</string>
+    <string name="r1_mute">Скрыть</string>
+    <string name="r1_unmute">Показать снова</string>
+    <string name="r1_language">Язык и перевод</string>
+    <string name="r1_content">Содержимое</string>
+    <string name="r1_performance">Производительность и диагностика</string>
+    <string name="r1_about">О приложении</string>
+    <string name="r1_theme">Тема</string>
+    <string name="r1_bars">Скрывать панели при прокрутке</string>
+    <string name="r1_more">Другие параметры</string>
+    <string name="r1_version">Версия</string>
+    <string name="r1_source">Исходный код</string>
+    <string name="r1_store">Postilla в Zapstore</string>
+    <string name="r1_changes">История изменений</string>
+    <string name="r1_credits">Лицензии и благодарности</string>
+    <string name="r1_failed">Не удалось открыть ссылку</string>
+</resources>

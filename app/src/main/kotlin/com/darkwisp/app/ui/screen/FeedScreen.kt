@@ -36,6 +36,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -43,6 +46,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
@@ -60,7 +64,7 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
@@ -77,6 +81,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -142,6 +148,7 @@ import com.darkwisp.app.viewmodel.TrendingMode
 import com.darkwisp.app.viewmodel.TrendingTimeframe
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -177,6 +184,8 @@ import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Schedule
+import com.darkwisp.app.ui.component.FormaHeaderPigment
+import com.darkwisp.app.ui.component.FormaIconButton
 import com.darkwisp.app.ui.component.PostillaBrandMark
 import com.darkwisp.app.ui.component.PostillaWordmark
 import androidx.compose.material.icons.outlined.Repeat
@@ -188,6 +197,9 @@ import com.darkwisp.app.nostr.ProfileData
 import com.darkwisp.app.repo.AccountInfo
 import com.darkwisp.app.ui.component.FollowButton
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -206,9 +218,9 @@ fun FeedScreen(
     onRelays: () -> Unit,
     onProfileEdit: () -> Unit = {},
     onProfileClick: (String) -> Unit = {},
+    bottomClearance: androidx.compose.ui.unit.Dp = 0.dp,
     onMyStorefront: () -> Unit = {},
     onMarketplaceWatchlist: () -> Unit = {},
-    onCommunities: () -> Unit = {},
     marketplaceWatchlistPriceTracker: com.darkwisp.app.repo.MarketplaceWatchlistPriceTracker? = null,
     onListingClick: (NostrEvent) -> Unit = {},
     onDms: () -> Unit = {},
@@ -247,10 +259,7 @@ fun FeedScreen(
     onGroupRoom: ((String, String) -> Unit)? = null,
     onLiveStreamClick: ((String, String, String?) -> Unit)? = null,
     fetchGroupPreview: (suspend (String, String) -> com.darkwisp.app.repo.GroupPreview?)? = null,
-    scrollToTopTrigger: Int = 0,
     onScanResult: (String) -> Unit = {},
-    onEnterAnonMode: () -> Unit = {},
-    onExitAnonMode: () -> Unit = {},
     // Mini-wallet widget (wisp-ios #474 port). The drawer observes the
     // shared WalletViewModel's state via these; onWalletRefresh is the
     // startIfConfigured analog fired each time the drawer opens.
@@ -259,6 +268,8 @@ fun FeedScreen(
     onWalletRefresh: () -> Unit = {},
     onCurationClick: ((String, String, List<String>) -> Unit)? = null,
     onSendStoryDm: (suspend (String, String) -> Result<Unit>)? = null,
+    startupHandoff: Boolean = false,
+    onStartupFrameReady: () -> Unit = {},
 ) {
     val feed by viewModel.feed.collectAsState()
     val feedType by viewModel.feedType.collectAsState()
@@ -267,14 +278,13 @@ fun FeedScreen(
     // kind filter directly rebuilds the standard feed, while these sources are separate.
     val visibleFeed = remember(feed, feedType, contentFilter) {
         if (feedType == FeedType.WITH_REPLIES) feed
-        else contentFilter.postKinds?.let { kinds -> feed.filter { it.kind in kinds } } ?: feed
+        else contentFilter.postKinds?.let { kinds -> feed.filter { it.kind in kinds && com.darkwisp.app.ui.component.matchesMediaFilter(it.kind, it.content, it.tags, contentFilter) } } ?: feed
     }
     val sectionOnlyFilter = feedType != FeedType.WITH_REPLIES &&
         contentFilter in setOf(FeedContentFilter.STORIES_ONLY, FeedContentFilter.LIVE_STREAMS_ONLY)
 
     val drawerPrefsContext = LocalContext.current.applicationContext
     val interfacePrefs = remember(drawerPrefsContext) { InterfacePreferences(drawerPrefsContext) }
-    var drawerOnRight by remember { mutableStateOf(interfacePrefs.isDrawerOnRight()) }
     var storiesHidden by remember { mutableStateOf(interfacePrefs.isStoriesHidden()) }
     var liveStreamsHidden by remember { mutableStateOf(interfacePrefs.isLiveStreamsHidden()) }
     var autoDeleteStoriesDefault by remember { mutableStateOf(interfacePrefs.isAutoDeleteExpiredStories()) }
@@ -284,7 +294,6 @@ fun FeedScreen(
     DisposableEffect(drawerSharedPreferences) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
-                InterfacePreferences.KEY_DRAWER_ON_RIGHT -> drawerOnRight = interfacePrefs.isDrawerOnRight()
                 InterfacePreferences.KEY_STORIES_HIDDEN -> storiesHidden = interfacePrefs.isStoriesHidden()
                 InterfacePreferences.KEY_LIVE_STREAMS_HIDDEN -> liveStreamsHidden = interfacePrefs.isLiveStreamsHidden()
                 "delete_expired_stories" -> autoDeleteStoriesDefault = interfacePrefs.isAutoDeleteExpiredStories()
@@ -299,33 +308,34 @@ fun FeedScreen(
     // specific event/author), NOT here — collecting global counters at screen level
     // recomposes every visible card on every reaction, zap, or profile event.
     val followList by viewModel.contactRepo.followList.collectAsState()
-    val statusVersion by viewModel.eventRepo.statusVersion.collectAsState()
-    val connectedCount by viewModel.relayPool.connectedCount.collectAsState()
+    val relayDisplay by viewModel.relayPool.relayDisplay.collectAsState()
+    val connectedCount = remember(relayDisplay) { relayDisplay.count { it.connected } }
     val liveNowStreams by viewModel.liveNowStreams.collectAsState()
     val storyGroups by viewModel.storyGroups.collectAsState()
     val latestStoryEventIds by rememberUpdatedState(
         storyGroups.flatMap { group -> group.stories.map { it.id } }.toSet()
     )
     val trackedOwnStories by viewModel.trackedOwnStories.collectAsState()
-    val showStoriesStrip = (feedType != FeedType.WITH_REPLIES && contentFilter == FeedContentFilter.STORIES_ONLY) ||
-        (contentFilter == FeedContentFilter.ALL && !storiesHidden && feedType != FeedType.TRENDING)
-    val showLiveStreamsStrip = (feedType != FeedType.WITH_REPLIES && contentFilter == FeedContentFilter.LIVE_STREAMS_ONLY) ||
-        (contentFilter == FeedContentFilter.ALL && !liveStreamsHidden)
+    val (showStoriesStrip, showLiveStreamsStrip) = com.darkwisp.app.viewmodel.homeDiscovery(
+        feedType, contentFilter, storiesHidden, liveStreamsHidden
+    )
     var viewingStoryAuthorPubkey by remember { mutableStateOf<String?>(null) }
     var viewingStoryId by remember { mutableStateOf<String?>(null) }
-    var storyShareEvent by remember { mutableStateOf<NostrEvent?>(null) }
-    var showStoryComposer by remember { mutableStateOf(false) }
-    var storyComposerQuotedEvent by remember { mutableStateOf<NostrEvent?>(null) }
+    val storySession by viewModel.accountGeneration.collectAsState()
+    var storyShareEvent by remember(storySession) { mutableStateOf<NostrEvent?>(null) }
+    var showStoryComposer by remember(storySession) { mutableStateOf(false) }
+    var storyComposerQuotedEvent by remember(storySession) { mutableStateOf<NostrEvent?>(null) }
     var showStoryManager by remember { mutableStateOf(false) }
     val storyReplyPrefix = stringResource(R.string.story_reply_prefix)
-    val anonMode by viewModel.anonMode.collectAsState()
     var autoHideFeedChrome by remember { mutableStateOf(interfacePrefs.isFeedChromeAutoHideEnabled()) }
     var feedChromeVisible by rememberSaveable { mutableStateOf(true) }
     val listState = rememberLazyListState()
+    var feedPlaced by remember { mutableStateOf(false) }
+    var readingRestored by remember(feedType, contentFilter) { mutableStateOf(false) }
     val chromeDensity = LocalDensity.current
     val hideChromeThresholdPx = with(chromeDensity) { 112.dp.toPx() }
     val showChromeThresholdPx = with(chromeDensity) { 72.dp.toPx() }
-    LaunchedEffect(listState, autoHideFeedChrome) {
+    LaunchedEffect(listState, autoHideFeedChrome, startupHandoff) {
         if (!autoHideFeedChrome) {
             feedChromeVisible = true
             return@LaunchedEffect
@@ -338,10 +348,10 @@ fun FeedScreen(
             .distinctUntilChanged()
             .collect { current ->
                 val atTop = current.first == 0 && current.second == 0
-                if (atTop) {
+                if (atTop || startupHandoff || !listState.isScrollInProgress) {
                     downDistance = 0f
                     upDistance = 0f
-                    feedChromeVisible = true
+                    if (atTop || startupHandoff) feedChromeVisible = true
                 } else {
                     val down = current.first > previousIndex ||
                         (current.first == previousIndex && current.second > previousOffset)
@@ -373,14 +383,34 @@ fun FeedScreen(
         onFeedChromeVisibilityChanged(!autoHideFeedChrome || feedChromeVisible)
     }
 
-    var handledScrollTrigger by rememberSaveable { mutableStateOf(scrollToTopTrigger) }
-    LaunchedEffect(scrollToTopTrigger) {
-        if (scrollToTopTrigger != handledScrollTrigger) {
-            handledScrollTrigger = scrollToTopTrigger
-            listState.scrollToItem(0)
-        }
+    com.darkwisp.app.ui.component.OnSectionReselected(com.darkwisp.app.ui.component.BottomTab.HOME) {
+        listState.animateScrollToItem(0)
     }
     val userPubkey = viewModel.getUserPubkey()
+    val switchingStartup by viewModel.accountSwitching.collectAsState()
+    val startupGeneration by viewModel.accountGeneration.collectAsState()
+    val latestFeed by rememberUpdatedState(visibleFeed)
+    val latestSectionOnly by rememberUpdatedState(sectionOnlyFilter)
+    val latestStartupReady by rememberUpdatedState(onStartupFrameReady)
+    LaunchedEffect(startupHandoff, startupGeneration, switchingStartup) {
+        if (!startupHandoff || switchingStartup) return@LaunchedEffect
+        // The splash remains over the actual laid-out destination until the first
+        // usable frame, including an already-saved reading position when present.
+        withTimeoutOrNull(com.darkwisp.app.performance.StartupReadiness.LAYOUT_LIMIT_MS) {
+            snapshotFlow {
+                feedPlaced && (latestFeed.isEmpty() || latestSectionOnly ||
+                    (listState.layoutInfo.visibleItemsInfo.isNotEmpty() &&
+                        (readingRestored || userPubkey == null)))
+            }.first { it }
+        }
+        // Two frame boundaries; never await media downloads or relay completion.
+        withFrameNanos { }
+        withFrameNanos { }
+        if (!viewModel.accountSwitching.value && startupGeneration == viewModel.accountGeneration.value) {
+            latestStartupReady()
+        }
+    }
+
     val selectedList by viewModel.selectedList.collectAsState()
     val trendingMetric by viewModel.trendingMetric.collectAsState()
     val trendingTimeframe by viewModel.trendingTimeframe.collectAsState()
@@ -389,6 +419,7 @@ fun FeedScreen(
     val trendingUsersLoading by viewModel.trendingUsersLoading.collectAsState()
     // Jump to top only when feed type, selected list, selected relay, or trending filters actually change
     // (not on recomposition after back-navigation from thread/compose)
+    var prevCategory by rememberSaveable { mutableStateOf(contentFilter.name) }
     var prevFeedType by rememberSaveable { mutableStateOf(feedType.name) }
     var prevSelectedListId by rememberSaveable { mutableStateOf(selectedList?.dTag) }
     var prevSelectedRelay by rememberSaveable { mutableStateOf(selectedRelay) }
@@ -397,7 +428,7 @@ fun FeedScreen(
     var prevTrendingTimeframe by rememberSaveable { mutableStateOf(trendingTimeframe.name) }
     var prevTrendingMode by rememberSaveable { mutableStateOf(trendingMode.name) }
 
-    LaunchedEffect(feedType, selectedList, selectedRelay, selectedRelaySet, trendingMetric, trendingTimeframe, trendingMode) {
+    LaunchedEffect(feedType, contentFilter, selectedList, selectedRelay, selectedRelaySet, trendingMetric, trendingTimeframe, trendingMode) {
         val feedTypeChanged = feedType.name != prevFeedType
         val listChanged = selectedList?.dTag != prevSelectedListId
         val relayChanged = selectedRelay != prevSelectedRelay
@@ -406,7 +437,8 @@ fun FeedScreen(
         val timeframeChanged = trendingTimeframe.name != prevTrendingTimeframe
         val modeChanged = trendingMode.name != prevTrendingMode
 
-        if (feedTypeChanged || listChanged || relayChanged || relaySetChanged || metricChanged || timeframeChanged || modeChanged) {
+        if (prevCategory != contentFilter.name || feedTypeChanged || listChanged || relayChanged || relaySetChanged || metricChanged || timeframeChanged || modeChanged) {
+            prevCategory = contentFilter.name
             prevFeedType = feedType.name
             prevSelectedListId = selectedList?.dTag
             prevSelectedRelay = selectedRelay
@@ -428,7 +460,6 @@ fun FeedScreen(
     val watchlistEventIds = remember(marketplaceWatchlist) {
         marketplaceWatchlist?.eventIds.orEmpty()
     }
-    val watchlistCacheVersion by viewModel.eventRepo.eventCacheVersion.collectAsState()
     val emptyWatchlistPriceChanges = remember {
         mutableStateOf<Map<String, com.darkwisp.app.repo.MarketplaceWatchlistPriceTracker.PriceChange>>(emptyMap())
     }
@@ -445,18 +476,27 @@ fun FeedScreen(
             }
         }
     }
-    LaunchedEffect(watchlistCoordinates, watchlistEventIds, watchlistCacheVersion) {
-        watchlistCoordinates.forEach { address ->
-            val parts = address.split(":", limit = 3)
-            if (parts.size == 3) {
-                val kind = parts[0].toIntOrNull() ?: return@forEach
-                viewModel.eventRepo.findAddressableEvent(kind, parts[1], parts[2])?.let {
-                    marketplaceWatchlistPriceTracker?.inspect(it)
+    // The cache version changes frequently. Do not subscribe the entire screen
+    // to it or perform a full cache scan for every incoming relay event.
+    LaunchedEffect(watchlistCoordinates, watchlistEventIds, marketplaceWatchlistPriceTracker, userPubkey) {
+        val tracker = marketplaceWatchlistPriceTracker ?: return@LaunchedEffect
+        if (watchlistCoordinates.isEmpty() && watchlistEventIds.isEmpty()) return@LaunchedEffect
+        viewModel.eventRepo.eventCacheVersion.collect {
+            withContext(Dispatchers.IO) {
+                watchlistCoordinates.forEach { address ->
+                    if (viewModel.accountSwitching.value || viewModel.getUserPubkey() != userPubkey) return@withContext
+                    val parts = address.split(":", limit = 3)
+                    if (parts.size == 3) {
+                        val kind = parts[0].toIntOrNull() ?: return@forEach
+                        viewModel.eventRepo.findAddressableEvent(kind, parts[1], parts[2])?.let(tracker::inspect)
+                    }
+                }
+                watchlistEventIds.forEach { id ->
+                    if (viewModel.accountSwitching.value || viewModel.getUserPubkey() != userPubkey) return@withContext
+                    viewModel.eventRepo.getEvent(id)?.let(tracker::inspect)
                 }
             }
-        }
-        watchlistEventIds.forEach { id ->
-            viewModel.eventRepo.getEvent(id)?.let { marketplaceWatchlistPriceTracker?.inspect(it) }
+            delay(500)
         }
     }
     val marketplaceWatchlistCount = watchlistCoordinates.size + watchlistEventIds.size
@@ -475,17 +515,24 @@ fun FeedScreen(
     var showOnlineSheet by remember { mutableStateOf(false) }
     val onlinePubkeys by viewModel.eventRepo.onlinePubkeys.collectAsState()
     var showFeedTypeDropdown by remember { mutableStateOf(false) }
-    var showContentFilterDropdown by remember { mutableStateOf(false) }
     var showSocialGraphDialog by remember { mutableStateOf(false) }
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    var settingsExpanded by rememberSaveable { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
-    // Drawer destinations are real navigation destinations: close the drawer
-    // and keep it closed while the user visits settings and their sub-pages.
-    val closeSettingsDrawerForNavigation = {
-        settingsExpanded = false
-        scope.launch { drawerState.close() }
+    // A restored destination can resume with an empty repository after a relay
+    // transition. Do not reset the selected tab or display another account's cache.
+    val latestFeedEmpty by rememberUpdatedState(visibleFeed.isEmpty() && !sectionOnlyFilter)
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && latestFeedEmpty) viewModel.recoverEmptyFeed()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(visibleFeed.isEmpty(), feedType, contentFilter) {
+        if (visibleFeed.isEmpty() && !sectionOnlyFilter) {
+            delay(1500)
+            viewModel.recoverEmptyFeed()
+        }
     }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -497,31 +544,6 @@ fun FeedScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val myProfileVersion by remember(viewModel, userPubkey) {
-        userPubkey?.let { viewModel.eventRepo.profileVersionFor(it) } ?: MutableStateFlow(0)
-    }.collectAsState(initial = 0)
-    val userProfile = remember(viewModel, myProfileVersion, userPubkey) {
-        userPubkey?.let { viewModel.eventRepo.getProfileData(it) }
-    }
-
-    // Watch-only accounts can't run a wallet — hide the mini-wallet widget
-    // and skip its refresh, mirroring wisp-ios #474.
-    val isWatchOnly = remember(userPubkey) { viewModel.keyRepo.isReadOnly() }
-
-    // Bring the configured wallet up (and refresh its balance) when the
-    // drawer opens, so the mini-wallet's figure is live rather than only
-    // as fresh as the last wallet-tab visit. Keyed off targetValue, which
-    // flips as soon as the drawer starts opening. refreshState() is
-    // idempotent — an already-connected wallet just gets a balance refresh,
-    // and a wallet the user never opens never spins up its connection at
-    // app launch.
-    val drawerOpening by remember {
-        derivedStateOf { drawerState.targetValue == DrawerValue.Open }
-    }
-    LaunchedEffect(drawerOpening) {
-        if (drawerOpening && !isWatchOnly) onWalletRefresh()
-    }
-
     val newNoteCount by viewModel.newNoteCount.collectAsState()
     val newNotesButtonHidden by viewModel.newNotesButtonHidden.collectAsState()
     val initLoadingState by viewModel.initLoadingState.collectAsState()
@@ -644,60 +666,6 @@ fun FeedScreen(
 
     val favoriteRelays by viewModel.relaySetRepo.favoriteRelays.collectAsState()
     val ownRelaySets by viewModel.relaySetRepo.ownRelaySets.collectAsState()
-
-    if (showOnlineSheet) {
-        androidx.compose.material3.ModalBottomSheet(
-            onDismissRequest = { showOnlineSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            Column(
-                modifier = Modifier
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 24.dp)
-                    .navigationBarsPadding()
-            ) {
-                Text(
-                    stringResource(R.string.online_now),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(8.dp))
-                val greenColor = WispThemeColors.repostColor
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.foundation.Canvas(modifier = Modifier.size(8.dp)) {
-                        drawCircle(color = greenColor)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        stringResource(R.string.online_in_network, onlinePubkeys.size),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                Spacer(Modifier.height(16.dp))
-                FlowRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    onlinePubkeys.forEach { pubkey ->
-                        val profile = viewModel.eventRepo.getProfileData(pubkey)
-                        ProfilePicture(
-                            url = profile?.picture,
-                            size = 44,
-                            onClick = {
-                                showOnlineSheet = false
-                                onProfileClick(pubkey)
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
 
     if (showRelayPicker) {
         RelayPickerDialog(
@@ -895,264 +863,16 @@ fun FeedScreen(
         )
     }
 
-    var showAnonTorDialog by remember { mutableStateOf(false) }
-
-    if (showAnonTorDialog) {
-        val torState by TorManager.state.collectAsState()
-        AlertDialog(
-            onDismissRequest = { showAnonTorDialog = false },
-            title = { Text(stringResource(R.string.postilla_tor_enable_title)) },
-            text = {
-                Text(stringResource(R.string.postilla_tor_enable_message))
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showAnonTorDialog = false
-                    if (torState is TorManager.State.Off || torState is TorManager.State.Error) {
-                        viewModel.setTorEnabled(true)
-                    }
-                    scope.launch { drawerState.close() }
-                    onEnterAnonMode()
-                }) {
-                    Text(stringResource(R.string.postilla_tor_enable_action))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showAnonTorDialog = false
-                    scope.launch { drawerState.close() }
-                    onEnterAnonMode()
-                }) {
-                    Text(stringResource(R.string.postilla_tor_enable_decline))
-                }
+        val feedSectionIndex = if (showFeedTypeDropdown) 3 else when (feedType) {
+                FeedType.FOR_YOU -> 0
+                FeedType.FOLLOWS -> 1
+                FeedType.WITH_REPLIES -> 2
+                else -> 3
             }
+        val sectionDrag = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        val selectionPaint = com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(
+            alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha
         )
-    }
-
-    val handleEnterAnonMode: () -> Unit = {
-        val currentTorState = TorManager.state.value
-        if (currentTorState is TorManager.State.Off || currentTorState is TorManager.State.Error) {
-            showAnonTorDialog = true
-        } else {
-            scope.launch { drawerState.close() }
-            onEnterAnonMode()
-        }
-    }
-
-    val handleExitAnonMode: () -> Unit = {
-        scope.launch { drawerState.close() }
-        onExitAnonMode()
-    }
-
-    CompositionLocalProvider(
-        LocalLayoutDirection provides if (drawerOnRight) LayoutDirection.Rtl else LayoutDirection.Ltr
-    ) {
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        gesturesEnabled = true,
-        drawerContent = {
-            val torState by TorManager.state.collectAsState()
-            val torContext = LocalContext.current
-            // The Tor foreground service runs without this permission; requesting it
-            // just makes the status notification visible on API 33+.
-            val notifPermLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.RequestPermission()
-            ) {}
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            WispDrawerContent(
-                onSettings = {
-                    settingsExpanded = false
-                    scope.launch { drawerState.close() }
-                    onSettings()
-                },
-                settingsExpanded = settingsExpanded,
-                onSettingsExpandedChange = { settingsExpanded = it },
-                profile = userProfile,
-                pubkey = userPubkey,
-                isDarkTheme = isDarkTheme,
-                onToggleTheme = onToggleTheme,
-                accounts = accounts,
-                anonModeActive = anonMode != null,
-                anonName = anonMode?.name,
-                onEnterAnonMode = handleEnterAnonMode,
-                onExitAnonMode = handleExitAnonMode,
-                onSwitchAccount = { pubkeyHex ->
-                    scope.launch { drawerState.close() }
-                    onSwitchAccount(pubkeyHex)
-                },
-                onAddAccount = {
-                    scope.launch { drawerState.close() }
-                    onAddAccount()
-                },
-                onMoveAccount = onMoveAccount,
-                onProfile = {
-                    scope.launch { drawerState.close() }
-                    onProfileEdit()
-                },
-                onFeed = {
-                    scope.launch { drawerState.close() }
-                },
-                onMyStorefront = {
-                    scope.launch { drawerState.close() }
-                    onMyStorefront()
-                },
-                onMarketplaceWatchlist = {
-                    scope.launch { drawerState.close() }
-                    onMarketplaceWatchlist()
-                },
-                onCommunities = {
-                    scope.launch { drawerState.close() }
-                    onCommunities()
-                },
-                marketplaceWatchlistExists = marketplaceWatchlist != null,
-                marketplaceWatchlistCount = marketplaceWatchlistCount,
-                marketplaceWatchlistAlertCount = marketplaceWatchlistPriceChanges.size,
-                onSearch = {
-                    scope.launch { drawerState.close() }
-                    onSearch()
-                },
-                onMessages = {
-                    scope.launch { drawerState.close() }
-                    onDms()
-                },
-                onWallet = {
-                    scope.launch { drawerState.close() }
-                    onWallet()
-                },
-                onLists = {
-                    scope.launch { drawerState.close() }
-                    onLists()
-                },
-                onDrafts = {
-                    scope.launch { drawerState.close() }
-                    onDrafts()
-                },
-                onMediaServers = {
-                    closeSettingsDrawerForNavigation()
-                    onMediaServers()
-                },
-                onSocialGraph = {
-                    closeSettingsDrawerForNavigation()
-                    onSocialGraph()
-                },
-                onSafety = {
-                    closeSettingsDrawerForNavigation()
-                    onSafety()
-                },
-                onCustomEmojis = {
-                    closeSettingsDrawerForNavigation()
-                    onCustomEmojis()
-                },
-                onPaymentTargets = {
-                    closeSettingsDrawerForNavigation()
-                    onPaymentTargets()
-                },
-                onKeys = {
-                    closeSettingsDrawerForNavigation()
-                    onKeys()
-                },
-                onPowSettings = {
-                    closeSettingsDrawerForNavigation()
-                    onPowSettings()
-                },
-                onConsole = {
-                    closeSettingsDrawerForNavigation()
-                    onConsole()
-                },
-                onRelayHealth = {
-                    closeSettingsDrawerForNavigation()
-                    onRelayHealth()
-                },
-                onRelaySettings = {
-                    closeSettingsDrawerForNavigation()
-                    onRelays()
-                },
-                onInterfaceSettings = {
-                    closeSettingsDrawerForNavigation()
-                    onInterfaceSettings()
-                },
-                onLogout = {
-                    scope.launch { drawerState.close() }
-                    onLogout()
-                },
-                torState = torState,
-                onToggleTor = {
-                    val enable = torState is TorManager.State.Off || torState is TorManager.State.Error
-                    if (enable && android.os.Build.VERSION.SDK_INT >= 33 &&
-                        androidx.core.content.ContextCompat.checkSelfPermission(
-                            torContext, android.Manifest.permission.POST_NOTIFICATIONS
-                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                    ) {
-                        notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                    viewModel.setTorEnabled(enable)
-                },
-                hasEmbeddedWallet = hasEmbeddedWallet,
-                walletConfigured = walletConfigured,
-                walletBalanceMsats = walletBalanceMsats,
-                isWatchOnly = isWatchOnly,
-                onlineCount = onlinePubkeys.size,
-                connectedRelayCount = connectedCount,
-                onOnlineClick = {
-                    scope.launch {
-                        drawerState.close()
-                        showOnlineSheet = true
-                    }
-                },
-                onConnectedRelaysClick = { showRelayDropdown = true },
-                connectedRelayMenu = {
-                    DropdownMenu(
-                        expanded = showRelayDropdown,
-                        onDismissRequest = { showRelayDropdown = false }
-                    ) {
-                        val connectedUrls = viewModel.relayPool.getAllConnectedUrls()
-                        if (connectedUrls.isEmpty()) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        stringResource(R.string.postilla_no_relays_connected),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                leadingIcon = { Icon(Icons.Outlined.Hub, contentDescription = null) },
-                                onClick = {}
-                            )
-                        } else {
-                            val coverageCounts = viewModel.getRelayCoverageCounts()
-                            connectedUrls.forEach { url ->
-                                val count = coverageCounts[url]
-                                val label = buildString {
-                                    append(url.removePrefix("wss://").removeSuffix("/"))
-                                    if (count != null && count > 0) append(" ($count)")
-                                }
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(label, style = MaterialTheme.typography.bodyMedium)
-                                    },
-                                    leadingIcon = { Icon(Icons.Outlined.Hub, contentDescription = null) },
-                                    onClick = {
-                                        showRelayDropdown = false
-                                        viewModel.setSelectedRelay(url)
-                                        viewModel.setFeedType(FeedType.RELAY)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                },
-                userStatus = statusVersion.let { userPubkey?.let { viewModel.eventRepo.getUserStatus(it) } },
-                onUpdateStatus = { status ->
-                    viewModel.publishUserStatus(status)
-                },
-                onScanResult = { route ->
-                    scope.launch { drawerState.close() }
-                    onScanResult(route)
-                }
-            )
-            }
-        }
-    ) {
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
@@ -1163,176 +883,160 @@ fun FeedScreen(
                             .background(MaterialTheme.colorScheme.surface)
                             .windowInsetsPadding(WindowInsets.statusBars)
                     ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(60.dp)
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (!drawerOnRight) {
-                            IconButton(
-                                onClick = { scope.launch { drawerState.open() } },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                ProfilePicture(url = userProfile?.picture, size = 34)
+                    BoxWithConstraints(Modifier.fillMaxWidth().height(48.dp)) {
+                        FormaHeaderPigment(
+                            background = MaterialTheme.colorScheme.surface,
+                            alpha = com.darkwisp.app.ui.theme.FormaTokens.HeaderActionPigmentAlpha
+                        )
+                        val compact = maxWidth < 372.dp || LocalDensity.current.fontScale > 1.1f
+                        val scale = homeBrandScale(maxWidth.value)
+                        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
+                            PostillaBrandMark(size = 32.dp * scale)
+                            Spacer(Modifier.width(10.dp * scale))
+                            PostillaWordmark(fontSize = (23f * scale).sp)
+                        }
+                        Row(Modifier.align(Alignment.CenterStart).padding(start = 4.dp)) {
+                            HomeCounter(onlinePubkeys.size, compact, showOnlineSheet,
+                                stringResource(R.string.online_in_network, onlinePubkeys.size),
+                                onClick = { showRelayDropdown = false; showOnlineSheet = !showOnlineSheet }
+                            ) { tint ->
+                                Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i006),
+                                    contentDescription = null, modifier = Modifier.size(24.dp), tint = tint)
                             }
-                            Spacer(Modifier.width(10.dp))
+                            HomeCounter(connectedCount, compact, showRelayDropdown,
+                                stringResource(R.string.relay_count_format, connectedCount),
+                                onClick = { showOnlineSheet = false; showRelayDropdown = !showRelayDropdown }
+                            ) { tint ->
+                                Icon(Icons.Outlined.Hub, contentDescription = null, modifier = Modifier.size(24.dp), tint = tint)
+                            }
                         }
-
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            PostillaBrandMark(size = 32.dp)
-                            Spacer(Modifier.width(10.dp))
-                            PostillaWordmark(fontSize = 23.sp)
-                        }
-
-                        IconButton(
-                            onClick = onSearch,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Search,
-                                contentDescription = stringResource(R.string.nav_search),
-                                modifier = Modifier.size(24.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Box {
-                            IconButton(
-                                onClick = { showContentFilterDropdown = true },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.FilterList,
-                                    contentDescription = stringResource(R.string.tab_all),
-                                    modifier = Modifier.size(24.dp),
-                                    tint = if (contentFilter == FeedContentFilter.ALL) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
+                        FormaIconButton(
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                            onClick = { showOnlineSheet = false; showRelayDropdown = false; onSearch() },
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = stringResource(R.string.nav_search),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (showOnlineSheet || showRelayDropdown) {
+                            HeaderOverlay(onClose = { showOnlineSheet = false; showRelayDropdown = false }) {
+                                if (showOnlineSheet) {
+                                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(stringResource(R.string.online_in_network, onlinePubkeys.size),
+                                                modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                                            IconButton(onClick = { showOnlineSheet = false }) {
+                                                Icon(Icons.Default.Close, stringResource(R.string.cd_close))
+                                            }
+                                        }
+                                        val columns = remember(onlinePubkeys) { onlinePubkeys.toList().sorted().chunked(2) }
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            items(columns, key = { it.first() }) { pubkeys ->
+                                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    pubkeys.forEach { pubkey ->
+                                                        val version by remember(pubkey) { viewModel.eventRepo.profileVersionFor(pubkey) }.collectAsState(initial = 0)
+                                                        val person = remember(pubkey, version) { viewModel.eventRepo.getProfileData(pubkey) }
+                                                        Row(Modifier.width(84.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                            Column(
+                                                                Modifier.weight(1f).clickable { showOnlineSheet = false; onProfileClick(pubkey) }.padding(3.dp),
+                                                                horizontalAlignment = Alignment.CenterHorizontally
+                                                            ) {
+                                                                ProfilePicture(url = person?.picture, size = 42)
+                                                                Text(person?.displayString ?: pubkey.take(8), maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showContentFilterDropdown,
-                                onDismissRequest = { showContentFilterDropdown = false },
-                                containerColor = MaterialTheme.colorScheme.surface
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.tab_all)) },
-                                    leadingIcon = { Icon(Icons.Outlined.GridView, contentDescription = null) },
-                                    onClick = {
-                                        viewModel.setFeedContentFilter(FeedContentFilter.ALL)
-                                        showContentFilterDropdown = false
-                                    },
-                                    trailingIcon = if (contentFilter == FeedContentFilter.ALL) {{
-                                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    }} else null
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.tab_text)) },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Article, contentDescription = null) },
-                                    onClick = {
-                                        viewModel.setFeedContentFilter(FeedContentFilter.TEXT_ONLY)
-                                        showContentFilterDropdown = false
-                                    },
-                                    trailingIcon = if (contentFilter == FeedContentFilter.TEXT_ONLY) {{
-                                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    }} else null
-                                )
-                                if (feedType != FeedType.WITH_REPLIES) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.tab_articles)) },
-                                        leadingIcon = { Icon(Icons.Outlined.MenuBook, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.setFeedContentFilter(FeedContentFilter.ARTICLES_ONLY)
-                                            showContentFilterDropdown = false
-                                        },
-                                        trailingIcon = if (contentFilter == FeedContentFilter.ARTICLES_ONLY) {{
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }} else null
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.tab_gallery)) },
-                                        leadingIcon = { Icon(Icons.Outlined.Photo, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.setFeedContentFilter(FeedContentFilter.GALLERY_ONLY)
-                                            showContentFilterDropdown = false
-                                        },
-                                        trailingIcon = if (contentFilter == FeedContentFilter.GALLERY_ONLY) {{
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }} else null
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.tab_polls)) },
-                                        leadingIcon = { Icon(Icons.Outlined.HowToVote, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.setFeedContentFilter(FeedContentFilter.POLLS_ONLY)
-                                            showContentFilterDropdown = false
-                                        },
-                                        trailingIcon = if (contentFilter == FeedContentFilter.POLLS_ONLY) {{
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }} else null
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.tab_marketplace)) },
-                                        leadingIcon = { Icon(Icons.Outlined.Storefront, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.setFeedContentFilter(FeedContentFilter.MARKETPLACE_ONLY)
-                                            showContentFilterDropdown = false
-                                        },
-                                        trailingIcon = if (contentFilter == FeedContentFilter.MARKETPLACE_ONLY) {{
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }} else null
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.tab_stories)) },
-                                        leadingIcon = { Icon(Icons.Outlined.AutoStories, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.setFeedContentFilter(FeedContentFilter.STORIES_ONLY)
-                                            showContentFilterDropdown = false
-                                        },
-                                        trailingIcon = if (contentFilter == FeedContentFilter.STORIES_ONLY) {{
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }} else null
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.tab_live)) },
-                                        leadingIcon = { Icon(Icons.Outlined.LiveTv, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.setFeedContentFilter(FeedContentFilter.LIVE_STREAMS_ONLY)
-                                            showContentFilterDropdown = false
-                                        },
-                                        trailingIcon = if (contentFilter == FeedContentFilter.LIVE_STREAMS_ONLY) {{
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        }} else null
-                                    )
+                                }
+                                if (showRelayDropdown) {
+                                    val context = LocalContext.current
+                                    val maxPanelHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp / 2 - 48).coerceAtLeast(96).dp
+                                    var expandedRelay by remember { mutableStateOf<String?>(null) }
+                                    val relayRows = relayDisplay
+                                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(stringResource(R.string.drawer_relays), modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                                            IconButton(onClick = { showRelayDropdown = false }) {
+                                                Icon(Icons.Default.Close, stringResource(R.string.cd_close))
+                                            }
+                                        }
+                                        Text(stringResource(R.string.relay_eose_explanation), style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        LazyColumn(Modifier.heightIn(max = maxPanelHeight)) {
+                                            items(relayRows, key = { it.url }) { relay ->
+                                                val url = relay.url
+                                                val isConnected = relay.connected
+                                                Row(Modifier.fillMaxWidth().clickable { expandedRelay = if (expandedRelay == url) null else url }
+                                                    .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    Box(Modifier.size(8.dp).background(
+                                                        if (isConnected) WispThemeColors.repostColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        CircleShape))
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(url.removePrefix("wss://").removePrefix("ws://").removeSuffix("/"),
+                                                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                        style = MaterialTheme.typography.bodyMedium)
+                                                    Column(horizontalAlignment = Alignment.End) {
+                                                        Text(stringResource(when { isConnected -> R.string.tab_connected; relay.connecting -> R.string.relay_status_connecting; else -> R.string.postilla_source_disconnected }),
+                                                            style = MaterialTheme.typography.labelSmall)
+                                                        if (isConnected) Text(relay.eoseMillis?.let { "EOSE $it ms" } ?: "EOSE —",
+                                                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
+                                                }
+                                                if (expandedRelay == url) {
+                                                    Text(url, style = MaterialTheme.typography.bodySmall)
+                                                    Row {
+                                                        TextButton(onClick = {
+                                                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Relay", url))
+                                                        }) { Text(stringResource(R.string.btn_copy)) }
+                                                        if (relay.canBrowse) TextButton(onClick = {
+                                                            showRelayDropdown = false
+                                                            viewModel.setSelectedRelay(url)
+                                                            viewModel.setFeedType(FeedType.RELAY)
+                                                        }) { Text(stringResource(R.string.tab_relay)) }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        TextButton(onClick = { showRelayDropdown = false; onRelays() }) {
+                                            Text(stringResource(R.string.drawer_relays))
+                                        }
+                                    }
                                 }
                             }
                         }
-
-                        if (drawerOnRight) {
-                            Spacer(Modifier.width(8.dp))
-                            IconButton(
-                                onClick = { scope.launch { drawerState.open() } },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                ProfilePicture(url = userProfile?.picture, size = 34)
-                            }
-                        }
-                    }
                     }
 
                     AnimatedVisibility(visible = !autoHideFeedChrome || feedChromeVisible) {
+                    Column {
+                    if (showStoriesStrip || (showLiveStreamsStrip && liveNowStreams.isNotEmpty() && onLiveStreamClick != null)) {
+                        com.darkwisp.app.ui.component.StoryRail(
+                            storyGroups = if (showStoriesStrip) storyGroups else emptyList(),
+                            trackedOwnStories = if (showStoriesStrip) trackedOwnStories else emptyList(),
+                            currentUserPubkey = userPubkey,
+                            eventRepo = viewModel.eventRepo,
+                            onOpenGroup = { group -> viewingStoryAuthorPubkey = group.pubkey },
+                            onAddStory = { storyComposerQuotedEvent = null; showStoryComposer = true },
+                            onOpenManager = { showStoryManager = true },
+                            showStories = showStoriesStrip,
+                            liveStreams = if (showLiveStreamsStrip && onLiveStreamClick != null) liveNowStreams else emptyList(),
+                            onStreamClick = onLiveStreamClick
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(64.dp)
-                            .padding(horizontal = 8.dp),
+                            .height(48.dp)
+                            .padding(horizontal = 8.dp)
+                            .drawBehind {
+                                val logical = (feedSectionIndex + sectionDrag.floatValue).coerceIn(0f, 3f)
+                                val index = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) 3f - logical else logical
+                                drawCircle(selectionPaint, radius = 20.dp.toPx(),
+                                    center = androidx.compose.ui.geometry.Offset(size.width * (index + 0.5f) / 4f, size.height / 2f))
+                            },
                         horizontalArrangement = Arrangement.spacedBy(0.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1407,7 +1111,7 @@ fun FeedScreen(
                                 )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.tab_hashtags)) },
-                                    leadingIcon = { Icon(Icons.Outlined.Tag, contentDescription = null) },
+                                    leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i064), contentDescription = null) },
                                     onClick = {
                                         showFeedTypeDropdown = false
                                         showHashtagPicker = true
@@ -1432,7 +1136,9 @@ fun FeedScreen(
                         }
                     }
                     }
+                    }
 
+                    }
                     HorizontalDivider(
                         thickness = 0.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
@@ -1448,30 +1154,19 @@ fun FeedScreen(
                     ),
                     label = "fabAlpha"
                 )
-                val navigationBarBottomInset = with(LocalDensity.current) {
-                    NavigationBarDefaults.windowInsets.getBottom(this).toDp()
-                }
                 FloatingActionButton(
                     onClick = onCompose,
                     shape = CircleShape,
                     containerColor = MaterialTheme.colorScheme.primary,
-                    // Match the compose action to the bottom bar's actual system inset.
-                    // 72dp preserves the existing 12dp gap with the bar's 64dp height,
-                    // 6dp vertical padding on each side, and Scaffold's 16dp FAB spacing.
+                    // Scaffold already supplies 16 dp. Keep 12 dp clear of the measured capsule.
                     modifier = Modifier
-                        .offset(y = -(navigationBarBottomInset + 72.dp))
+                        .offset(y = -(bottomClearance - 4.dp).coerceAtLeast(0.dp))
                         .graphicsLayer { alpha = fabAlpha }
                 ) {
-                    Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.postilla_new_post))
+                    Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i055), contentDescription = stringResource(R.string.postilla_new_post))
                 }
             }
         ) { padding ->
-            val feedSectionIndex = if (showFeedTypeDropdown) 3 else when (feedType) {
-                FeedType.FOR_YOU -> 0
-                FeedType.FOLLOWS -> 1
-                FeedType.WITH_REPLIES -> 2
-                else -> 3
-            }
             val hapticView = LocalView.current
             Column(
                 modifier = Modifier
@@ -1479,6 +1174,7 @@ fun FeedScreen(
                     .padding(padding)
                     .horizontalSectionSwipe(
                         selectedIndex = feedSectionIndex,
+                        onDragProgress = { sectionDrag.floatValue = it },
                         itemCount = 4,
                         onSelectionChanged = { index ->
                             when (index) {
@@ -1522,7 +1218,7 @@ fun FeedScreen(
                 )
             }
             Box(
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().onGloballyPositioned { feedPlaced = it.size.width > 0 && it.size.height > 0 }
             ) {
                 if (feedType == FeedType.TRENDING && trendingMode == TrendingMode.USERS && contentFilter == FeedContentFilter.ALL) {
                     TrendingUsersContent(
@@ -1602,16 +1298,20 @@ fun FeedScreen(
                                         FeedContentFilter.MARKETPLACE_ONLY -> stringResource(R.string.postilla_feed_no_marketplace)
                                         FeedContentFilter.STORIES_ONLY -> stringResource(R.string.postilla_feed_no_stories)
                                         FeedContentFilter.LIVE_STREAMS_ONLY -> stringResource(R.string.postilla_feed_no_live)
+                                        FeedContentFilter.PHOTOS_ONLY, FeedContentFilter.VIDEOS_ONLY, FeedContentFilter.AUDIO_ONLY, FeedContentFilter.LINKS_ONLY,
                                         FeedContentFilter.ALL -> stringResource(R.string.postilla_feed_no_posts)
                                     },
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             else -> {
-                                Text(
-                                    stringResource(R.string.postilla_feed_no_posts),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(stringResource(R.string.postilla_feed_no_posts), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.height(12.dp))
+                                    Button(onClick = { viewModel.refreshFeed(); viewModel.refreshStories() }) {
+                                        Text(stringResource(R.string.image_opt_feed_retry))
+                                    }
+                                }
                             }
                         }
                     }
@@ -1625,68 +1325,10 @@ fun FeedScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         LazyColumn(
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomClearance),
                             state = listState,
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            if (anonMode != null) {
-                                item(key = "anon-banner", contentType = "anon-banner") {
-                                    val anonAccent = MaterialTheme.colorScheme.primary
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .clickable { onExitAnonMode() }
-                                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("🕶️", fontSize = MaterialTheme.typography.bodyLarge.fontSize)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = stringResource(R.string.postilla_anon_mode),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = anonAccent
-                                            )
-                                            val anonName = anonMode?.name ?: ""
-                                            Text(
-                                                text = stringResource(R.string.postilla_anon_mode_exit, anonName),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        TextButton(onClick = {
-                                            onExitAnonMode()
-                                        }) {
-                                            Text(stringResource(R.string.postilla_exit), color = anonAccent)
-                                        }
-                                    }
-                                }
-                            }
-                            if (showStoriesStrip) {
-                                item(key = "home-stories-strip", contentType = "stories-strip") {
-                                    com.darkwisp.app.ui.component.StoryRail(
-                                        storyGroups = storyGroups,
-                                        trackedOwnStories = trackedOwnStories,
-                                        currentUserPubkey = userPubkey,
-                                        eventRepo = viewModel.eventRepo,
-                                        onOpenGroup = { group -> viewingStoryAuthorPubkey = group.pubkey },
-                                        onAddStory = {
-                                            storyComposerQuotedEvent = null
-                                            showStoryComposer = true
-                                        },
-                                        onOpenManager = { showStoryManager = true }
-                                    )
-                                }
-                            }
-                            if (showLiveStreamsStrip && liveNowStreams.isNotEmpty() && onLiveStreamClick != null) {
-                                item(key = "home-live-strip", contentType = "live-now") {
-                                    com.darkwisp.app.ui.component.LiveNowRow(
-                                        streams = liveNowStreams,
-                                        eventRepo = viewModel.eventRepo,
-                                        onStreamClick = onLiveStreamClick
-                                    )
-                                }
-                            }
                             if (contentFilter == FeedContentFilter.STORIES_ONLY && storyGroups.isEmpty() && userPubkey == null) {
                                 item(key = "stories-empty", contentType = "empty-state") {
                                     Text(
@@ -1750,40 +1392,45 @@ fun FeedScreen(
                                         onOpenEmojiLibrary = itemOnOpenEmojiLibrary
                                     )
                                 } else {
-                                FeedItem(
-                                    event = event,
-                                    viewModel = viewModel,
-                                    userPubkey = userPubkey,
-                                    followList = followList,
-                                    isZapAnimating = event.id in zapAnimatingIds,
-                                    isZapInProgress = event.id in zapInProgress,
-                                    isInList = event.id in listedIds,
-                                    isPinned = event.id in pinnedIds,
-                                    onReply = itemOnReply,
-                                    onProfileClick = itemOnProfileClick,
-                                    onNavigateToProfile = onProfileClick,
-                                    onNoteClick = itemOnNoteClick,
-                                    onQuotedNoteClick = onQuotedNoteClick,
-                                    onReact = itemOnReact,
-                                    onRepost = itemOnRepost,
-                                    onQuote = itemOnQuote,
-                                    onShareAsStory = {
-                                        storyShareEvent = event
-                                    },
-                                    onZap = itemOnZap,
-                                    onZapLongPress = { noteActions.onZapInstant(event) },
-                                    onAddToList = itemOnAddToList,
-                                    onPin = { viewModel.togglePin(event.id) },
-                                    onDelete = { viewModel.deleteEvent(event.id, event.kind) },
-                                    onRelayClick = { url ->
-                                        viewModel.setSelectedRelay(url)
-                                        viewModel.setFeedType(FeedType.RELAY)
-                                    },
-                                    noteActions = noteActions,
-                                    onOpenEmojiLibrary = itemOnOpenEmojiLibrary,
-                                    onPollVote = { optionIds -> viewModel.publishPollVote(event.id, optionIds) },
-                                    onZapPollVote = { optionIndex -> zapPollTarget = Pair(event, optionIndex) }
-                                )
+                                    androidx.compose.runtime.CompositionLocalProvider(
+                                        com.darkwisp.app.performance.LocalPublicVideo provides
+                                            !viewModel.eventRepo.isPrivate(event.id)
+                                    ) {
+                                        FeedItem(
+                                            event = event,
+                                            viewModel = viewModel,
+                                            userPubkey = userPubkey,
+                                            followList = followList,
+                                            isZapAnimating = event.id in zapAnimatingIds,
+                                            isZapInProgress = event.id in zapInProgress,
+                                            isInList = event.id in listedIds,
+                                            isPinned = event.id in pinnedIds,
+                                            onReply = itemOnReply,
+                                            onProfileClick = itemOnProfileClick,
+                                            onNavigateToProfile = onProfileClick,
+                                            onNoteClick = itemOnNoteClick,
+                                            onQuotedNoteClick = onQuotedNoteClick,
+                                            onReact = itemOnReact,
+                                            onRepost = itemOnRepost,
+                                            onQuote = itemOnQuote,
+                                            onShareAsStory = {
+                                                storyShareEvent = event
+                                            },
+                                            onZap = itemOnZap,
+                                            onZapLongPress = { noteActions.onZapInstant(event) },
+                                            onAddToList = itemOnAddToList,
+                                            onPin = { viewModel.togglePin(event.id) },
+                                            onDelete = { viewModel.deleteEvent(event.id, event.kind) },
+                                            onRelayClick = { url ->
+                                                viewModel.setSelectedRelay(url)
+                                                viewModel.setFeedType(FeedType.RELAY)
+                                            },
+                                            noteActions = noteActions,
+                                            onOpenEmojiLibrary = itemOnOpenEmojiLibrary,
+                                            onPollVote = { optionIds -> viewModel.publishPollVote(event.id, optionIds) },
+                                            onZapPollVote = { optionIndex -> zapPollTarget = Pair(event, optionIndex) }
+                                        )
+                                    }
                                 }
                             }
                             if (initialLoadDone && !sectionOnlyFilter) {
@@ -1810,23 +1457,45 @@ fun FeedScreen(
                             }
                         }
 
+                        val headerCount = 0
+                        val switchingOwner by viewModel.accountSwitching.collectAsState()
+                        if (!sectionOnlyFilter && !switchingOwner && userPubkey != null) {
+                            com.darkwisp.app.performance.ReadingPosition(
+                                listState, userPubkey, listOf(feedType.name, contentFilter.name, selectedList?.dTag,
+                                    selectedRelay, selectedRelaySet?.name, trendingMetric.name, trendingTimeframe.name,
+                                    trendingMode.name), visibleFeed, headerCount,
+                                onInitialRestoreComplete = { readingRestored = true }
+                            )
+                        }
+                        val imagePrefs by com.darkwisp.app.images.PublicImages.settings.collectAsState()
+                        val allowCellular = com.darkwisp.app.ui.component.LocalMediaSettings.current.allowCellularAutoLoad
+                        val autoMedia = com.darkwisp.app.ui.component.LocalMediaSettings.current.autoLoadMedia
+                        val activePerformanceMode by com.darkwisp.app.performance.PerformanceMode.mode.collectAsState()
                         // Keys exclude headers/loaders and stay correct when the displayed feed changes.
                         LaunchedEffect(
-                            listState, viewModel, visibleFeed, feedType, contentFilter,
+                            listState, viewModel, visibleFeed, feedType, contentFilter, headerCount, imagePrefs, autoMedia, allowCellular, activePerformanceMode,
                             selectedList, selectedRelay, selectedRelaySet,
                             trendingMetric, trendingTimeframe, trendingMode
                         ) {
-                            val eventIds = visibleFeed.mapTo(HashSet()) { it.id }
                             snapshotFlow {
                                 val layout = listState.layoutInfo
                                 layout.visibleItemsInfo.mapNotNull { item ->
-                                    (item.key as? String)?.takeIf {
-                                        it in eventIds && item.offset < layout.viewportEndOffset &&
-                                            item.offset + item.size > layout.viewportStartOffset
-                                    }
+                                    val i = item.index - headerCount
+                                    if (item.offset < layout.viewportEndOffset &&
+                                        item.offset + item.size > layout.viewportStartOffset &&
+                                        visibleFeed.getOrNull(i)?.id == item.key) i else null
                                 }
-                            }.distinctUntilChanged().collectLatest { visibleIds ->
-                                viewModel.onViewportChanged(visibleIds)
+                            }.distinctUntilChanged().collectLatest { indices ->
+                                if (indices.isNotEmpty()) com.darkwisp.app.performance.PerformanceStats.paint()
+                                viewModel.onViewportChanged(indices.map { visibleFeed[it].id })
+                                val last = indices.lastOrNull()
+                                if (autoMedia && last != null && last < visibleFeed.lastIndex) {
+                                    val urls = visibleFeed.subList(last + 1, minOf(last + 3, visibleFeed.size))
+                                        .mapNotNull { viewModel.profileRepo.get(it.pubkey)?.picture }
+                                    if (urls.isNotEmpty()) com.darkwisp.app.images.PublicImages.prefetch(
+                                        drawerPrefsContext, urls, allowCellular
+                                    )
+                                }
                             }
                         }
                         DisposableEffect(listState, viewModel) {
@@ -1854,9 +1523,6 @@ fun FeedScreen(
             }
             } // Column
         }
-        } // Scaffold layout-direction provider
-    }
-    } // Drawer layout-direction provider
 
     val storyAuthor = viewingStoryAuthorPubkey
     if (storyAuthor != null) {
@@ -1880,6 +1546,7 @@ fun FeedScreen(
                         ?: Result.failure(IllegalStateException("NIP-17 story replies are unavailable"))
                 },
                 onZap = { storyEvent -> zapTargetEvent = storyEvent },
+                zapDialogOpen = zapTargetEvent != null,
                 zapInProgress = zapInProgress,
                 zapAnimatingIds = zapAnimatingIds,
                 onOpenProfile = { pk ->
@@ -1913,6 +1580,9 @@ fun FeedScreen(
                 onDismiss = {
                     viewingStoryAuthorPubkey = null
                     viewingStoryId = null
+                    if (feed.isEmpty() && !isRefreshing && !sectionOnlyFilter &&
+                        viewModel.getUserPubkey() == userPubkey && userPubkey != null
+                    ) viewModel.refreshFeed()
                 },
                 initialStoryId = viewingStoryId,
                 onShareStory = { sharedStory ->
@@ -2307,7 +1977,7 @@ private fun MarketplaceFeedItem(
             }
             if (image != null) {
                 AsyncImage(
-                    model = image,
+                    model = com.darkwisp.app.images.displayModel(image, 720),
                     contentDescription = title,
                     modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(RoundedCornerShape(12.dp)),
                     contentScale = ContentScale.Crop
@@ -2395,7 +2065,7 @@ private fun FeedArticleItem(
         Column {
             if (image != null) {
                 coil3.compose.AsyncImage(
-                    model = image,
+                    model = com.darkwisp.app.images.displayModel(image, 720),
                     contentDescription = title,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                     modifier = Modifier
@@ -2467,30 +2137,32 @@ private fun FeedArticleItem(
                 }
             }
             // Action bar
-            com.darkwisp.app.ui.component.ActionBar(
-                onReply = onReply,
-                onReact = onReact,
-                userReactionEmojis = userEmojis,
-                onRepost = onRepost,
-                onQuote = onQuote,
-                onShareAsStory = onShareAsStory,
-                hasUserReposted = hasUserReposted,
-                onZap = onZap,
-                hasUserZapped = hasUserZapped,
-                onAddToList = onAddToList,
-                isInList = isInList,
-                likeCount = likeCount,
-                repostCount = repostCount,
-                replyCount = replyCount,
-                zapSats = zapSats,
-                isZapAnimating = isZapAnimating,
-                isZapInProgress = isZapInProgress,
-                reactionEmojiUrls = eventReactionEmojiUrls,
-                resolvedEmojis = resolvedEmojis,
-                unicodeEmojis = unicodeEmojis,
-                onOpenEmojiLibrary = onOpenEmojiLibrary,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
+            com.darkwisp.app.ui.component.ArticleInteractions(event.id, viewModel.eventRepo, onProfileClick) {
+                com.darkwisp.app.ui.component.ActionBar(
+                    onReply = onReply,
+                    onReact = onReact,
+                    userReactionEmojis = userEmojis,
+                    onRepost = onRepost,
+                    onQuote = onQuote,
+                    onShareAsStory = onShareAsStory,
+                    hasUserReposted = hasUserReposted,
+                    onZap = onZap,
+                    hasUserZapped = hasUserZapped,
+                    onAddToList = onAddToList,
+                    isInList = isInList,
+                    likeCount = likeCount,
+                    repostCount = repostCount,
+                    replyCount = replyCount,
+                    zapSats = zapSats,
+                    isZapAnimating = isZapAnimating,
+                    isZapInProgress = isZapInProgress,
+                    reactionEmojiUrls = eventReactionEmojiUrls,
+                    resolvedEmojis = resolvedEmojis,
+                    unicodeEmojis = unicodeEmojis,
+                    onOpenEmojiLibrary = onOpenEmojiLibrary,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+                )
+            }
         }
     }
 }
@@ -3402,7 +3074,7 @@ private fun TrendingFilterBar(
             TrendingMetric.REACTIONS -> Icon(Icons.Outlined.FavoriteBorder, contentDescription = m.label, modifier = Modifier.size(16.dp))
             TrendingMetric.REPLIES -> Icon(Icons.AutoMirrored.Outlined.Reply, contentDescription = m.label, modifier = Modifier.size(16.dp))
             TrendingMetric.REPOSTS -> Icon(Icons.Outlined.Repeat, contentDescription = m.label, modifier = Modifier.size(16.dp))
-            TrendingMetric.ZAPS -> Icon(painter = androidx.compose.ui.res.painterResource(com.darkwisp.app.R.drawable.ic_bolt), contentDescription = m.label, modifier = Modifier.size(14.dp))
+            TrendingMetric.ZAPS -> Icon(painter = androidx.compose.ui.res.painterResource(com.darkwisp.app.R.drawable.studio01_i043), contentDescription = m.label, modifier = Modifier.size(14.dp))
         }
     }
 
@@ -3637,7 +3309,7 @@ private fun TrendingUsersContent(
         }
 
         item {
-            Spacer(Modifier.height(80.dp).navigationBarsPadding())
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -4110,11 +3782,11 @@ fun BroadcastStatusBar(
     }
 }
 
-private enum class PostillaFeedGlyph {
-    PERSON,
-    FOLLOWING,
-    CONVERSATIONS,
-    GRID
+private enum class PostillaFeedGlyph(val drawable: Int) {
+    PERSON(R.drawable.studio01_i014),
+    FOLLOWING(R.drawable.studio01_i015),
+    CONVERSATIONS(R.drawable.studio01_i102),
+    GRID(R.drawable.studio01_i103)
 }
 
 @Composable
@@ -4125,135 +3797,21 @@ private fun PostillaFeedModeTab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val tint = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
     PostillaNavigationTab(
         label = label,
         selected = selected,
         modifier = modifier,
+        showLabel = false,
+        circleIndicator = true,
+        sharedIndicator = true,
         onClick = onClick
     ) {
-        Canvas(Modifier.size(22.dp)) {
-            val u = size.minDimension / 28f
-            val stroke = Stroke(
-                width = 1.9f * u,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round
-            )
-
-            when (glyph) {
-                PostillaFeedGlyph.PERSON -> {
-                    drawCircle(
-                        color = tint,
-                        radius = 3.4f * u,
-                        center = Offset(9f * u, 8f * u),
-                        style = stroke
-                    )
-                    val shoulders = Path().apply {
-                        moveTo(2.5f * u, 23f * u)
-                        cubicTo(2.5f * u, 17.6f * u, 5.4f * u, 15f * u, 9f * u, 15f * u)
-                        cubicTo(12.8f * u, 15f * u, 15.8f * u, 17.7f * u, 15.8f * u, 23f * u)
-                    }
-                    drawPath(shoulders, tint, style = stroke)
-
-                    val sparkle = Path().apply {
-                        moveTo(22f * u, 1.5f * u)
-                        lineTo(23.5f * u, 5f * u)
-                        lineTo(27f * u, 6.5f * u)
-                        lineTo(23.5f * u, 8f * u)
-                        lineTo(22f * u, 11.5f * u)
-                        lineTo(20.5f * u, 8f * u)
-                        lineTo(17f * u, 6.5f * u)
-                        lineTo(20.5f * u, 5f * u)
-                        close()
-                    }
-                    drawPath(sparkle, tint)
-                }
-
-                PostillaFeedGlyph.FOLLOWING -> {
-                    drawCircle(tint, 3f * u, Offset(7.2f * u, 6.7f * u), style = stroke)
-                    drawCircle(tint, 3f * u, Offset(20.2f * u, 6.7f * u), style = stroke)
-
-                    val leftPerson = Path().apply {
-                        moveTo(1.2f * u, 22f * u)
-                        cubicTo(1.2f * u, 17.1f * u, 3.8f * u, 14.7f * u, 7.2f * u, 14.7f * u)
-                        cubicTo(10.6f * u, 14.7f * u, 12.4f * u, 17f * u, 12.4f * u, 21.4f * u)
-                    }
-                    val rightPerson = Path().apply {
-                        moveTo(15.2f * u, 21.4f * u)
-                        cubicTo(15.2f * u, 17f * u, 17f * u, 14.7f * u, 20.2f * u, 14.7f * u)
-                        cubicTo(23.5f * u, 14.7f * u, 26f * u, 17.2f * u, 26f * u, 22f * u)
-                    }
-                    drawPath(leftPerson, tint, style = stroke)
-                    drawPath(rightPerson, tint, style = stroke)
-
-                    val connection = Path().apply {
-                        moveTo(9.2f * u, 18f * u)
-                        cubicTo(11.4f * u, 21f * u, 15f * u, 21f * u, 17.7f * u, 18f * u)
-                    }
-                    drawPath(connection, tint, style = stroke)
-                }
-
-                PostillaFeedGlyph.CONVERSATIONS -> {
-                    drawRoundRect(
-                        color = tint.copy(alpha = 0.8f),
-                        topLeft = Offset(1.8f * u, 2f * u),
-                        size = Size(16f * u, 11.5f * u),
-                        cornerRadius = CornerRadius(4f * u),
-                        style = stroke
-                    )
-                    val rearTail = Path().apply {
-                        moveTo(5f * u, 13.4f * u)
-                        lineTo(3.2f * u, 17f * u)
-                        lineTo(9f * u, 13.4f * u)
-                    }
-                    drawPath(rearTail, tint.copy(alpha = 0.8f), style = stroke)
-
-                    drawRoundRect(
-                        color = tint,
-                        topLeft = Offset(9.5f * u, 10f * u),
-                        size = Size(16.5f * u, 12.5f * u),
-                        cornerRadius = CornerRadius(4.5f * u),
-                        style = stroke
-                    )
-                    val frontTail = Path().apply {
-                        moveTo(20f * u, 22.1f * u)
-                        lineTo(22.6f * u, 26f * u)
-                        lineTo(22.2f * u, 22f * u)
-                    }
-                    drawPath(frontTail, tint, style = stroke)
-
-                    listOf(5.4f, 9.6f, 13.8f).forEach { x ->
-                        drawCircle(tint, 0.9f * u, Offset(x * u, 7.8f * u))
-                    }
-                    listOf(14f, 18f, 22f).forEach { x ->
-                        drawCircle(tint, 0.95f * u, Offset(x * u, 16.1f * u))
-                    }
-                }
-
-                PostillaFeedGlyph.GRID -> {
-                    val positions = listOf(
-                        Offset(2.1f * u, 2.1f * u),
-                        Offset(14.4f * u, 2.1f * u),
-                        Offset(2.1f * u, 14.4f * u),
-                        Offset(14.4f * u, 14.4f * u)
-                    )
-                    positions.forEach { topLeft ->
-                        drawRoundRect(
-                            color = tint,
-                            topLeft = topLeft,
-                            size = Size(9.4f * u, 9.4f * u),
-                            cornerRadius = CornerRadius(2.4f * u),
-                            style = stroke
-                        )
-                    }
-                }
-            }
-        }
+        Icon(
+            painter = androidx.compose.ui.res.painterResource(glyph.drawable),
+            contentDescription = null,
+            modifier = Modifier.size(24.dp),
+            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -4269,6 +3827,10 @@ private fun FeedContentFilterIconTab(
         FeedContentFilter.TEXT_ONLY -> Icons.AutoMirrored.Outlined.Article to stringResource(R.string.tab_text)
         FeedContentFilter.ARTICLES_ONLY -> Icons.Outlined.MenuBook to stringResource(R.string.tab_articles)
         FeedContentFilter.GALLERY_ONLY -> Icons.Outlined.Photo to stringResource(R.string.tab_gallery)
+        FeedContentFilter.PHOTOS_ONLY -> Icons.Outlined.Photo to stringResource(R.string.profile_gallery_photos)
+        FeedContentFilter.VIDEOS_ONLY -> Icons.Outlined.LiveTv to stringResource(R.string.media_category_videos)
+        FeedContentFilter.AUDIO_ONLY -> Icons.Outlined.WifiTethering to stringResource(R.string.media_category_audio)
+        FeedContentFilter.LINKS_ONLY -> Icons.Outlined.Tag to stringResource(R.string.forma_filter_links)
         FeedContentFilter.POLLS_ONLY -> Icons.Outlined.HowToVote to stringResource(R.string.tab_polls)
         FeedContentFilter.MARKETPLACE_ONLY -> Icons.Outlined.Storefront to stringResource(R.string.tab_marketplace)
         FeedContentFilter.STORIES_ONLY -> Icons.Outlined.AutoStories to stringResource(R.string.tab_stories)
@@ -4285,7 +3847,7 @@ private fun FeedContentFilterIconTab(
         Icon(
             imageVector = icon,
             contentDescription = description,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(24.dp),
             tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (selected) {

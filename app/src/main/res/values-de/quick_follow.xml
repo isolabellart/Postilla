@@ -1,0 +1,6 @@
+<resources>
+    <string name="quick_follow_hint">Halte ein Profilbild gedrückt und bestätige, um dem Profil zu folgen.</string>
+    <string name="quick_follow_empty">Derzeit keine Vorschläge. Du kannst fortfahren.</string>
+    <string name="quick_follow_public">Wenn du diesem Profil folgst, wird deine öffentliche Liste auf Nostr aktualisiert.</string>
+    <string name="quick_follow_unconfirmed">Nicht bestätigt. Prüfe deine Liste vor einem neuen Versuch.</string>
+</resources>

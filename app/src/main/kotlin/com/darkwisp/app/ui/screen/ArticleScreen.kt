@@ -33,7 +33,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -43,7 +43,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -115,6 +115,7 @@ import com.darkwisp.app.viewmodel.thread.ThreadItem
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ArticleScreen(
+    onShareAsStory: (NostrEvent) -> Unit,
     viewModel: ArticleViewModel,
     eventRepo: EventRepository,
     onBack: () -> Unit,
@@ -323,14 +324,14 @@ fun ArticleScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(padding),
-                        contentPadding = PaddingValues(bottom = 112.dp)
+                        contentPadding = PaddingValues(bottom = 16.dp)
                     ) {
                     // Header
                     item(key = "header") {
                         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                             if (coverImage != null) {
                                 AsyncImage(
-                                    model = coverImage,
+                                    model = com.darkwisp.app.images.displayModel(coverImage),
                                     contentDescription = title,
                                     contentScale = ContentScale.FillWidth,
                                     modifier = Modifier
@@ -477,7 +478,7 @@ fun ArticleScreen(
                                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                                     curation.image?.let { image ->
                                         AsyncImage(
-                                            model = image,
+                                            model = com.darkwisp.app.images.displayModel(image),
                                             contentDescription = curation.title,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(12.dp))
@@ -540,7 +541,7 @@ fun ArticleScreen(
                                 ) {
                                     emojiPack.emojis.forEach { emoji ->
                                         AsyncImage(
-                                            model = emoji.url,
+                                            model = com.darkwisp.app.images.displayModel(emoji.url),
                                             contentDescription = emoji.shortcode,
                                             modifier = Modifier.size(40.dp)
                                         )
@@ -596,8 +597,8 @@ fun ArticleScreen(
                     items(blocks.size, key = { "block-$it" }) { index ->
                         val block = blocks[index]
                         when (block) {
-                            is MdBlock.Heading -> ArticleHeading(block, emojiMap)
-                            is MdBlock.Paragraph -> ArticleParagraph(block, emojiMap)
+                            is MdBlock.Heading -> ArticleHeading(block, emojiMap, onHashtagClick)
+                            is MdBlock.Paragraph -> ArticleParagraph(block, emojiMap, onHashtagClick)
                             is MdBlock.Image -> ArticleImage(block)
                             is MdBlock.Video -> BlossomMediaAvailabilityGate(
                                 meta = block.meta,
@@ -610,17 +611,17 @@ fun ArticleScreen(
                                 )
                             }
                             is MdBlock.CodeBlock -> ArticleCodeBlock(block)
-                            is MdBlock.BlockQuote -> ArticleBlockQuote(block, emojiMap)
+                            is MdBlock.BlockQuote -> ArticleBlockQuote(block, emojiMap, onHashtagClick)
                             is MdBlock.NostrEmbed -> ArticleNostrEmbed(
                                 block = block,
                                 eventRepo = eventRepo,
                                 noteActions = noteActions,
                                 onProfileClick = onProfileClick
                             )
-                            is MdBlock.ListItem -> ArticleMarkdownListItem(ArticleMarkdownBlock.ListItem(block.ordered, block.number, block.text))
-                            is MdBlock.TaskItem -> ArticleMarkdownTaskItem(ArticleMarkdownBlock.TaskItem(block.checked, block.text))
-                            is MdBlock.Table -> ArticleMarkdownTable(ArticleMarkdownBlock.Table(block.headers, block.rows))
-                            is MdBlock.Footnote -> ArticleMarkdownPreview(markdown = "[^" + block.id + "]: " + block.text, modifier = Modifier.padding(horizontal = 16.dp))
+                            is MdBlock.ListItem -> ArticleMarkdownListItem(ArticleMarkdownBlock.ListItem(block.ordered, block.number, block.text), onHashtagClick)
+                            is MdBlock.TaskItem -> ArticleMarkdownTaskItem(ArticleMarkdownBlock.TaskItem(block.checked, block.text), onHashtagClick)
+                            is MdBlock.Table -> ArticleMarkdownTable(ArticleMarkdownBlock.Table(block.headers, block.rows), onHashtagClick)
+                            is MdBlock.Footnote -> ArticleMarkdownPreview(markdown = "[^" + block.id + "]: " + block.text, modifier = Modifier.padding(horizontal = 16.dp), onHashtagClick = onHashtagClick)
                             is MdBlock.Math -> ArticleMarkdownPreview(markdown = "\$\$\n" + block.text + "\n\$\$", modifier = Modifier.padding(horizontal = 16.dp))
                             is MdBlock.HorizontalRule -> HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
@@ -635,7 +636,7 @@ fun ArticleScreen(
                             val articleEvent = article!!
                             val likeCount = remember(reactionVersion, articleEvent.id) { eventRepo.getReactionCount(articleEvent.id) }
                             // Use comment list size for consistency with the comments section below
-                            val replyCount = comments.size
+                            val replyCount = maxOf(comments.size, eventRepo.getReplyCount(articleEvent.id))
                             val zapSats = remember(zapVersion, articleEvent.id) { eventRepo.getZapSats(articleEvent.id) }
                             val userEmojis = remember(reactionVersion, articleEvent.id, userPubkey) {
                                 userPubkey?.let { eventRepo.getUserReactionEmojis(articleEvent.id, it) } ?: emptySet()
@@ -646,29 +647,34 @@ fun ArticleScreen(
                             val eventReactionEmojiUrls = remember(reactionVersion, articleEvent.id) { eventRepo.getReactionEmojiUrls(articleEvent.id) }
 
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                            ActionBar(
-                                onReply = { onReply(articleEvent) },
-                                onReact = { emoji -> onReact(articleEvent, emoji) },
-                                userReactionEmojis = userEmojis,
-                                onRepost = { onRepost(articleEvent) },
-                                onQuote = { onQuote(articleEvent) },
-                                hasUserReposted = hasUserReposted,
-                                onZap = { onZap(articleEvent) },
-                                hasUserZapped = hasUserZapped,
-                                onAddToList = { onAddToList(articleEvent.id) },
-                                isInList = articleEvent.id in listedIds,
-                                likeCount = likeCount,
-                                repostCount = repostCount,
-                                replyCount = replyCount,
-                                zapSats = zapSats,
-                                isZapAnimating = articleEvent.id in zapAnimatingIds,
-                                isZapInProgress = articleEvent.id in zapInProgressIds,
-                                reactionEmojiUrls = eventReactionEmojiUrls,
-                                resolvedEmojis = resolvedEmojis,
-                                unicodeEmojis = unicodeEmojis,
-                                onOpenEmojiLibrary = onOpenEmojiLibrary,
-                                modifier = Modifier.padding(horizontal = 8.dp)
-                            )
+                            com.darkwisp.app.ui.component.ArticleInteractions(articleEvent.id, eventRepo, onProfileClick) {
+                                ActionBar(
+                                    onReply = { onReply(articleEvent) },
+                                    onReact = { emoji -> onReact(articleEvent, emoji) },
+                                    userReactionEmojis = userEmojis,
+                                    onRepost = { onRepost(articleEvent) },
+                                    onQuote = { onQuote(articleEvent) },
+                                    onShareAsStory = if (eventRepo.canOfferStory(articleEvent)) {
+                                        { onShareAsStory(articleEvent) }
+                                    } else null,
+                                    hasUserReposted = hasUserReposted,
+                                    onZap = { onZap(articleEvent) },
+                                    hasUserZapped = hasUserZapped,
+                                    onAddToList = { onAddToList(articleEvent.id) },
+                                    isInList = articleEvent.id in listedIds,
+                                    likeCount = likeCount,
+                                    repostCount = repostCount,
+                                    replyCount = replyCount,
+                                    zapSats = zapSats,
+                                    isZapAnimating = articleEvent.id in zapAnimatingIds,
+                                    isZapInProgress = articleEvent.id in zapInProgressIds,
+                                    reactionEmojiUrls = eventReactionEmojiUrls,
+                                    resolvedEmojis = resolvedEmojis,
+                                    unicodeEmojis = unicodeEmojis,
+                                    onOpenEmojiLibrary = onOpenEmojiLibrary,
+                                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                                )
+                            }
                         }
                     }
 
@@ -745,6 +751,7 @@ fun ArticleScreen(
                                 userReactionEmojis = commentUserEmojis,
                                 onRepost = { onRepost(event) },
                                 onQuote = { onQuote(event) },
+                                onShareAsStory = { onShareAsStory(event) },
                                 hasUserReposted = commentHasUserReposted,
                                 repostCount = commentRepostCount,
                                 onZap = { onZap(event) },
@@ -788,7 +795,7 @@ fun ArticleScreen(
 // -- Block renderer composables --
 
 @Composable
-private fun ArticleHeading(block: MdBlock.Heading, emojiMap: Map<String, String>) {
+private fun ArticleHeading(block: MdBlock.Heading, emojiMap: Map<String, String>, onHashtagClick: ((String) -> Unit)? = null) {
     val style = when (block.level) {
         1 -> MaterialTheme.typography.headlineLarge.copy(fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
         2 -> MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
@@ -797,7 +804,7 @@ private fun ArticleHeading(block: MdBlock.Heading, emojiMap: Map<String, String>
         5 -> MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
         else -> MaterialTheme.typography.titleSmall.copy(fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
     }
-    val formatted = formatInlineWithEmoji(block.text, emojiMap)
+    val formatted = formatInlineWithEmoji(block.text, emojiMap, onHashtagClick)
     Text(
         text = formatted.text,
         style = style,
@@ -808,8 +815,8 @@ private fun ArticleHeading(block: MdBlock.Heading, emojiMap: Map<String, String>
 }
 
 @Composable
-private fun ArticleParagraph(block: MdBlock.Paragraph, emojiMap: Map<String, String>) {
-    val formatted = formatInlineWithEmoji(block.text, emojiMap)
+private fun ArticleParagraph(block: MdBlock.Paragraph, emojiMap: Map<String, String>, onHashtagClick: ((String) -> Unit)? = null) {
+    val formatted = formatInlineWithEmoji(block.text, emojiMap, onHashtagClick)
     Text(
         text = formatted.text,
         style = MaterialTheme.typography.bodyLarge,
@@ -823,7 +830,7 @@ private fun ArticleParagraph(block: MdBlock.Paragraph, emojiMap: Map<String, Str
 private fun ArticleImage(block: MdBlock.Image) {
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
         AsyncImage(
-            model = block.url,
+            model = com.darkwisp.app.images.displayModel(block.url),
             contentDescription = block.alt,
             contentScale = ContentScale.FillWidth,
             modifier = Modifier
@@ -862,26 +869,15 @@ private fun ArticleCodeBlock(block: MdBlock.CodeBlock) {
 }
 
 @Composable
-private fun ArticleBlockQuote(block: MdBlock.BlockQuote, emojiMap: Map<String, String>) {
-    val formatted = formatInlineWithEmoji(block.text, emojiMap)
-    Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-        Box(
-            modifier = Modifier
-                .width(3.dp)
-                .height(24.dp)
-                .background(
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                    RoundedCornerShape(2.dp)
-                )
-        )
-        Text(
-            text = formatted.text,
-            style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 12.dp),
-            inlineContent = formatted.inlineContent
-        )
-    }
+private fun ArticleBlockQuote(block: MdBlock.BlockQuote, emojiMap: Map<String, String>, onHashtagClick: ((String) -> Unit)? = null) {
+    ArticleMarkdownQuote(block.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), onHashtagClick = onHashtagClick,
+        paragraph = { text ->
+            val formatted = formatInlineWithEmoji(text, emojiMap, onHashtagClick)
+            Text(text = formatted.text,
+                style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                inlineContent = formatted.inlineContent)
+        })
 }
 
 @Composable
@@ -919,7 +915,8 @@ private fun formatInline(
 @Composable
 private fun formatInlineWithEmoji(
     text: String,
-    emojiMap: Map<String, String> = emptyMap()
+    emojiMap: Map<String, String> = emptyMap(),
+    onHashtagClick: ((String) -> Unit)? = null
 ): FormattedInline {
     val linkColor = MaterialTheme.colorScheme.primary
     val codeBackground = MaterialTheme.colorScheme.surfaceVariant
@@ -932,7 +929,7 @@ private fun formatInlineWithEmoji(
     }
 
     val usedEmojis = segments.filterIsInstance<InlineSegment.EmojiSegment>().distinctBy { it.shortcode }
-    val (annotated, inlineContent) = remember(text, linkColor, codeBackground, fontSize, emojiMap) {
+    val (annotated, inlineContent) = remember(text, linkColor, codeBackground, fontSize, emojiMap, onHashtagClick) {
         val contentMap = mutableMapOf<String, InlineTextContent>()
         usedEmojis.forEach { emoji ->
             contentMap[emoji.shortcode] = InlineTextContent(
@@ -943,7 +940,7 @@ private fun formatInlineWithEmoji(
                 )
             ) {
                 AsyncImage(
-                    model = emoji.url,
+                    model = com.darkwisp.app.images.displayModel(emoji.url),
                     contentDescription = emoji.shortcode,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -959,6 +956,7 @@ private fun formatInlineWithEmoji(
                         var i = 0
                         while (i < segmentText.length) {
                             val inlineMath = findInlineMathAt(segmentText, i)
+                            val hashtagToken = if (segmentText[i] == '#' || segmentText[i].lowercaseChar() == 'h' || segmentText[i].lowercaseChar() == 'w') articleHashtagTokens.matchAt(segmentText, i) else null
                             when {
                                 segmentText.startsWith("![", i) -> {
                                     val closeBracket = segmentText.indexOf(']', i + 2)
@@ -998,7 +996,7 @@ private fun formatInlineWithEmoji(
                                     val end = segmentText.indexOf(delim, i + 3)
                                     if (end > i) {
                                         withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)) {
-                                            append(segmentText.substring(i + 3, end))
+                                            appendArticleHashtags(segmentText.substring(i + 3, end), linkColor, onHashtagClick)
                                         }
                                         i = end + 3
                                     } else {
@@ -1011,7 +1009,7 @@ private fun formatInlineWithEmoji(
                                     val end = segmentText.indexOf(delim, i + 2)
                                     if (end > i) {
                                         withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                                            append(segmentText.substring(i + 2, end))
+                                            appendArticleHashtags(segmentText.substring(i + 2, end), linkColor, onHashtagClick)
                                         }
                                         i = end + 2
                                     } else {
@@ -1024,7 +1022,7 @@ private fun formatInlineWithEmoji(
                                     val end = segmentText.indexOf(delim, i + 1)
                                     if (end > i && end > i + 1) {
                                         withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-                                            append(segmentText.substring(i + 1, end))
+                                            appendArticleHashtags(segmentText.substring(i + 1, end), linkColor, onHashtagClick)
                                         }
                                         i = end + 1
                                     } else {
@@ -1075,6 +1073,10 @@ private fun formatInlineWithEmoji(
                                         append(segmentText[i])
                                         i++
                                     }
+                                }
+                                hashtagToken != null -> {
+                                    appendArticleHashtags(hashtagToken.value, linkColor, onHashtagClick)
+                                    i = hashtagToken.range.last + 1
                                 }
                                 else -> {
                                     append(segmentText[i])

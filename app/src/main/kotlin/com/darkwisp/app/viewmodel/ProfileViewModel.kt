@@ -23,6 +23,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import com.darkwisp.app.nostr.catalogUrl
+import com.darkwisp.app.nostr.supportsCatalog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
@@ -32,6 +38,16 @@ class ProfileViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _name = MutableStateFlow("")
     val name: StateFlow<String> = _name
+
+    private val _catalog = MutableStateFlow("")
+    val catalog: StateFlow<String> = _catalog
+    private var catalogEdited = false
+    private var editingAccount: String? = null
+    private var repository: EventRepository? = null
+    fun updateCatalog(url: String) {
+        catalogEdited = true
+        _catalog.value = url
+    }
 
     private val _about = MutableStateFlow("")
     val about: StateFlow<String> = _about
@@ -103,8 +119,14 @@ class ProfileViewModel(app: Application) : AndroidViewModel(app) {
     fun loadCurrentProfile(eventRepo: EventRepository, relayPool: RelayPool? = null) {
         val pubkeyHex = keyRepo.getPubkeyHex() ?: return
 
+        refreshJob?.cancel()
+        editingAccount = pubkeyHex
+        repository = eventRepo
+        catalogEdited = false
+        _error.value = null
         // Load from cache immediately
         val profile = eventRepo.getProfileData(pubkeyHex)
+        _catalog.value = (profile?.bancarella ?: profile?.website).orEmpty()
         if (profile != null) {
             _name.value = profile.displayName?.ifBlank { null } ?: profile.name ?: ""
             _about.value = profile.about ?: ""
@@ -113,6 +135,14 @@ class ProfileViewModel(app: Application) : AndroidViewModel(app) {
             _banner.value = profile.banner ?: ""
             _lud16.value = profile.lud16 ?: ""
             _clinkOffer.value = profile.clinkOffer ?: ""
+        } else {
+            _name.value = ""
+            _about.value = ""
+            _picture.value = ""
+            _nip05.value = ""
+            _banner.value = ""
+            _lud16.value = ""
+            _clinkOffer.value = ""
         }
 
         // Request fresh profile from relays
@@ -122,14 +152,15 @@ class ProfileViewModel(app: Application) : AndroidViewModel(app) {
         val filter = Filter(kinds = listOf(0), authors = listOf(pubkeyHex), limit = 1)
         relayPool.sendToAll(ClientMessage.req(subId, filter))
 
-        refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             relayPool.relayEvents.collect { (event, _, subscriptionId) ->
                 if (subscriptionId != subId) return@collect
                 if (event.kind == 0 && event.pubkey == pubkeyHex) {
                     eventRepo.addEvent(event)
                     val updated = eventRepo.getProfileData(pubkeyHex) ?: return@collect
+                    if (_publishing.value || editingAccount != pubkeyHex) return@collect
                     _name.value = updated.displayName?.ifBlank { null } ?: updated.name ?: ""
+                    if (!catalogEdited) _catalog.value = (updated.bancarella ?: updated.website).orEmpty()
                     _about.value = updated.about ?: ""
                     _picture.value = updated.picture ?: ""
                     _nip05.value = updated.nip05 ?: ""
@@ -141,17 +172,45 @@ class ProfileViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun publishProfile(relayPool: RelayPool, signer: NostrSigner? = null): Boolean {
-        val s = signer ?: keyRepo.getKeypair()?.let { LocalSigner(it.privkey, it.pubkey) }
-        if (s == null) {
-            _error.value = "Not logged in"
-            return false
-        }
-
+    suspend fun publishProfile(relayPool: RelayPool, signer: NostrSigner? = null): Boolean {
+        val link = catalogUrl(_catalog.value)
+        if (_publishing.value || (_catalog.value.isNotBlank() && link == null)) return false
+        val repo = repository ?: return false
+        val owner = editingAccount ?: return false
+        val failure = getApplication<Application>().getString(com.darkwisp.app.R.string.profile_save_error)
+        _publishing.value = true
+        _error.value = null
+        var sent = false
         return try {
-            _publishing.value = true
+            val s = signer ?: keyRepo.getKeypair()?.let { LocalSigner(it.privkey, it.pubkey) } ?: return false
+            if (s.pubkeyHex != owner || keyRepo.getPubkeyHex() != owner) return false
+            val previous = repo.getProfileData(owner)
+            val changed = catalogEdited
+            val store = changed && link != null && (link == previous?.bancarella || supportsCatalog(link))
+            val original = withContext(Dispatchers.IO) {
+                repo.getCachedEventsByAuthorAndKinds(owner, setOf(0), 4)
+                    .firstOrNull { it.created_at == previous?.updatedAt }
+                    ?.let { Json.parseToJsonElement(it.content) as? JsonObject }
+            }
+            // Never overwrite unknown kind-0 extensions with a partial profile.
+            if (previous != null && original == null) return false
+            if (editingAccount != owner || link != catalogUrl(_catalog.value) ||
+                repo.getProfileData(owner)?.updatedAt != previous?.updatedAt) return false
             val content = buildJsonObject {
-                if (_name.value.isNotBlank()) {
+                val rename = _name.value != (previous?.displayName?.ifBlank { null } ?: previous?.name.orEmpty())
+                val offerChanged = _clinkOffer.value != previous?.clinkOffer.orEmpty()
+                original?.forEach { (key, value) ->
+                    val managed = when (key) {
+                        "display_name", "name" -> rename
+                        "clink_offer", "noffer", "offer" -> offerChanged
+                        "about", "picture", "nip05", "banner", "lud16" -> true
+                        "bancarella", "website" -> changed
+                        else -> false
+                    }
+                    if (!managed) put(key, value)
+                }
+                if (changed && link != null) put(if (store) "bancarella" else "website", JsonPrimitive(link))
+                if (rename && _name.value.isNotBlank()) {
                     put("display_name", JsonPrimitive(_name.value))
                     put("name", JsonPrimitive(_name.value))
                 }
@@ -160,23 +219,31 @@ class ProfileViewModel(app: Application) : AndroidViewModel(app) {
                 if (_nip05.value.isNotBlank()) put("nip05", JsonPrimitive(_nip05.value))
                 if (_banner.value.isNotBlank()) put("banner", JsonPrimitive(_banner.value))
                 if (_lud16.value.isNotBlank()) put("lud16", JsonPrimitive(_lud16.value))
-                if (_clinkOffer.value.isNotBlank()) {
+                if (offerChanged && _clinkOffer.value.isNotBlank()) {
                     put("clink_offer", JsonPrimitive(Noffer.stripNostrPrefix(_clinkOffer.value)))
                 }
             }.toString()
 
-            viewModelScope.launch {
-                val event = s.signEvent(kind = 0, content = content)
-                val msg = ClientMessage.event(event)
-                relayPool.sendToWriteRelays(msg)
-                _error.value = null
-                _publishing.value = false
-            }
+            check(editingAccount == owner && keyRepo.getPubkeyHex() == owner)
+            val created = com.darkwisp.app.nostr.Nip01EventOrder.nextCreatedAt(
+                System.currentTimeMillis() / 1000, previous?.updatedAt)
+            val event = s.signEvent(kind = 0, content = content, createdAt = created)
+            check(event.pubkey == owner && event.kind == 0 && event.created_at == created && event.content == content &&
+                editingAccount == owner && keyRepo.getPubkeyHex() == owner)
+            check(withContext(Dispatchers.Default) { event.verifySignature() })
+            check(editingAccount == owner && keyRepo.getPubkeyHex() == owner)
+            check(repo.getProfileData(owner)?.updatedAt == previous?.updatedAt)
+            relayPool.sendToWriteRelays(ClientMessage.event(event))
+            repo.addEvent(event)
+            sent = true
             true
-        } catch (e: Exception) {
-            _error.value = "Failed to publish: ${e.message}"
-            _publishing.value = false
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
             false
+        } finally {
+            if (!sent && editingAccount == owner) _error.value = failure
+            _publishing.value = false
         }
     }
 }

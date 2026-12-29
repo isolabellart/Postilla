@@ -1,0 +1,9 @@
+<resources>
+    <string name="profile_web_label">网站或店铺</string>
+    <string name="profile_web_help">请输入你的网站或 Bancarella 地址。留空即可使用你的 Nostr 店铺。</string>
+    <string name="profile_website">网站</string>
+    <string name="profile_no_articles">暂无已发布的文章</string>
+    <string name="rail_unseen">未查看的动态</string>
+    <string name="rail_seen">已查看的动态</string>
+    <string name="profile_save_error">无法保存个人资料。请重新加载后再试。</string>
+</resources>

@@ -21,14 +21,14 @@ import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -163,9 +163,12 @@ fun HashtagFeedScreen(
             }
         } else {
             val listState = remember(hashtag) { LazyListState() }
-            LaunchedEffect(isLoading) {
-                if (!isLoading) {
-                    listState.scrollToItem(0)
+            LaunchedEffect(listState, notes.size) {
+                if (notes.isNotEmpty()) {
+                    androidx.compose.runtime.snapshotFlow {
+                        val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        listState.isScrollInProgress && last >= 0 && last >= notes.size - 6
+                    }.collect { nearEnd -> if (nearEnd) viewModel.loadMore() }
                 }
             }
             LazyColumn(
@@ -175,6 +178,28 @@ fun HashtagFeedScreen(
                     .padding(innerPadding)
             ) {
                 items(items = notes, key = { it.id }) { event ->
+                    if (event.kind == 30023) {
+                        ProfileArticleCard(event, eventRepo.getProfileData(event.pubkey), eventRepo,
+                            noteActions.onArticleClick, noteActions.onProfileClick)
+                        com.darkwisp.app.ui.component.ArticleInteractions(event.id, eventRepo, noteActions.onProfileClick) {
+                            com.darkwisp.app.ui.component.ActionBar(
+                                onReply = { noteActions.onReply(event) },
+                                onReact = { noteActions.onReact(event, it) },
+                                onRepost = { noteActions.onRepost(event) },
+                                onQuote = { noteActions.onQuote(event) },
+                                onZap = { noteActions.onZap(event) },
+                                zapEnabled = event.pubkey != userPubkey,
+                                onAddToList = { noteActions.onAddToList(event.id) },
+                                likeCount = reactionVersion.let { eventRepo.getReactionCount(event.id) },
+                                repostCount = repostVersion.let { eventRepo.getRepostCount(event.id) },
+                                replyCount = replyCountVersion.let { eventRepo.getReplyCount(event.id) },
+                                zapSats = zapVersion.let { eventRepo.getZapSats(event.id) },
+                                isZapInProgress = event.id in zapInProgressIds,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        return@items
+                    }
                     HashtagFeedItem(
                         event = event,
                         eventRepo = eventRepo,

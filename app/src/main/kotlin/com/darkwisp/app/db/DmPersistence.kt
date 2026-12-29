@@ -6,12 +6,6 @@ import com.darkwisp.app.nostr.DmReaction
 import com.darkwisp.app.nostr.DmZap
 import com.darkwisp.app.nostr.EncryptedMedia
 import io.objectbox.Box
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
@@ -22,17 +16,45 @@ import kotlinx.serialization.json.Json
  * Persists decrypted NIP-17 DMs so we don't re-decrypt every gift wrap on each cold start.
  * Critical for remote signer (Amber) mode where each unwrap requires two IPC round-trips.
  */
-class DmPersistence {
+class DmPersistence(context: android.content.Context) {
+    private val pending = PendingWrapStore(root = { context.noBackupFilesDir })
+
+    internal fun rememberWrap(owner: String, event: com.darkwisp.app.nostr.NostrEvent) {
+        disk.execute {
+            try {
+                if (!pending.enqueue(owner, event)) Log.w("DmPersistence", "Deferred envelope not persisted")
+            } catch (_: Exception) {
+                Log.w("DmPersistence", "Deferred storage unavailable")
+            }
+        }
+    }
+
+    internal fun forgetWrap(owner: String, id: String) {
+        disk.execute { runCatching { pending.complete(owner, id) } }
+    }
+
+    internal suspend fun restoredWraps(owner: String, skip: Set<String>): List<com.darkwisp.app.nostr.NostrEvent> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            disk.submit<List<com.darkwisp.app.nostr.NostrEvent>> {
+                try { pending.restore(owner, skip) } catch (_: Exception) { emptyList() }
+            }.get()
+        }
+
     private val box: Box<DmMessageEntity> = WispObjectBox.store.boxFor(DmMessageEntity::class.java)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val writeChannel = Channel<Pair<String, DmMessage>>(Channel.BUFFERED)
+    // One FIFO for reads, upserts, migrations and deletion across account changes.
+    private companion object {
+        val disk = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "postilla-dm-store").apply { isDaemon = true }
+        }
+    }
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     @Serializable
     private data class ReactionDto(val authorPubkey: String, val emoji: String, val timestamp: Long, val emojiUrl: String? = null)
 
     @Serializable
-    private data class ZapDto(val zapperPubkey: String, val sats: Long, val timestamp: Long)
+    private data class ZapDto(val zapperPubkey: String, val sats: Long, val timestamp: Long, val receiptKey: String? = null)
 
     @Serializable
     private data class FileMetadataDto(
@@ -49,54 +71,56 @@ class DmPersistence {
         val blurhash: String?
     )
 
-    init {
-        // Batched write-behind: collect over a short window then bulk-put
-        scope.launch {
-            val batch = mutableListOf<DmMessageEntity>()
-            for (item in writeChannel) {
-                batch.add(toEntity(item.first, item.second))
-                while (true) {
-                    val next = writeChannel.tryReceive().getOrNull() ?: break
-                    batch.add(toEntity(next.first, next.second))
-                }
-                if (batch.size < 50) {
-                    delay(200)
-                    while (true) {
-                        val next = writeChannel.tryReceive().getOrNull() ?: break
-                        batch.add(toEntity(next.first, next.second))
-                    }
-                }
-                try {
-                    // Resolve existing dbIds so puts are upserts (preserve identity per ownerPlusGiftWrap)
-                    val resolved = batch.map { entity ->
-                        val existingId = box.query(DmMessageEntity_.ownerPlusGiftWrap.equal(entity.ownerPlusGiftWrap))
-                            .build().use { it.findFirst()?.dbId ?: 0L }
-                        entity.copy(dbId = existingId)
-                    }
-                    box.put(resolved)
-                } catch (e: Exception) {
-                    Log.w("DmPersistence", "Batch write failed: ${e.message}")
-                }
-                batch.clear()
+    fun queueMessage(ownerPubkey: String, msg: DmMessage) {
+        if (ownerPubkey.isBlank() || msg.giftWrapId.isBlank()) return
+        disk.execute {
+            try {
+                val entity = DmVault.seal(toEntity(ownerPubkey, msg))
+                val existing = box.query(DmMessageEntity_.ownerPlusGiftWrap.equal(entity.ownerPlusGiftWrap))
+                    .build().use { it.findFirst() }
+                // Do not overwrite history if a device key is unavailable or changed.
+                if (existing != null && DmVault.isSealed(existing)) DmVault.open(existing)
+                box.put(entity.copy(dbId = existing?.dbId ?: 0L))
+                // Only retire a DM envelope once the encrypted upsert succeeded.
+                if (msg.protocol == com.darkwisp.app.nostr.DmProtocol.NIP17)
+                    pending.complete(ownerPubkey, msg.giftWrapId)
+            } catch (_: Exception) {
+                Log.w("DmPersistence", "Encrypted write failed")
             }
         }
     }
 
-    /** Queue an upsert. Safe to call repeatedly — coalesced under a 200ms window. */
-    fun queueMessage(ownerPubkey: String, msg: DmMessage) {
-        if (ownerPubkey.isBlank() || msg.giftWrapId.isBlank()) return
-        writeChannel.trySend(ownerPubkey to msg)
-    }
-
-    /** Load every persisted DM for an account. Caller groups by conversation. */
+    /** Called only by the IO hydration worker. Migrate one verified row at a time. */
     fun loadAll(ownerPubkey: String): List<Pair<String, DmMessage>> {
         if (ownerPubkey.isBlank()) return emptyList()
         return try {
-            val entities = box.query(DmMessageEntity_.ownerPubkey.equal(ownerPubkey))
-                .build().use { it.find() }
-            entities.mapNotNull { it.toDmMessage()?.let { msg -> it.conversationKey to msg } }
-        } catch (e: Exception) {
-            Log.w("DmPersistence", "loadAll failed: ${e.message}")
+            disk.submit<List<Pair<String, DmMessage>>> {
+                val entities = box.query(DmMessageEntity_.ownerPubkey.equal(ownerPubkey))
+                    .build().use { it.find() }
+                entities.mapNotNull { row ->
+                    try {
+                        val clear = DmVault.open(row)
+                        val message = clear.toDmMessage() ?: return@mapNotNull null
+                        if (!DmVault.isSealed(row)) {
+                            try {
+                                val sealedRow = DmVault.seal(clear)
+                                check(DmVault.open(sealedRow) == clear)
+                                box.put(sealedRow)
+                            } catch (_: Exception) {
+                                Log.w("DmPersistence", "Migration deferred, original row preserved")
+                            }
+                        }
+                        if (message.protocol == com.darkwisp.app.nostr.DmProtocol.NIP17)
+                            pending.complete(ownerPubkey, message.giftWrapId)
+                        clear.conversationKey to message
+                    } catch (_: Exception) {
+                        Log.w("DmPersistence", "Encrypted message unavailable, row preserved")
+                        null
+                    }
+                }
+            }.get()
+        } catch (_: Exception) {
+            Log.w("DmPersistence", "History unavailable")
             emptyList()
         }
     }
@@ -104,12 +128,13 @@ class DmPersistence {
     /** Wipe a single account's DMs (e.g. on logout / [DmRepository.clear]). */
     fun deleteAllForOwner(ownerPubkey: String) {
         if (ownerPubkey.isBlank()) return
-        scope.launch {
+        disk.execute {
             try {
                 box.query(DmMessageEntity_.ownerPubkey.equal(ownerPubkey))
                     .build().use { it.remove() }
+                pending.clear(ownerPubkey)
             } catch (e: Exception) {
-                Log.w("DmPersistence", "deleteAllForOwner failed: ${e.message}")
+                Log.w("DmPersistence", "deleteAllForOwner failed")
             }
         }
     }
@@ -117,14 +142,14 @@ class DmPersistence {
     /** Remove every conversation involving [pubkey] (mute / block flow). */
     fun deleteConversationsWithPubkey(ownerPubkey: String, pubkey: String) {
         if (ownerPubkey.isBlank() || pubkey.isBlank()) return
-        scope.launch {
+        disk.execute {
             try {
                 val entities = box.query(DmMessageEntity_.ownerPubkey.equal(ownerPubkey))
                     .build().use { it.find() }
                 val toRemove = entities.filter { it.conversationKey.split(",").contains(pubkey) }
                 if (toRemove.isNotEmpty()) box.remove(toRemove)
             } catch (e: Exception) {
-                Log.w("DmPersistence", "deleteConversationsWithPubkey failed: ${e.message}")
+                Log.w("DmPersistence", "deleteConversationsWithPubkey failed")
             }
         }
     }
@@ -136,7 +161,7 @@ class DmPersistence {
         )
         val zapsJson = json.encodeToString(
             ListSerializer(ZapDto.serializer()),
-            msg.zaps.map { ZapDto(it.zapperPubkey, it.sats, it.timestamp) }
+            msg.zaps.map { ZapDto(it.zapperPubkey, it.sats, it.timestamp, it.receiptKey) }
         )
         val fileJson = msg.encryptedFileMetadata?.let {
             json.encodeToString(FileMetadataDto.serializer(), FileMetadataDto(
@@ -161,8 +186,8 @@ class DmPersistence {
             zapsJson = zapsJson,
             emojiMapJson = json.encodeToString(MapSerializer(String.serializer(), String.serializer()), msg.emojiMap),
             encryptedFileMetadataJson = fileJson,
-            debugGiftWrapJson = msg.debugGiftWrapJson,
-            debugRumorJson = msg.debugRumorJson,
+            debugGiftWrapJson = null,
+            debugRumorJson = null,
             protocol = msg.protocol.name
         )
     }
@@ -196,7 +221,7 @@ class DmPersistence {
                 replyToId = replyToId,
                 participants = participants,
                 reactions = reactions.map { DmReaction(it.authorPubkey, it.emoji, it.timestamp, it.emojiUrl) },
-                zaps = zaps.map { DmZap(it.zapperPubkey, it.sats, it.timestamp) },
+                zaps = zaps.map { DmZap(it.zapperPubkey, it.sats, it.timestamp, it.receiptKey) },
                 emojiMap = emojiMap,
                 encryptedFileMetadata = fileMeta,
                 debugGiftWrapJson = debugGiftWrapJson,

@@ -221,7 +221,6 @@ internal sealed interface ContentSegment {
 
 private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "heif")
 private inline val globalMuted: MutableStateFlow<Boolean> get() = PipController.globalMuted
-private inline val activeVideoUrl: MutableStateFlow<String?> get() = PipController.activeVideoUrl
 
 private val videoExtensions = setOf("mp4", "mov", "webm", "m3u8")
 private val audioExtensions = setOf("mp3", "wav", "ogg", "m4a", "flac", "aac")
@@ -363,11 +362,6 @@ internal fun parseContent(content: String, emojiMap: Map<String, String> = empty
                 ext in imageExtensions -> segments.add(ContentSegment.ImageSegment(meta ?: MediaMeta(url)))
                 ext in videoExtensions -> segments.add(ContentSegment.VideoSegment(meta ?: MediaMeta(url)))
                 ext in audioExtensions -> segments.add(ContentSegment.AudioSegment(meta ?: MediaMeta(url)))
-                isWebSocket && '\'' in url -> {
-                    val parsed = Nip29.parseGroupIdentifier(url)
-                    if (parsed != null) segments.add(ContentSegment.GroupInviteSegment(parsed.first, parsed.second))
-                    else segments.add(ContentSegment.InlineLinkSegment(url))
-                }
                 isWebSocket -> segments.add(ContentSegment.InlineLinkSegment(url))
                 isBlossomUrl(url) -> segments.add(ContentSegment.UnknownMediaSegment(meta ?: MediaMeta(url)))
                 isStandaloneUrl(content, match.range) -> segments.add(ContentSegment.LinkSegment(url))
@@ -912,7 +906,7 @@ fun RichContent(
                                         )
                                     ) {
                                         AsyncImage(
-                                            model = seg.url,
+                                            model = com.darkwisp.app.images.displayModel(seg.url),
                                             contentDescription = seg.shortcode,
                                             modifier = Modifier.fillMaxSize()
                                         )
@@ -943,7 +937,8 @@ fun RichContent(
 
                 // Retain link annotations while dispatching to the latest handlers.
                 val annotated = remember(
-                    inlineSegments, profileNames, color, effectiveLinkColor, linkDecoration, uriHandler
+                    inlineSegments, profileNames, color, effectiveLinkColor, linkDecoration, uriHandler,
+                    curHashtagClick.value != null
                 ) {
                     buildAnnotatedString {
                     var inlineMathIndex = 0
@@ -968,14 +963,16 @@ fun RichContent(
                             }
                             is ContentSegment.HashtagSegment -> {
                                 val tag = seg.tag
-                                withLink(
-                                    LinkAnnotation.Clickable("hashtag") {
+                                if (curHashtagClick.value != null) {
+                                    withLink(LinkAnnotation.Clickable("hashtag:$tag") {
                                         curHashtagClick.value?.invoke(tag)
+                                    }) {
+                                        withStyle(SpanStyle(color = effectiveLinkColor, textDecoration = linkDecoration)) {
+                                            append("#$tag")
+                                        }
                                     }
-                                ) {
-                                    withStyle(SpanStyle(color = effectiveLinkColor, textDecoration = linkDecoration)) {
-                                        append("#${seg.tag}")
-                                    }
+                                } else {
+                                    withStyle(SpanStyle(color = color)) { append("#$tag") }
                                 }
                             }
                             is ContentSegment.NostrProfileSegment -> {
@@ -1088,7 +1085,11 @@ fun RichContent(
                         }
                     }
                     is ContentSegment.LinkSegment -> {
-                        LinkPreview(url = segment.url)
+                        if (com.darkwisp.app.images.LocalPrivateImages.current) {
+                            Text(segment.url, color = linkColor, modifier = Modifier.clickable {
+                                uriHandler.openUri(segment.url)
+                            })
+                        } else LinkPreview(url = segment.url)
                     }
                     is ContentSegment.NostrNoteSegment -> {
                         if (eventRepo != null) {
@@ -1098,6 +1099,7 @@ fun RichContent(
                                 relayHints = segment.relayHints,
                                 onNoteClick = onNoteClick,
                                 noteActions = noteActions,
+                                onHashtagClick = onHashtagClick ?: noteActions?.onHashtagClick,
                                 quoteDepth = quoteDepth
                             )
                         } else {
@@ -1135,6 +1137,7 @@ fun RichContent(
                                         onNoteClick = onNoteClick,
                                         onProfileClick = onProfileClick,
                                         noteActions = noteActions,
+                                        onHashtagClick = onHashtagClick ?: noteActions?.onHashtagClick,
                                         quoteDepth = quoteDepth,
                                         style = style
                                     )
@@ -1144,6 +1147,13 @@ fun RichContent(
                                         style = style,
                                         color = MaterialTheme.colorScheme.primary
                                     )
+                                }
+                            }
+                            kind == Nip51.KIND_FAVORITE_RELAYS -> {
+                                if (eventRepo != null && segment.author != null && segment.dTag.isEmpty()) {
+                                    FavoriteRelaysCard(segment.author, segment.relays, eventRepo)
+                                } else {
+                                    UnsupportedKindBadge(kind = kind, style = style)
                                 }
                             }
                             kind == Nip51.KIND_CURATION_SET -> {
@@ -1273,7 +1283,8 @@ fun QuotedNote(
     relayHints: List<String> = emptyList(),
     onNoteClick: ((String) -> Unit)? = null,
     noteActions: NoteActions? = null,
-    quoteDepth: Int = 0
+    quoteDepth: Int = 0,
+    onHashtagClick: ((String) -> Unit)? = null
 ) {
     val event = rememberObservedEvent(eventRepo, eventId)
     val profile = rememberProfile(eventRepo, event?.pubkey)
@@ -1289,6 +1300,7 @@ fun QuotedNote(
     // Cap nesting: depth >= 1 means we're already inside a quoted note,
     // so force compact preview to avoid squashed action bars
     val effectiveActions = if (quoteDepth >= 1) null else noteActions
+    val publicHashtagClick = (onHashtagClick ?: noteActions?.onHashtagClick).takeUnless { eventRepo.isPrivate(eventId) }
     // The explicit parameter wins. `NoteActions.onNoteClick` is non-nullable with
     // a no-op default, so "nobody wired it" and "wired to do nothing" look
     // identical to `?:` — putting it first let the default swallow the tap and
@@ -1326,7 +1338,7 @@ fun QuotedNote(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AsyncImage(
-                    model = storyPreview.media.previewUrl ?: storyPreview.media.url,
+                    model = com.darkwisp.app.images.displayModel(storyPreview.media.previewUrl ?: storyPreview.media.url),
                     contentDescription = stringResource(R.string.story_shared_preview),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -1458,6 +1470,7 @@ fun QuotedNote(
                     onPin = { effectiveActions.onPin(eventId) },
                     onQuotedNoteClick = effectiveNoteClick,
                     noteActions = effectiveActions,
+                    onHashtagClick = publicHashtagClick,
                     reactionEmojiUrls = reactionEmojiUrls,
                     resolvedEmojis = effectiveActions.resolvedEmojisProvider(),
                     unicodeEmojis = effectiveActions.unicodeEmojisProvider(),
@@ -1499,6 +1512,7 @@ fun QuotedNote(
                     onPin = { effectiveActions.onPin(eventId) },
                     onQuotedNoteClick = effectiveNoteClick,
                     noteActions = effectiveActions,
+                    onHashtagClick = publicHashtagClick,
                     pollVoteCounts = pollVoteCounts,
                     pollTotalVotes = pollTotalVotes,
                     userPollVotes = userPollVotes,
@@ -1529,7 +1543,8 @@ fun QuotedNote(
                 event = event,
                 profile = profile,
                 onNoteClick = { effectiveNoteClick?.invoke(eventId) },
-                onProfileClick = {},
+                onNavigateToProfile = noteActions?.onProfileClick,
+                onHashtagClick = publicHashtagClick,
                 eventRepo = eventRepo,
                 showDivider = false
             )
@@ -1550,7 +1565,8 @@ fun QuotedNote(
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ProfilePicture(url = profile?.picture, size = 34)
+                    ProfilePicture(url = profile?.picture, size = 34,
+                        onClick = noteActions?.let { actions -> { actions.onProfileClick(event.pubkey) } })
                     Spacer(Modifier.width(10.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1587,7 +1603,9 @@ fun QuotedNote(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     eventRepo = eventRepo,
-                    imetaMap = parseImetaTags(event.tags)
+                    imetaMap = parseImetaTags(event.tags),
+                    onProfileClick = noteActions?.onProfileClick,
+                    onHashtagClick = publicHashtagClick
                 )
             }
         }
@@ -1634,7 +1652,8 @@ private fun QuotedAddressableNote(
     onProfileClick: ((String) -> Unit)?,
     noteActions: NoteActions?,
     quoteDepth: Int = 0,
-    style: TextStyle
+    style: TextStyle,
+    onHashtagClick: ((String) -> Unit)? = null
 ) {
     val event = rememberAddressableEvent(eventRepo, kind, author, dTag)
 
@@ -1650,6 +1669,7 @@ private fun QuotedAddressableNote(
             eventRepo = eventRepo,
             onNoteClick = onNoteClick,
             noteActions = noteActions,
+            onHashtagClick = onHashtagClick,
             quoteDepth = quoteDepth
         )
     } else {
@@ -1870,15 +1890,17 @@ private fun CurationSetCard(
     }
     val curation = remember(event) { event?.let(Nip51::parseCurationSet) }
     val address = remember(author, dTag, relayHints) {
-        Nip19.naddrEncode(dTag, author, Nip51.KIND_CURATION_SET, relayHints)
+        Nip19.naddrEncodeForPreview(dTag, author, Nip51.KIND_CURATION_SET, relayHints)
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clickable {
-            if (onCurationClick != null) onCurationClick(author, dTag, relayHints)
-            else uriHandler.openUri("https://njump.me/" + address)
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clickable(enabled = address != null) {
+            if (address != null) {
+                if (onCurationClick != null) onCurationClick(author, dTag, relayHints)
+                else uriHandler.openUri("https://njump.me/" + address)
+            }
         }
     ) {
         if (curation?.image != null) {
@@ -1921,6 +1943,69 @@ private fun CurationSetCardText(title: String, description: String, itemCount: I
     }
 }
 
+/** Display public relay tags without connecting to them or modifying account settings. */
+@Composable
+private fun FavoriteRelaysCard(
+    author: String,
+    relayHints: List<String>,
+    eventRepo: EventRepository
+) {
+    val kind = Nip51.KIND_FAVORITE_RELAYS
+    val cached = remember(eventRepo, author) { eventRepo.findAddressableEvent(kind, author, "") }
+    val event by remember(eventRepo, author) {
+        eventRepo.observeAddressableEvent(kind, author, "")
+    }.collectAsState(initial = cached)
+    LaunchedEffect(eventRepo, author, relayHints) {
+        eventRepo.requestAddressableEvent(kind, author, "", relayHints)
+    }
+    val relays = remember(event) { event?.let { Nip51.parseRelaySet(it).distinct() }.orEmpty() }
+    var expanded by remember(author) { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(stringResource(R.string.postilla_favorite_relays_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary)
+            Text("NIP-51 · 10012", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (event == null) {
+                Text(stringResource(R.string.postilla_favorite_relays_unavailable),
+                    style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text(stringResource(R.string.relay_count_format, relays.size),
+                    style = MaterialTheme.typography.labelMedium)
+                SelectionContainer {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        relays.take(if (expanded) 100 else 5).forEach { relay ->
+                            Text(relay, style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                if (relays.size > 5) {
+                    TextButton(onClick = { expanded = !expanded }) {
+                        Text(stringResource(if (expanded) R.string.translate_show_less
+                            else R.string.translate_show_more))
+                    }
+                }
+                if (relays.size > 100 && expanded) {
+                    Text(stringResource(R.string.postilla_favorite_relays_preview_limit),
+                        style = MaterialTheme.typography.labelSmall)
+                }
+                if (relays.isEmpty()) {
+                    Text(stringResource(R.string.postilla_favorite_relays_no_public),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun GenericAddressableCard(
     kind: Int,
@@ -1950,15 +2035,17 @@ private fun GenericAddressableCard(
             ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
     }
     val address = remember(kind, author, dTag, relayHints) {
-        Nip19.naddrEncode(dTag, author, kind, relayHints)
+        Nip19.naddrEncodeForPreview(dTag, author, kind, relayHints)
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clickable {
-            if (onAddressClick != null) onAddressClick(kind, author, dTag)
-            else uriHandler.openUri("https://njump.me/" + address)
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clickable(enabled = address != null) {
+            if (address != null) {
+                if (onAddressClick != null) onAddressClick(kind, author, dTag)
+                else uriHandler.openUri("https://njump.me/" + address)
+            }
         }
     ) {
         Column {
@@ -1981,7 +2068,9 @@ private fun GenericAddressableCard(
                         "Not available from current relays · Open on njump.me",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.clickable { uriHandler.openUri("https://njump.me/" + address) }
+                        modifier = Modifier.clickable(enabled = address != null) {
+                            if (address != null) uriHandler.openUri("https://njump.me/" + address)
+                        }
                     )
                 }
             }
@@ -2046,7 +2135,7 @@ private fun ArticleCard(
             Column {
                 if (image != null) {
                     val meta = remember(event.id) { parseImetaTags(event.tags)[image] ?: MediaMeta(url = image) }
-                    val ratio = remember(meta.dimension) { parseAspectRatio(meta.dimension) }
+                    val ratio = remember(meta.dimension) { parseSafeMediaAspectRatio(meta.dimension) }
                     LoadingAsyncImage(
                         model = image,
                         contentDescription = meta.alt ?: title,
@@ -2205,7 +2294,7 @@ private fun LiveStreamCardContent(
                     )
                 } else if (image != null) {
                     val meta = remember(event.id) { parseImetaTags(event.tags)[image] ?: MediaMeta(url = image) }
-                    val ratio = remember(meta.dimension) { parseAspectRatio(meta.dimension) }
+                    val ratio = remember(meta.dimension) { parseSafeMediaAspectRatio(meta.dimension) }
                     val blurPainter = rememberMediaPlaceholderPainter(meta.thumbhash, meta.blurhash, meta.dimension)
                     LoadingAsyncImage(
                         model = image,
@@ -2390,7 +2479,7 @@ private fun EmojiPackCard(
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 for (emoji in row) {
                                     AsyncImage(
-                                        model = emoji.url,
+                                        model = com.darkwisp.app.images.displayModel(emoji.url),
                                         contentDescription = emoji.shortcode,
                                         modifier = Modifier.size(28.dp)
                                     )
@@ -2747,7 +2836,7 @@ private fun ImageWithContextMenu(meta: MediaMeta, onFullScreen: () -> Unit) {
         return
     }
 
-    val ratio = remember(meta.dimension) { parseAspectRatio(meta.dimension) }
+    val ratio = remember(meta.dimension) { parseSafeMediaAspectRatio(meta.dimension) }
     val blurPainter = rememberMediaPlaceholderPainter(meta.thumbhash, meta.blurhash, meta.dimension)
 
     Box {
@@ -2808,11 +2897,9 @@ internal fun InlineVideoPlayerWithFullscreen(
     var loaded by remember(mediaSettings.autoLoadMedia, url) { mutableStateOf(mediaSettings.autoLoadMedia) }
 
     if (!loaded) {
-        val parts = meta.dimension?.split("x")
-        val w = parts?.getOrNull(0)?.toFloatOrNull()
-        val h = parts?.getOrNull(1)?.toFloatOrNull()
-        val ratio = if (w != null && h != null && w > 0f && h > 0f) w / h else 16f / 9f
+        val ratio = (parseSafeMediaAspectRatio(meta.dimension) ?: (16f / 9f)).coerceIn(0.3f, 3f)
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (!constraints.hasBoundedWidth || maxWidth <= 0.dp) return@BoxWithConstraints
             val height = if (ratio >= 1f) (maxWidth / ratio).coerceAtMost(500.dp) else 500.dp
             val width = (height * ratio).coerceAtMost(maxWidth)
             Surface(
@@ -2824,7 +2911,7 @@ internal fun InlineVideoPlayerWithFullscreen(
                     val blurPainter = rememberMediaPlaceholderPainter(meta.thumbhash, meta.blurhash, meta.dimension)
                     val poster = meta.image?.takeIf(String::isNotBlank)
                     if (mediaSettings.autoLoadMedia && poster != null) AsyncImage(
-                        model = poster, contentDescription = "Video preview",
+                        model = com.darkwisp.app.images.displayModel(poster, 480), contentDescription = "Video preview",
                         contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
                     ) else if (blurPainter != null) Image(
                         painter = blurPainter, contentDescription = null,
@@ -2890,7 +2977,7 @@ internal fun InlineVideoPlayerWithFullscreen(
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    var videoAspectRatio by remember { mutableFloatStateOf(parseAspectRatio(meta.dimension) ?: (16f / 9f)) }
+    var videoAspectRatio by remember { mutableFloatStateOf(parseSafeMediaAspectRatio(meta.dimension) ?: (16f / 9f)) }
     val isMuted by globalMuted.collectAsState()
     var showControls by remember { mutableStateOf(false) }
     var userPaused by remember { mutableStateOf(false) }
@@ -2907,21 +2994,27 @@ internal fun InlineVideoPlayerWithFullscreen(
     var playOnCreate by remember(url) { mutableStateOf(false) }
     var resumePositionMs by remember(url) { mutableLongStateOf(0L) }
     var exoPlayer by remember(url) { mutableStateOf<ExoPlayer?>(null) }
+    val previewOwner = remember(url) { Any() }
+    var previewOnly by remember(url) { mutableStateOf(false) }
+    DisposableEffect(previewOwner) {
+        onDispose { PipController.previewLease.release(previewOwner) }
+    }
 
     // Sync volume with global mute state
     LaunchedEffect(isMuted) {
         exoPlayer?.volume = if (isMuted) 0f else 1f
     }
 
-    DisposableEffect(url, playerWanted) {
+    val publicClip = com.darkwisp.app.performance.LocalPublicVideo.current &&
+        !com.darkwisp.app.images.LocalPrivateImages.current
+    DisposableEffect(url, playerWanted, publicClip) {
         if (!playerWanted) return@DisposableEffect onDispose {}
-        val player = (PipController.reclaimPlayer(url)
-            ?: HttpClientFactory.createExoPlayer(context).apply {
+        val player = HttpClientFactory.createExoPlayer(context, inline = true,
+            publicClip = publicClip, preview = previewOnly).apply {
                 setMediaItem(MediaItem.fromUri(Uri.parse(url)))
                 prepare()
                 volume = if (globalMuted.value) 0f else 1f
                 playWhenReady = false
-            }).apply {
                 repeatMode = Player.REPEAT_MODE_ONE
             }
         if (resumePositionMs > 0) player.seekTo(resumePositionMs)
@@ -2929,6 +3022,13 @@ internal fun InlineVideoPlayerWithFullscreen(
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     videoAspectRatio = videoSize.width.toFloat() / videoSize.height.toFloat()
+                }
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) {
+                    previewOnly = false
+                    PipController.previewLease.release(previewOwner)
+                    PipController.claimPlayback(url, player)
                 }
             }
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -2945,20 +3045,21 @@ internal fun InlineVideoPlayerWithFullscreen(
         player.addListener(listener)
         if (playOnCreate) {
             playOnCreate = false
-            activeVideoUrl.value = url
+            PipController.claimPlayback(url, player)
             player.play()
         }
         exoPlayer = player
         onDispose {
             player.removeListener(listener)
-            activeVideoUrl.compareAndSet(url, null)
+            PipController.previewLease.release(previewOwner)
+            PipController.relinquishPlayback(player)
             resumePositionMs = player.currentPosition
             isPlaying = false
             isBuffering = false
             context.updateKeepScreenOn(false)
             exoPlayer = null
             // Only release if not handed off to PiP
-            if (PipController.pipState.value?.url != url) {
+            if (PipController.pipState.value?.player !== player) {
                 player.release()
             }
         }
@@ -2968,6 +3069,7 @@ internal fun InlineVideoPlayerWithFullscreen(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
     ) {
+        if (!constraints.hasBoundedWidth || maxWidth <= 0.dp) return@BoxWithConstraints
         val constrainedRatio = videoAspectRatio.coerceIn(0.3f, 3f)
         val playerWidth = minOf(maxWidth, 500.dp * constrainedRatio)
         val playerHeight = playerWidth / constrainedRatio
@@ -2982,28 +3084,31 @@ internal fun InlineVideoPlayerWithFullscreen(
                 val visibleTop = bounds.top.coerceAtLeast(0f)
                 val visibleBottom = bounds.bottom.coerceAtMost(viewHeight)
                 val visibleHeight = (visibleBottom - visibleTop).coerceAtLeast(0f)
-                val totalHeight = bounds.height
+                val totalHeight = coordinates.size.height.toFloat()
                 val visibleFraction = if (totalHeight > 0) visibleHeight / totalHeight else 0f
                 val player = exoPlayer
                 if (visibleFraction > 0.5f) {
-                    if (shouldAutoPlay && !userPaused) {
-                        val current = activeVideoUrl.value
-                        if (current == null || current == url) {
-                            if (player == null) {
-                                playerWanted = true
-                            } else if (!player.isPlaying) {
-                                activeVideoUrl.value = url
-                                player.play()
-                            }
+                    if (shouldAutoPlay && !userPaused && PipController.canAutoPlay(url, player)) {
+                        if (player == null) {
+                            playerWanted = true
+                        } else if (!player.isPlaying) {
+                            PipController.claimPlayback(url, player, explicit = false)
+                            player.play()
                         }
+                    } else if (!shouldAutoPlay && mediaSettings.autoLoadMedia && publicClip && meta.image.isNullOrBlank() && meta.thumbhash.isNullOrBlank() && meta.blurhash.isNullOrBlank() &&
+                        !playerWanted && PipController.pipState.value == null &&
+                        PipController.previewLease.acquire(previewOwner)) {
+                        previewOnly = true
+                        playerWanted = true
                     }
-                } else if (visibleFraction <= 0f) {
+                } else if (visibleFraction <= 0f || previewOnly) {
                     // Fully off-screen: release the player, keep the position
                     if (playerWanted) playerWanted = false
+                    previewOnly = false
                     userPaused = false
                 } else {
-                    if (player?.isPlaying == true) player.pause()
-                    activeVideoUrl.compareAndSet(url, null)
+                    if (player?.playWhenReady == true) player.pause()
+                    player?.let { PipController.relinquishPlayback(it) }
                     userPaused = false
                 }
             }
@@ -3018,6 +3123,8 @@ internal fun InlineVideoPlayerWithFullscreen(
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable {
                         userPaused = false
+                        previewOnly = false
+                        PipController.previewLease.release(previewOwner)
                         playOnCreate = true
                         playerWanted = true
                     },
@@ -3026,7 +3133,7 @@ internal fun InlineVideoPlayerWithFullscreen(
                 if (meta.image != null) {
                     // Uploader-provided preview frame (NIP-92 imeta "image")
                     AsyncImage(
-                        model = meta.image,
+                        model = com.darkwisp.app.images.displayModel(meta.image, 480),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         placeholder = blurPainter,
@@ -3153,7 +3260,7 @@ internal fun InlineVideoPlayerWithFullscreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .clickable {
-                        activeVideoUrl.value = url
+                        PipController.claimPlayback(url, player)
                         userPaused = false
                         if (player.playbackState == Player.STATE_ENDED) {
                             player.seekTo(0)
@@ -3266,20 +3373,26 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
     var playOnCreate by remember(url) { mutableStateOf(false) }
     var resumePositionMs by remember(url) { mutableLongStateOf(0L) }
     var exoPlayer by remember(url) { mutableStateOf<ExoPlayer?>(null) }
+    val previewOwner = remember(url) { Any() }
+    var previewOnly by remember(url) { mutableStateOf(false) }
+    DisposableEffect(previewOwner) {
+        onDispose { PipController.previewLease.release(previewOwner) }
+    }
 
     LaunchedEffect(isMuted) {
         exoPlayer?.volume = if (isMuted) 0f else 1f
     }
 
-    DisposableEffect(url, playerWanted) {
+    val publicClip = com.darkwisp.app.performance.LocalPublicVideo.current &&
+        !com.darkwisp.app.images.LocalPrivateImages.current
+    DisposableEffect(url, playerWanted, publicClip) {
         if (!playerWanted) return@DisposableEffect onDispose {}
-        val player = (PipController.reclaimPlayer(url)
-            ?: HttpClientFactory.createExoPlayer(context).apply {
+        val player = HttpClientFactory.createExoPlayer(context, inline = true,
+            publicClip = publicClip, preview = previewOnly).apply {
                 setMediaItem(MediaItem.fromUri(Uri.parse(url)))
                 prepare()
                 volume = if (globalMuted.value) 0f else 1f
                 playWhenReady = false
-            }).apply {
                 repeatMode = Player.REPEAT_MODE_ONE
             }
         if (resumePositionMs > 0) player.seekTo(resumePositionMs)
@@ -3287,6 +3400,13 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     videoAspectRatio = videoSize.width.toFloat() / videoSize.height.toFloat()
+                }
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) {
+                    previewOnly = false
+                    PipController.previewLease.release(previewOwner)
+                    PipController.claimPlayback(url, player)
                 }
             }
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -3303,19 +3423,20 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
         player.addListener(listener)
         if (playOnCreate) {
             playOnCreate = false
-            activeVideoUrl.value = url
+            PipController.claimPlayback(url, player)
             player.play()
         }
         exoPlayer = player
         onDispose {
             player.removeListener(listener)
-            activeVideoUrl.compareAndSet(url, null)
+            PipController.previewLease.release(previewOwner)
+            PipController.relinquishPlayback(player)
             resumePositionMs = player.currentPosition
             isPlaying = false
             isBuffering = false
             context.updateKeepScreenOn(false)
             exoPlayer = null
-            if (PipController.pipState.value?.url != url) {
+            if (PipController.pipState.value?.player !== player) {
                 player.release()
             }
         }
@@ -3324,35 +3445,38 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .heightIn(max = 500.dp)
-            .aspectRatio(videoAspectRatio)
+            .aspectRatio(videoAspectRatio.coerceIn(0.3f, 3f))
             .onGloballyPositioned { coordinates ->
                 val bounds = coordinates.boundsInWindow()
                 val viewHeight = view.height.toFloat()
                 val visibleTop = bounds.top.coerceAtLeast(0f)
                 val visibleBottom = bounds.bottom.coerceAtMost(viewHeight)
                 val visibleHeight = (visibleBottom - visibleTop).coerceAtLeast(0f)
-                val totalHeight = bounds.height
+                val totalHeight = coordinates.size.height.toFloat()
                 val visibleFraction = if (totalHeight > 0) visibleHeight / totalHeight else 0f
                 val player = exoPlayer
                 if (visibleFraction > 0.5f) {
-                    if (mediaSettings.videoAutoPlay && !userPaused) {
-                        val current = activeVideoUrl.value
-                        if (current == null || current == url) {
-                            if (player == null) {
-                                playerWanted = true
-                            } else if (!player.isPlaying) {
-                                activeVideoUrl.value = url
-                                player.play()
-                            }
+                    if (mediaSettings.videoAutoPlay && !userPaused && PipController.canAutoPlay(url, player)) {
+                        if (player == null) {
+                            playerWanted = true
+                        } else if (!player.isPlaying) {
+                            PipController.claimPlayback(url, player, explicit = false)
+                            player.play()
                         }
+                    } else if (!mediaSettings.videoAutoPlay && mediaSettings.autoLoadMedia && publicClip &&
+                        !playerWanted && PipController.pipState.value == null &&
+                        PipController.previewLease.acquire(previewOwner)) {
+                        previewOnly = true
+                        playerWanted = true
                     }
-                } else if (visibleFraction <= 0f) {
+                } else if (visibleFraction <= 0f || previewOnly) {
                     // Fully off-screen: release the player, keep the position
                     if (playerWanted) playerWanted = false
+                    previewOnly = false
                     userPaused = false
                 } else {
-                    if (player?.isPlaying == true) player.pause()
-                    activeVideoUrl.compareAndSet(url, null)
+                    if (player?.playWhenReady == true) player.pause()
+                    player?.let { PipController.relinquishPlayback(it) }
                     userPaused = false
                 }
             }
@@ -3366,6 +3490,8 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable {
                         userPaused = false
+                        previewOnly = false
+                        PipController.previewLease.release(previewOwner)
                         playOnCreate = true
                         playerWanted = true
                     },
@@ -3439,7 +3565,7 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .fillMaxSize()
                     .clickable {
-                        activeVideoUrl.value = url
+                        PipController.claimPlayback(url, player)
                         userPaused = false
                         if (player.playbackState == Player.STATE_ENDED) {
                             player.seekTo(0)
@@ -3466,14 +3592,6 @@ private fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
     }
 }
 
-private fun parseAspectRatio(dim: String?): Float? {
-    if (dim == null) return null
-    val parts = dim.split('x')
-    if (parts.size != 2) return null
-    val w = parts[0].toFloatOrNull() ?: return null
-    val h = parts[1].toFloatOrNull() ?: return null
-    return if (h > 0) w / h else null
-}
 
 private val mediaPlaceholderCache = LruCache<String, BitmapPainter>(200)
 
@@ -3644,7 +3762,7 @@ private fun LinkPreview(url: String) {
             Column {
                 data.image?.let { imageUrl ->
                     AsyncImage(
-                        model = imageUrl,
+                        model = com.darkwisp.app.images.displayModel(imageUrl),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -3754,7 +3872,7 @@ private fun LoadingAsyncImage(
 
     Box(modifier = modifier) {
         AsyncImage(
-            model = model,
+            model = com.darkwisp.app.images.displayModel(model),
             contentDescription = contentDescription,
             contentScale = contentScale,
             placeholder = blurPainter,

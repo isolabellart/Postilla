@@ -2,14 +2,29 @@ package com.darkwisp.app
 
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -20,6 +35,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.darkwisp.app.ui.component.LocalSectionTaps
+import com.darkwisp.app.ui.component.SectionChromeScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -28,7 +46,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -78,7 +95,6 @@ import com.darkwisp.app.ui.screen.MediaCenterScreen
 import com.darkwisp.app.ui.screen.LivingMarkScreen
 import com.darkwisp.app.ui.screen.AuthScreen
 import com.darkwisp.app.ui.screen.SplashScreen
-import com.darkwisp.app.ui.screen.SwipeTutorialScreen
 import com.darkwisp.app.ui.screen.ComposeScreen
 import com.darkwisp.app.ui.screen.ContactPickerScreen
 import com.darkwisp.app.ui.screen.DmConversationScreen
@@ -174,8 +190,8 @@ object Routes {
     const val ARTICLE_COMPOSER = "article_compose"
     const val RELAYS = "relays"
     const val PROFILE_EDIT = "profile/edit"
-    const val USER_PROFILE = "profile/{pubkey}"
-    const val THREAD = "thread/{eventId}?relays={relays}&focusId={focusId}"
+    const val USER_PROFILE = "profile/{pubkey}?hints={hints}"
+    const val THREAD = "thread/{eventId}?relays={relays}&focusId={focusId}&hintAuthor={hintAuthor}"
     const val STORY_VIEW = "story_view/{eventId}"
     const val DM_LIST = "dms"
     const val DM_CONVERSATION = "dm/{pubkey}?prefill={prefill}&strictDm={strictDm}&protocol={protocol}"
@@ -216,7 +232,7 @@ object Routes {
     const val TRANSLATION_SETTINGS = "translation_settings"
     const val NOTIFICATION_SETTINGS = "notification_settings"
     const val RELAY_HEALTH = "relay_health"
-    const val ARTICLE = "article/{kind}/{author}/{dTag}"
+    const val ARTICLE = "article/{kind}/{author}/{dTag}?hints={hints}&empty={empty}"
     const val CURATION_SET = "curation/{author}/{dTag}?relayHints={relayHints}"
     const val LIVE_STREAM = "live_stream/{hostPubkey}/{dTag}?relayHint={relayHint}"
 }
@@ -265,11 +281,21 @@ private fun zapRecipientHasLud16(
  * Map a decoded NIP-19 entity to a navigation route, or null if there is no
  * route for it (e.g. an addressable event whose kind we don't render).
  */
+private fun routeHints(urls: List<String>, empty: Boolean = false): String {
+    val hints = urls.mapNotNull(com.darkwisp.app.relay.DiscoveryPolicy::url).distinct().take(4)
+    val values = buildList {
+        if (hints.isNotEmpty()) add("hints=" + android.net.Uri.encode(hints.joinToString(",")))
+        if (empty) add("empty=true")
+    }
+    return if (values.isEmpty()) "" else "?" + values.joinToString("&")
+}
+
 fun NostrUriData.toRoute(focusEventId: String? = null): String? = when (this) {
-    is NostrUriData.ProfileRef -> "profile/$pubkey"
+    is NostrUriData.ProfileRef -> "profile/$pubkey" + routeHints(relays)
     is NostrUriData.NoteRef -> {
         val query = buildList {
-            val safeRelays = relays.map { it.trim() }
+            author?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }?.let { add("hintAuthor=$it") }
+            val safeRelays = relays.mapNotNull(com.darkwisp.app.relay.DiscoveryPolicy::url)
                 .filter { it.startsWith("wss://") || it.startsWith("ws://") }
                 .distinct()
                 .take(3)
@@ -292,7 +318,7 @@ fun NostrUriData.toRoute(focusEventId: String? = null): String? = when (this) {
                 "marketplace/address/$author/${android.net.Uri.encode(dTag)}${if (query.isNotEmpty()) "?$query" else ""}"
             }
             (kind == Nip23.KIND_LONG_FORM || kind == com.darkwisp.app.nostr.CustomNip.KIND) && author != null ->
-                "article/$kind/$author/${android.net.Uri.encode(dTag)}"
+                "article/$kind/$author/" + android.net.Uri.encode(dTag.ifEmpty { "_" }) + routeHints(relays, dTag.isEmpty())
             else -> null
         }
 }
@@ -305,12 +331,25 @@ fun WispNavHost(
     deepLinkDmPeerPubkey: String? = null,
     deepLinkDmConversationKey: String? = null,
     onDeepLinkConsumed: () -> Unit = {},
-    isDarkTheme: Boolean = true,
-    onToggleTheme: () -> Unit = {},
+    appearance: com.darkwisp.app.ui.theme.FormaAppearance = com.darkwisp.app.ui.theme.FormaAppearance.DARK,
+    onSelectAppearance: (com.darkwisp.app.ui.theme.FormaAppearance) -> Unit = {},
     isLargeText: Boolean = false,
     onInterfaceChanged: () -> Unit = {}
 ) {
+    val isDarkTheme = appearance.isDark
+    val onToggleTheme = { onSelectAppearance(appearance.next()) }
     val navController = rememberNavController()
+    val openHashtag: (String) -> Unit = remember(navController) {
+        { raw ->
+            val tag = normalizeHashtag(raw)
+            if (tag != null) {
+                val entry = navController.currentBackStackEntry
+                if (entry?.destination?.route != Routes.HASHTAG_FEED || entry?.arguments?.getString("tag") != tag) {
+                    navController.navigate(hashtagRoute(tag))
+                }
+            }
+        }
+    }
     val storyReferenceScope = rememberCoroutineScope()
     val authViewModel: AuthViewModel = viewModel()
     val feedViewModel: FeedViewModel = viewModel()
@@ -320,7 +359,6 @@ fun WispNavHost(
     val relayViewModel: RelayViewModel = viewModel()
     val profileViewModel: ProfileViewModel = viewModel()
     val dmListViewModel: DmListViewModel = viewModel()
-    val groupListViewModel: com.darkwisp.app.viewmodel.GroupListViewModel = viewModel()
     val blossomServersViewModel: BlossomServersViewModel = viewModel()
     val appContext = LocalContext.current.applicationContext
     val walletViewModel: WalletViewModel = viewModel(
@@ -361,16 +399,13 @@ fun WispNavHost(
     }
 
     // Unified signer — handles both LOCAL (nsec) and REMOTE (NIP-55) modes
-    // Reactive: recomposes on login, logout, account switch, and anon mode toggle
+    // Reactive: recomposes on login, logout, and account switch
     val context = LocalContext.current
     val signingMode by authViewModel.signingModeFlow.collectAsState()
     val npub by authViewModel.npub.collectAsState()
-    val anonMode by feedViewModel.anonMode.collectAsState()
     val accountSwitching by feedViewModel.accountSwitching.collectAsState()
-    val activeSigner = remember(signingMode, npub, anonMode) {
-        if (anonMode != null) {
-            LocalSigner(anonMode!!.keypair.privkey, anonMode!!.keypair.pubkey)
-        } else when (signingMode) {
+    val activeSigner = remember(signingMode, npub) {
+        when (signingMode) {
             SigningMode.REMOTE -> {
                 val pubkey = authViewModel.keyRepo.getPubkeyHex() ?: ""
                 val pkg = authViewModel.keyRepo.getSignerPackage() ?: ""
@@ -381,6 +416,18 @@ fun WispNavHost(
             }
             SigningMode.READ_ONLY -> null
             null -> null
+        }
+    }
+
+    var catalogRequest by remember(activeSigner, accountSwitching) { mutableStateOf<String?>(null) }
+    val catalogGrants = remember(activeSigner, accountSwitching) { mutableSetOf<String>() }
+    val launchCatalog: (String) -> Unit = { link ->
+        if (activeSigner == null || accountSwitching) openCatalog(context, link)
+        else catalogRequest = link
+    }
+    catalogRequest?.let { link ->
+        if (activeSigner != null && !accountSwitching) {
+            CatalogLogin(link, activeSigner, catalogGrants) { catalogRequest = null }
         }
     }
 
@@ -420,18 +467,16 @@ fun WispNavHost(
 
     var replyTarget by remember { mutableStateOf<NostrEvent?>(null) }
     var quoteTarget by remember { mutableStateOf<NostrEvent?>(null) }
-    var scrollToTopTrigger by remember { mutableStateOf(0) }
+    val sectionTaps = remember { kotlinx.coroutines.flow.MutableSharedFlow<BottomTab>(extraBufferCapacity = 1) }
     var addToListEventId by remember { mutableStateOf<String?>(null) }
 
     // Multi-account state
     val accounts by authViewModel.accountsFlow.collectAsState()
-    var groupListInitKey by rememberSaveable { mutableStateOf(0) }
+    var notificationAccountEpoch by rememberSaveable { mutableStateOf(0) }
 
     val onSwitchAccount: (String) -> Unit = { pubkeyHex ->
-        if (anonMode != null) feedViewModel.exitAnonMode()
         val started = feedViewModel.beginAccountSwitch(
             beforeKeySwap = {
-                groupListViewModel.reset()
                 walletViewModel.suspendForAccountSwitch()
             },
             swapKey = { authViewModel.switchAccount(pubkeyHex) }
@@ -442,7 +487,7 @@ fun WispNavHost(
             walletViewModel.refreshState()
         }
         if (started) {
-            groupListInitKey++
+            notificationAccountEpoch++
             // initRelays() is called by the LOADING composable's LaunchedEffect
             navController.navigate(Routes.LOADING) {
                 popUpTo(0) { inclusive = true }
@@ -451,12 +496,10 @@ fun WispNavHost(
     }
 
     val onAddAccount: () -> Unit = {
-        if (anonMode != null) feedViewModel.exitAnonMode()
         authViewModel.previousAccountPubkey = authViewModel.keyRepo.getPubkeyHex()
         authViewModel.isAddingAccount = true
         feedViewModel.beginAccountSwitch(
             beforeKeySwap = {
-                groupListViewModel.reset()
                 walletViewModel.suspendForAccountSwitch()
             },
             swapKey = {}
@@ -464,23 +507,6 @@ fun WispNavHost(
             navController.navigate(Routes.SPLASH) {
                 popUpTo(0) { inclusive = true }
             }
-        }
-    }
-
-    val onEnterAnonMode: () -> Unit = {
-        feedViewModel.enterAnonMode()
-        feedViewModel.resetForAnonSwitch()
-        navController.navigate(Routes.LOADING) {
-            popUpTo(0) { inclusive = true }
-        }
-    }
-
-    val onExitAnonMode: () -> Unit = {
-        feedViewModel.exitAnonMode()
-        feedViewModel.resetForAccountSwitch()
-        feedViewModel.reloadForNewAccount()
-        navController.navigate(Routes.LOADING) {
-            popUpTo(0) { inclusive = true }
         }
     }
 
@@ -546,21 +572,8 @@ fun WispNavHost(
         )
     }
 
-    // Initialize group list viewmodel with shared repo; key changes on account switch to re-init
-    LaunchedEffect(groupListInitKey, npub) {
-        feedViewModel.awaitAccountSwitch()
-        if (feedViewModel.accountSwitching.value || npub == null || authViewModel.isAddingAccount) return@LaunchedEffect
-        groupListViewModel.reset()
-        feedViewModel.onGroupReconnect = { groupListViewModel.resubscribeNotifiedGroups() }
-        groupListViewModel.init(feedViewModel.groupRepo, feedViewModel.relayPool, feedViewModel.eventRepo,
-            feedViewModel.notifRepo, feedViewModel.getUserPubkey())
-    }
-
-
-    // Keep the native background notification service aligned with the active
-    // account and its NIP-29 group notification subscriptions.
-    val notifiedNip29GroupState by feedViewModel.groupRepo.notifiedGroups.collectAsState()
-    LaunchedEffect(npub, groupListInitKey, notifiedNip29GroupState) {
+    // Refresh only active account sources. Preserve saved group settings off-line.
+    LaunchedEffect(npub, notificationAccountEpoch) {
         feedViewModel.awaitAccountSwitch()
         if (!authViewModel.isLoggedIn) {
             NotificationServiceController.stop(context)
@@ -605,6 +618,10 @@ fun WispNavHost(
         deepLinkDmPeerPubkey,
         deepLinkDmConversationKey
     ) {
+        if (deepLinkUri == Nip17Recovery.INBOX_TARGET) {
+            deepLinkRoute = Routes.DM_LIST
+            return@LaunchedEffect
+        }
         val dmPeer = deepLinkDmPeerPubkey
             ?.lowercase()
             ?.takeIf { it.matches(Regex("^[0-9a-f]{64}$")) }
@@ -631,7 +648,9 @@ fun WispNavHost(
             deepLinkRoute = null
             return@LaunchedEffect
         }
-        val target = Nip19.decodeNostrUri(uri)
+        val validated = com.darkwisp.app.nostr.SearchTarget.parse(uri, false)
+        val target = if (validated is com.darkwisp.app.nostr.SearchTarget.Invalid) null
+            else Nip19.decodeNostrUri(uri.lowercase())
         if (target == null) {
             deepLinkRoute = null
             return@LaunchedEffect
@@ -666,23 +685,18 @@ fun WispNavHost(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     var feedChromeVisible by rememberSaveable { mutableStateOf(true) }
-    LaunchedEffect(currentRoute) {
-        if (currentRoute != Routes.FEED) feedChromeVisible = true
+    val chromeDensity = androidx.compose.ui.platform.LocalDensity.current
+    val autoHide = feedViewModel.interfacePrefs.isFeedChromeAutoHideEnabled()
+    var sectionVisible by remember(navBackStackEntry, autoHide, accountSwitching) { mutableStateOf(true) }
+    val chromeScroll = remember(navBackStackEntry, chromeDensity, autoHide, accountSwitching) {
+        SectionChromeScroll(chromeDensity) { sectionVisible = it }
     }
 
-    // Keep NIP-99 items flowing into the shared feed even when users never
-    // open the Marketplace screen itself. The repository applies the same feed
-    // moderation and content filters as it does to ordinary kind-1 notes.
+    // The normal feed already subscribes to NIP-99 kinds. Do not start a
+    // global Marketplace query every time Home resumes (or reset the user's tab).
     LaunchedEffect(currentRoute) {
-        if (currentRoute == Routes.FEED) {
-            marketplaceViewModel.load(
-                selectedScope = com.darkwisp.app.viewmodel.MarketplaceScope.ALL,
-                relayPool = feedViewModel.relayPool,
-                eventRepository = feedViewModel.eventRepo,
-                followedPubkeys = emptyList(),
-                userPubkey = feedViewModel.getUserPubkey(),
-                relayListRepository = feedViewModel.relayListRepo
-            )
+        if (currentRoute != Routes.MARKETPLACE && currentRoute != Routes.MARKETPLACE_SELLER) {
+            marketplaceViewModel.stopLoading()
         }
     }
 
@@ -702,6 +716,10 @@ fun WispNavHost(
     // After process death, Navigation restores the last screen but the ViewModel
     // is fresh (no relay connections, empty feed). Redirect to LOADING to re-fetch.
     val loadingComplete by feedViewModel.loadingScreenComplete.collectAsState()
+    var startupHandoff by remember { mutableStateOf(false) }
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != Routes.LOADING && currentRoute != Routes.FEED) startupHandoff = false
+    }
     if (currentRoute != null && currentRoute !in nonAppRoutes && !loadingComplete) {
         LaunchedEffect(Unit) {
             feedViewModel.initRelays()
@@ -721,6 +739,16 @@ fun WispNavHost(
         navController.navigate(route) { launchSingleTop = true }
     }
 
+    var atelierDrawerOpen by remember { mutableStateOf(false) }
+    val bottomProfileKey = feedViewModel.getUserPubkey()
+    val bottomProfileVersion by remember(bottomProfileKey) {
+        bottomProfileKey?.let { feedViewModel.eventRepo.profileVersionFor(it) } ?: kotlinx.coroutines.flow.MutableStateFlow(0)
+    }.collectAsState(initial = 0)
+    val bottomAvatar = remember(bottomProfileKey, bottomProfileVersion) {
+        bottomProfileKey?.let { feedViewModel.eventRepo.getProfileData(it)?.picture }
+    }
+    val bottomFeedFilter by feedViewModel.feedContentFilter.collectAsState()
+    val bottomFeedType by feedViewModel.feedType.collectAsState()
     val newNoteCount by feedViewModel.newNoteCount.collectAsState()
     val hasUnreadDms by dmListViewModel.hasUnreadDms.collectAsState()
     val hasUnreadNotifications by notificationsViewModel.hasUnread.collectAsState()
@@ -729,7 +757,7 @@ fun WispNavHost(
     LaunchedEffect(Unit) {
         notificationsViewModel.zapReceived.collect {
             isZapAnimating = true
-            kotlinx.coroutines.delay(900)
+            kotlinx.coroutines.delay(1000)
             isZapAnimating = false
         }
     }
@@ -836,39 +864,39 @@ fun WispNavHost(
 
     // Crash report dialog — check on launch if a crash log exists.
     // Keep the local copy until at least one relay confirms the NIP-17 gift wrap.
-    var showCrashDialog by remember { mutableStateOf(CrashHandler.hasCrashLog(context)) }
-    var crashReportSending by remember { mutableStateOf(false) }
-    var crashReportSendFailed by remember { mutableStateOf(false) }
-    if (showCrashDialog) {
-        val crashLog = remember { CrashHandler.getCrashLog(context) }
+    var pendingCrash by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        pendingCrash = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { CrashHandler.getCrashLog(context) }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+    }
+    pendingCrash?.let { crashLog ->
+        val reportScope = rememberCoroutineScope()
+        var sending by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
         CrashReportDialog(
             crashLog = crashLog,
-            isSending = crashReportSending,
-            sendError = if (crashReportSendFailed) context.getString(R.string.crash_report_send_failed) else null,
+            isSending = sending,
+            sendError = if (failed) context.getString(R.string.crash_report_send_failed) else null,
             onSend = {
-                if (!crashReportSending) {
-                    crashReportSending = true
-                    crashReportSendFailed = false
-                    kotlinx.coroutines.MainScope().launch {
-                        val confirmed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            CrashHandler.sendCrashDm(authViewModel.keyRepo, feedViewModel.relayPool, crashLog)
-                        }
-                        crashReportSending = false
-                        if (confirmed) {
-                            CrashHandler.clearCrashLog(context)
-                            showCrashDialog = false
-                        } else {
-                            crashReportSendFailed = true
+                if (!sending && !accountSwitching) {
+                    sending = true
+                    failed = false
+                    reportScope.launch {
+                        try {
+                            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                CrashHandler.sendCrashDm(context.applicationContext, authViewModel.keyRepo,
+                                    activeSigner, feedViewModel.relayPool, feedViewModel.dmRepo,
+                                    feedViewModel.relayListRepo, crashLog)
+                            }
+                            if (ok) pendingCrash = null else failed = true
+                        } finally {
+                            sending = false
                         }
                     }
                 }
             },
-            onDismiss = {
-                if (!crashReportSending) {
-                    showCrashDialog = false
-                    CrashHandler.clearCrashLog(context)
-                }
-            }
+            onDismiss = { if (!sending) pendingCrash = null }
         )
     }
 
@@ -899,6 +927,41 @@ fun WispNavHost(
         )
     }
 
+    val performLogout: () -> Unit = {
+                    var hasRemaining = false
+                    feedViewModel.beginAccountSwitch(
+                        beforeKeySwap = {
+                            walletViewModel.suspendForAccountSwitch()
+                            walletViewModel.nwcRepo.clearConnection()
+                            walletViewModel.sparkRepo.clearMnemonic()
+                            walletViewModel.walletModeRepo.setMode(com.darkwisp.app.repo.WalletMode.NONE)
+                        },
+                        swapKey = { hasRemaining = authViewModel.logOut() },
+                        clearPersisted = true
+                    ) {
+                    notificationAccountEpoch++
+                    if (hasRemaining) {
+                        // logOut() already switched to the first remaining account
+                        feedViewModel.reloadForNewAccount()
+                        relayViewModel.reload()
+                        blossomServersViewModel.reload()
+                        composeViewModel.reloadBlossomRepo()
+                        walletViewModel.refreshState()
+                        // initRelays() triggered by LOADING composable LaunchedEffect
+                        navController.navigate(Routes.LOADING) {
+                            popUpTo(0) { inclusive = true }
+                        }
+                    } else {
+                        // Full logout — reset UI preferences and refresh in-memory theme state
+                        com.darkwisp.app.repo.InterfacePreferences(context).reset()
+                        onInterfaceChanged()
+                        navController.navigate(Routes.SPLASH) {
+                            popUpTo(0) { inclusive = true }
+                        }
+                    }
+                    }
+                }
+
     // On non-FEED app screens: pop the back stack, falling back to FEED if empty.
     // On FEED: let the system handle back (minimizes the app).
     val isAppRoute = currentRoute != null && currentRoute !in nonAppRoutes
@@ -912,21 +975,30 @@ fun WispNavHost(
         }
     }
 
+    LaunchedEffect(currentRoute, bottomProfileKey, accountSwitching) {
+        atelierDrawerOpen = false
+    }
+    BackHandler(enabled = atelierDrawerOpen) { atelierDrawerOpen = false }
+    val imeVisible = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+    var measuredChromeHeight by remember { mutableStateOf(0) }
+    LaunchedEffect(imeVisible) { if (imeVisible) atelierDrawerOpen = false }
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            // Zero-height Scaffold slot: the real bottom chrome is placed over the
-            // destination so scrolling content remains visible through its translucent surface.
+            // Reserve the measured chrome height, including the real Android navigation inset.
+            // Children consume it once; no destination can be behind the floating capsule.
             Column(
-                modifier = Modifier.layout { measurable, constraints ->
-                    val placeable = measurable.measure(constraints)
-                    layout(0, 0) {
-                        placeable.place(0, -placeable.height)
-                    }
-                }
+                modifier = Modifier.onSizeChanged { measuredChromeHeight = it.height }.then(
+                    if (isAppRoute) Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                    else Modifier
+                )
             ) {
-                FloatingAudioPlayer()
-                AnimatedVisibility(visible = showBottomBar && (currentRoute != Routes.FEED || feedChromeVisible)) {
+                if (!imeVisible) FloatingAudioPlayer()
+                AnimatedVisibility(visible = shouldShowFloatingNavigation(
+                    showBottomBar && (!autoHide || currentRoute == Routes.FEED || sectionVisible),
+                    currentRoute == Routes.FEED, !autoHide || feedChromeVisible, imeVisible
+                )) {
                     WispBottomBar(
                         currentRoute = currentRoute,
                         hasUnreadHome = newNoteCount > 0,
@@ -935,10 +1007,20 @@ fun WispNavHost(
                         isZapAnimating = isZapAnimating,
                         isReplyAnimating = isReplyAnimating,
                         notifSoundEnabled = notifSoundEnabled,
-                        hiddenTabs = if (anonMode != null) setOf(BottomTab.WALLET) else emptySet(),
+                        avatarUrl = bottomAvatar,
+                        selectedFilter = bottomFeedFilter,
+                        allowSectionFilters = bottomFeedType != FeedType.WITH_REPLIES,
+                        onFilterSelected = { filter ->
+                            feedViewModel.setFeedContentFilter(filter)
+                            if (currentRoute != Routes.FEED && !navController.popBackStack(Routes.FEED, false)) {
+                                navController.navigate(Routes.FEED) { launchSingleTop = true }
+                            }
+                        },
+                        onAvatarClick = { atelierDrawerOpen = true },
                         onTabSelected = { tab ->
                             if (currentRoute == tab.route) {
-                                scrollToTopTrigger++
+                                sectionVisible = true
+                                sectionTaps.tryEmit(tab)
                             } else {
                                 if (tab == BottomTab.WALLET) walletViewModel.navigateHome()
                                 navController.navigate(tab.route) {
@@ -951,9 +1033,9 @@ fun WispNavHost(
                 }
             }
         }
-    ) { _ ->
+    ) { chromePadding ->
 
-    // Destinations now occupy the full viewport beneath the floating bottom chrome.
+    // The destination receives the actual measured bottom slot, animated with its visibility.
     val broadcastState by feedViewModel.relayPool.broadcastState.collectAsState()
     val powStatus by feedViewModel.powManager.status.collectAsState()
     var pipFullScreenVideoUrl by remember { mutableStateOf<String?>(null) }
@@ -961,9 +1043,14 @@ fun WispNavHost(
     var pipFullScreenPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
     var pipFullScreenAspectRatio by remember { mutableStateOf(16f / 9f) }
 
-    // Every destination draws edge-to-edge beneath the same floating translucent bar.
-    // Screen-level scroll and composer insets remain responsible for keeping controls reachable.
-    Box(modifier = Modifier.fillMaxSize()) {
+    // Consume the already reserved inset so nested Scaffold/IME padding cannot double it.
+    val bottomSpace = PaddingValues(bottom = chromePadding.calculateBottomPadding())
+    androidx.compose.runtime.CompositionLocalProvider(LocalSectionTaps provides sectionTaps) {
+    val scrollModifier = if (showBottomBar && autoHide && currentRoute != Routes.FEED && !imeVisible)
+        Modifier.nestedScroll(chromeScroll) else Modifier
+    Box(modifier = Modifier.fillMaxSize()
+            .then(if (currentRoute == Routes.FEED) Modifier else Modifier.padding(bottomSpace))
+            .consumeWindowInsets(bottomSpace).then(scrollModifier)) {
     NavHost(
         navController = navController,
         startDestination = startDestination,
@@ -988,7 +1075,6 @@ fun WispNavHost(
                         val prev = authViewModel.previousAccountPubkey
                         authViewModel.isAddingAccount = false
                         authViewModel.previousAccountPubkey = null
-                        if (anonMode != null) feedViewModel.exitAnonMode()
                         if (prev != null) onSwitchAccount(prev)
                     }
                 } else null
@@ -1004,7 +1090,6 @@ fun WispNavHost(
                         val previous = authViewModel.previousAccountPubkey
                         authViewModel.isAddingAccount = false
                         authViewModel.previousAccountPubkey = null
-                        if (anonMode != null) feedViewModel.exitAnonMode()
                         if (previous != null) onSwitchAccount(previous) else navController.popBackStack()
                     }
                 } else null,
@@ -1053,7 +1138,9 @@ fun WispNavHost(
             )
         }
 
-        composable(Routes.LOADING) {
+        composable(Routes.LOADING, exitTransition = {
+            if (targetState.destination.route == Routes.FEED) ExitTransition.None else null
+        }) {
             // Ensure relays are initialized whenever the loading screen is shown —
             // covers both initial cold start and account switches (where initRelays()
             // is not called eagerly so old relay connections fully close first).
@@ -1063,28 +1150,7 @@ fun WispNavHost(
                 feedViewModel.awaitAccountSwitch()
                 feedViewModel.initRelays()
             }
-            LoadingScreen(
-                viewModel = feedViewModel,
-                onReady = {
-                    val target = deepLinkRoute
-                    if (target != null) {
-                        onDeepLinkConsumed()
-                        // Navigate to Feed first (as backstack root), then to the deep link target
-                        navController.navigate(Routes.FEED) {
-                            popUpTo(Routes.LOADING) { inclusive = true }
-                        }
-                        navController.navigate(target)
-                    } else {
-                        navController.navigate(Routes.FEED) {
-                            popUpTo(Routes.LOADING) { inclusive = true }
-                        }
-                    }
-                }
-            )
-        }
-
-        composable("swipe_tutorial") {
-            SwipeTutorialScreen(onBack = { navController.popBackStack() })
+            Box(Modifier.fillMaxSize())
         }
 
         composable(Routes.EXISTING_USER_ONBOARDING) {
@@ -1098,19 +1164,22 @@ fun WispNavHost(
             )
         }
 
-        composable(Routes.FEED) {
-            LaunchedEffect(loadingComplete) {
-                if (loadingComplete && !feedViewModel.interfacePrefs.isSwipeTutorialShown()) {
-                    feedViewModel.interfacePrefs.setSwipeTutorialShown(true)
-                    navController.navigate("swipe_tutorial") { launchSingleTop = true }
-                }
-            }
+        composable(Routes.FEED, enterTransition = {
+            if (initialState.destination.route == Routes.LOADING) EnterTransition.None else null
+        }) {
             val storyShareDmViewModel: DmConversationViewModel = viewModel()
             FeedScreen(
+                bottomClearance = chromePadding.calculateBottomPadding(),
                 viewModel = feedViewModel,
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
-                scrollToTopTrigger = scrollToTopTrigger,
+                startupHandoff = startupHandoff,
+                onStartupFrameReady = {
+                    if (navController.currentDestination?.route == Routes.FEED) {
+                        startupHandoff = false
+                        com.darkwisp.app.performance.PerformanceStats.ready()
+                    }
+                },
                 onCompose = {
                     replyTarget = null
                     quoteTarget = null
@@ -1146,7 +1215,9 @@ fun WispNavHost(
                 },
                 onMyStorefront = {
                     feedViewModel.getUserPubkey()?.let { pubkey ->
-                        navController.navigate("marketplace/seller/$pubkey")
+                        val store = feedViewModel.eventRepo.getProfileData(pubkey)?.bancarella
+                        if (store != null) launchCatalog(store)
+                        else navController.navigate("marketplace/seller/$pubkey")
                     }
                 },
                 onMarketplaceWatchlist = {
@@ -1154,7 +1225,6 @@ fun WispNavHost(
                         navController.navigate("bookmark_set/$pubkey/dark-wisp-marketplace-watchlist")
                     }
                 },
-                onCommunities = { navController.navigate(Routes.COMMUNITIES) },
                 marketplaceWatchlistPriceTracker = marketplaceWatchlistPriceTracker,
                 onListingClick = { event -> navController.navigate(marketplaceAddressRoute(event)) },
                 onDms = {
@@ -1189,8 +1259,6 @@ fun WispNavHost(
                 onScanResult = { route ->
                     navController.navigate(route)
                 },
-                onEnterAnonMode = onEnterAnonMode,
-                onExitAnonMode = onExitAnonMode,
                 accounts = accounts,
                 onSwitchAccount = onSwitchAccount,
                 onAddAccount = onAddAccount,
@@ -1202,41 +1270,7 @@ fun WispNavHost(
                 walletConfigured = walletViewModel.walletMode.collectAsState().value != com.darkwisp.app.repo.WalletMode.NONE,
                 walletBalanceMsats = (walletViewModel.walletState.collectAsState().value as? com.darkwisp.app.viewmodel.WalletState.Connected)?.balanceMsats,
                 onWalletRefresh = { walletViewModel.refreshState() },
-                onLogout = {
-                    var hasRemaining = false
-                    feedViewModel.beginAccountSwitch(
-                        beforeKeySwap = {
-                            groupListViewModel.reset()
-                            walletViewModel.suspendForAccountSwitch()
-                            walletViewModel.nwcRepo.clearConnection()
-                            walletViewModel.sparkRepo.clearMnemonic()
-                            walletViewModel.walletModeRepo.setMode(com.darkwisp.app.repo.WalletMode.NONE)
-                        },
-                        swapKey = { hasRemaining = authViewModel.logOut() },
-                        clearPersisted = true
-                    ) {
-                    groupListInitKey++
-                    if (hasRemaining) {
-                        // logOut() already switched to the first remaining account
-                        feedViewModel.reloadForNewAccount()
-                        relayViewModel.reload()
-                        blossomServersViewModel.reload()
-                        composeViewModel.reloadBlossomRepo()
-                        walletViewModel.refreshState()
-                        // initRelays() triggered by LOADING composable LaunchedEffect
-                        navController.navigate(Routes.LOADING) {
-                            popUpTo(0) { inclusive = true }
-                        }
-                    } else {
-                        // Full logout — reset UI preferences and refresh in-memory theme state
-                        com.darkwisp.app.repo.InterfacePreferences(context).reset()
-                        onInterfaceChanged()
-                        navController.navigate(Routes.SPLASH) {
-                            popUpTo(0) { inclusive = true }
-                        }
-                    }
-                    }
-                },
+                onLogout = performLogout,
                 onMediaServers = {
                     navController.navigate(Routes.BLOSSOM_SERVERS)
                 },
@@ -1289,9 +1323,7 @@ fun WispNavHost(
                 onRelayDetail = { url ->
                     navController.navigate("relay_detail/${java.net.URLEncoder.encode(url, "UTF-8")}")
                 },
-                onHashtagClick = { tag ->
-                    navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                },
+                onHashtagClick = openHashtag,
                 onViewSetFeed = { set ->
                     val encodedName = java.net.URLEncoder.encode(set.name, "UTF-8")
                     val encodedTags = java.net.URLEncoder.encode(set.hashtags.joinToString(","), "UTF-8")
@@ -1303,13 +1335,6 @@ fun WispNavHost(
                 onCurationClick = { author, dTag, relayHints ->
                     navController.navigate(curationSetRoute(author, dTag, relayHints))
                 },
-                onGroupRoom = { relayUrl, groupId ->
-                    val encodedRelay = android.util.Base64.encodeToString(
-                        relayUrl.toByteArray(Charsets.UTF_8),
-                        android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-                    )
-                    navController.navigate("group_room/$encodedRelay/${android.net.Uri.encode(groupId)}")
-                },
                 onLiveStreamClick = { hostPubkey, dTag, relayHint ->
                     val route = buildString {
                         append("live_stream/$hostPubkey/${android.net.Uri.encode(dTag)}")
@@ -1317,9 +1342,6 @@ fun WispNavHost(
                     }
                     navController.navigate(route)
                 },
-                fetchGroupPreview = { relayUrl, groupId ->
-                    groupListViewModel.fetchGroupPreview(relayUrl, groupId)
-                }
             )
         }
 
@@ -1531,7 +1553,7 @@ fun WispNavHost(
                 if (event != null || hiddenFromViewer) return@LaunchedEffect
                 val resolved = withTimeoutOrNull(15_000L) {
                     val addressRequest = launch {
-                        feedViewModel.eventRepo.requestAddressableEvent(
+                        feedViewModel.metadataFetcher.resolveAddress(
                             listingKind, author, dTag, relayHints
                         )
                     }
@@ -2026,16 +2048,26 @@ fun WispNavHost(
 
         composable(
             Routes.USER_PROFILE,
-            arguments = listOf(navArgument("pubkey") { type = NavType.StringType })
+            arguments = listOf(navArgument("pubkey") { type = NavType.StringType },
+                navArgument("hints") { type = NavType.StringType; defaultValue = "" })
         ) { backStackEntry ->
             val pubkey = backStackEntry.arguments?.getString("pubkey") ?: return@composable
+            val profileHints = backStackEntry.arguments?.getString("hints").orEmpty().split(",").filter(String::isNotBlank)
+            LaunchedEffect(pubkey, profileHints) {
+                if (profileHints.isNotEmpty() || feedViewModel.profileRepo.get(pubkey) == null) {
+                    val repo = feedViewModel.eventRepo
+                    feedViewModel.relayPool.discovery.resolve(com.darkwisp.app.nostr.SearchTarget.Profile(pubkey, profileHints)) { event, _ ->
+                        if (repo.isEventVisibleToUser(event)) repo.cacheEvent(event)
+                    }
+                }
+            }
             val isOwnProfile = pubkey == feedViewModel.getUserPubkey()
             val userProfileViewModel: UserProfileViewModel = viewModel()
             val profileStoryDmViewModel: DmConversationViewModel = viewModel()
-            val profileStoryContacts by feedViewModel.contactRepo.followList.collectAsState()
-            var profileStoryShareEvent by remember { mutableStateOf<NostrEvent?>(null) }
-            var profileStoryComposerQuotedEvent by remember { mutableStateOf<NostrEvent?>(null) }
-            var showProfileStoryComposer by remember { mutableStateOf(false) }
+            var sharedSource by remember(npub) { mutableStateOf<NostrEvent?>(null) }
+            sharedSource?.let { source ->
+                SharePublicSource(source, feedViewModel, profileStoryDmViewModel, activeSigner) { sharedSource = null }
+            }
             LaunchedEffect(pubkey) {
                 userProfileViewModel.loadProfile(
                     pubkey = pubkey,
@@ -2063,6 +2095,7 @@ fun WispNavHost(
             var showProfileEmojiLibrary by remember { mutableStateOf(false) }
             UserProfileScreen(
                 viewModel = userProfileViewModel,
+                onHashtagClick = openHashtag,
                 contactRepo = feedViewModel.contactRepo,
                 relayPool = feedViewModel.relayPool,
                 onBack = { navController.popBackStack() },
@@ -2172,25 +2205,17 @@ fun WispNavHost(
                 onOpenEmojiLibrary = { showProfileEmojiLibrary = true },
                 onSearchAuthor = {
                     val authorProfile = userProfileViewModel.profile.value
-                        ?: ProfileData(pubkey = pubkey, name = null, displayName = null, about = null, picture = null, nip05 = null, banner = null, lud16 = null, updatedAt = 0)
-                    searchViewModel.prepareAuthorSearch(authorProfile)
-                    navController.navigate(Routes.SEARCH) {
-                        popUpTo(Routes.FEED) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
+                    // Keep the exact profile entry and its scroll position under this search.
+                    searchViewModel.prepareAuthorSearch(authorProfile?.takeIf { it.pubkey == pubkey }
+                        ?: ProfileData(pubkey = pubkey, name = null, displayName = null, about = null,
+                            picture = null, nip05 = null, banner = null, lud16 = null, updatedAt = 0))
+                    navController.navigate(Routes.SEARCH) { launchSingleTop = true }
                 },
                 onPayInvoice = { bolt11 -> feedViewModel.payInvoice(bolt11) },
-                onGroupRoom = { relayUrl, groupId ->
-                    val encodedRelay = android.util.Base64.encodeToString(
-                        relayUrl.toByteArray(Charsets.UTF_8),
-                        android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-                    )
-                    navController.navigate("group_room/$encodedRelay/${android.net.Uri.encode(groupId)}")
-                },
                 onOpenStorefront = { navController.navigate("marketplace/seller/$pubkey") },
+                    onCatalog = launchCatalog,
                 onMarketplaceListingClick = { event -> navController.navigate(marketplaceAddressRoute(event)) },
-                onShareAsStory = { event -> profileStoryShareEvent = event },
+                onShareAsStory = { sharedSource = it },
                 storyRepo = feedViewModel.storyRepo,
                 onReactStory = { storyEvent, emoji -> feedViewModel.toggleReaction(storyEvent, emoji) },
                 onQuickReplyStory = { authorPubkey, message ->
@@ -2214,7 +2239,6 @@ fun WispNavHost(
                     }
                     navController.navigate(route)
                 },
-                fetchGroupPreview = { relayUrl, groupId -> groupListViewModel.fetchGroupPreview(relayUrl, groupId) },
                 onAddEmojiSet = { pk, dTag -> feedViewModel.addSetToEmojiList(pk, dTag) },
                 onRemoveEmojiSet = { pk, dTag -> feedViewModel.removeSetFromEmojiList(pk, dTag) },
                 isEmojiSetAdded = { pk, dTag ->
@@ -2222,62 +2246,6 @@ fun WispNavHost(
                     feedViewModel.customEmojiRepo.userEmojiList.value?.setReferences?.contains(ref) ?: false
                 }
             )
-            profileStoryShareEvent?.let { sharedEvent ->
-                com.darkwisp.app.ui.component.StoryShareSheet(
-                    event = sharedEvent,
-                    contacts = profileStoryContacts,
-                    eventRepo = feedViewModel.eventRepo,
-                    onSendToRecipient = { recipientPubkey, message ->
-                        profileStoryDmViewModel.sendOneOffNip17(
-                            recipientPubkey = recipientPubkey,
-                            message = message,
-                            dmRepository = feedViewModel.dmRepo,
-                            relayListRepository = feedViewModel.relayListRepo,
-                            relayPool = feedViewModel.relayPool,
-                            powPreferences = feedViewModel.powPrefs,
-                            myPubkeyHex = feedViewModel.getUserPubkey(),
-                            signer = activeSigner
-                        )
-                    },
-                    onAddToOwnStory = {
-                        profileStoryComposerQuotedEvent = sharedEvent
-                        profileStoryShareEvent = null
-                        showProfileStoryComposer = true
-                    },
-                    onDismiss = { profileStoryShareEvent = null }
-                )
-            }
-            if (showProfileStoryComposer) {
-                com.darkwisp.app.ui.component.StoryComposerDialog(
-                    eventRepo = feedViewModel.eventRepo,
-                    defaultAutoDelete = feedViewModel.interfacePrefs.isAutoDeleteExpiredStories(),
-                    initialQuotedEvent = profileStoryComposerQuotedEvent,
-                    onPublish = { rawBytes, sourceMime, isVideo, dim, durationSeconds, caption, title, contentWarning, overlays, link, keepStory ->
-                        feedViewModel.publishStory(
-                            rawBytes = rawBytes,
-                            sourceMime = sourceMime,
-                            isVideo = isVideo,
-                            dim = dim,
-                            durationSeconds = durationSeconds,
-                            caption = caption,
-                            title = title,
-                            contentWarning = contentWarning,
-                            overlays = overlays,
-                            link = link,
-                            keepStory = keepStory
-                        )
-                    },
-                    onPublished = {
-                        showProfileStoryComposer = false
-                        profileStoryComposerQuotedEvent = null
-                        feedViewModel.refreshStories()
-                    },
-                    onDismiss = {
-                        showProfileStoryComposer = false
-                        profileStoryComposerQuotedEvent = null
-                    }
-                )
-            }
             if (showProfileEmojiLibrary) {
                 com.darkwisp.app.ui.component.EmojiLibrarySheet(
                     currentEmojis = profileUnicodeEmojis,
@@ -2351,7 +2319,11 @@ fun WispNavHost(
                     navController.navigate("profile/$pubkey")
                 },
                 onNoteClick = { event ->
-                    navController.navigate("thread/${event.id}")
+                    when {
+                        Nip99.isMarketplaceKind(event.kind) -> navController.navigate(marketplaceAddressRoute(event))
+                        event.kind in 30000..39999 -> navController.navigate(addressableContentRoute(event.kind, event.pubkey, com.darkwisp.app.nostr.Nip23.dTag(event)))
+                        else -> navController.navigate("thread/${event.id}")
+                    }
                 },
                 onQuotedNoteClick = { eventId ->
                     val referencedEvent = feedViewModel.eventRepo.getEvent(eventId)
@@ -2396,9 +2368,7 @@ fun WispNavHost(
                 onToggleFollow = { pubkey ->
                     feedViewModel.toggleFollow(pubkey)
                 },
-                onHashtagClick = { tag ->
-                    navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                },
+                onHashtagClick = openHashtag,
                 onBlockUser = { pubkey ->
                     feedViewModel.blockUser(pubkey)
                 },
@@ -2422,9 +2392,8 @@ fun WispNavHost(
             val legacyDmEnabled by feedViewModel.interfacePrefs.legacyDmEnabled.collectAsState()
             LaunchedEffect(Unit) {
                 refreshInboxSubscriptionsIfStale()
-                // Decrypt pending gift wraps when signer is available
-                activeSigner?.let { dmListViewModel.decryptPending(it) }
-                dmListViewModel.markDmsRead()
+                // Retry temporary signer failures on inbox entry.
+                activeSigner?.let { dmListViewModel.decryptPending(it, retry = true) }
                 // Fetch profile metadata for all DM peers
                 val allParticipants = dmListViewModel.conversationList.value.flatMap { it.participants }
                 for (pubkey in allParticipants) {
@@ -2451,21 +2420,13 @@ fun WispNavHost(
             )
         }
 
+        // Old back stacks may still carry these destinations after an update.
+        // Consume them without opening a room, fetching invites or leaving groups.
         composable(Routes.COMMUNITIES) {
-            com.darkwisp.app.ui.screen.Nip29GroupsScreen(
-                viewModel = groupListViewModel,
-                relayPool = feedViewModel.relayPool,
-                signer = activeSigner,
-                contactRepo = feedViewModel.contactRepo,
-                eventRepository = feedViewModel.eventRepo,
-                onOpenGroup = { relayUrl, groupId, inviteCode ->
-                    val encodedRelay = android.util.Base64.encodeToString(
-                        relayUrl.toByteArray(Charsets.UTF_8),
-                        android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-                    )
-                    navController.navigate("group_room/$encodedRelay/${android.net.Uri.encode(groupId)}?inviteCode=${android.net.Uri.encode(inviteCode.orEmpty())}")
-                }
-            )
+            LaunchedEffect(Unit) { navController.navigate(Routes.FEED) {
+                popUpTo(Routes.COMMUNITIES) { inclusive = true }
+                launchSingleTop = true
+            } }
         }
 
         composable(
@@ -2476,260 +2437,11 @@ fun WispNavHost(
                 navArgument("scrollTo") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("inviteCode") { type = NavType.StringType; defaultValue = "" }
             )
-        ) { backStackEntry ->
-            val encodedRelay = backStackEntry.arguments?.getString("encodedRelay") ?: return@composable
-            val groupId = backStackEntry.arguments?.getString("groupId") ?: return@composable
-            val scrollToMessageId = backStackEntry.arguments?.getString("scrollTo")
-            val initialInviteCode = backStackEntry.arguments?.getString("inviteCode")?.takeIf { it.isNotBlank() }
-            val relayUrl = String(
-                android.util.Base64.decode(encodedRelay, android.util.Base64.URL_SAFE),
-                Charsets.UTF_8
-            )
-            val groupRoomViewModel: com.darkwisp.app.viewmodel.GroupRoomViewModel = viewModel()
-            // Pre-compute from current repo state so the first composition doesn't flash
-            // the join screen for groups the user has already joined.
-            val initialRoom = remember(relayUrl, groupId) {
-                feedViewModel.groupRepo.getRoom(relayUrl, groupId)
-            }
-            LaunchedEffect(relayUrl, groupId) {
-                groupRoomViewModel.init(groupId, relayUrl, feedViewModel.groupRepo, feedViewModel.relayPool)
-                feedViewModel.metadataFetcher.queueProfileFetch(feedViewModel.getUserPubkey() ?: "")
-                groupListViewModel.markGroupRead(relayUrl, groupId)
-            }
-            // Only subscribe eagerly if the group is already joined locally —
-            // otherwise messages arrive before the room exists in the repo and get
-            // silently dropped.  joinGroup/silentJoin handle their own subscriptions.
-            DisposableEffect(relayUrl, groupId) {
-                if (initialRoom != null) {
-                    groupListViewModel.subscribeToGroup(relayUrl, groupId)
-                }
-                onDispose {
-                    groupListViewModel.markGroupRead(relayUrl, groupId)
-                    groupListViewModel.unsubscribeFromGroup(relayUrl, groupId)
-                }
-            }
-            val groupRoomContext = LocalContext.current
-            val groupRoomUploadScope = rememberCoroutineScope()
-            var groupRoomUploadProgress by remember { mutableStateOf<String?>(null) }
-            var groupRoomZapTarget by remember { mutableStateOf<com.darkwisp.app.nostr.NostrEvent?>(null) }
-            var groupRoomZapInitialSats by remember { mutableStateOf<Int?>(null) }
-            var showGroupRoomEmojiLibrary by remember { mutableStateOf(false) }
-            val groupRoomResolvedEmojis by feedViewModel.customEmojiRepo.resolvedEmojis.collectAsState()
-            val groupRoomUnicodeEmojis by feedViewModel.customEmojiRepo.sortedUnicodeEmojis.collectAsState()
-            val groupRoomZapVersion by feedViewModel.eventRepo.zapVersion.collectAsState()
-            val groupRoomZapInProgress by feedViewModel.zapInProgress.collectAsState()
-            var groupRoomZapAnimatingIds by remember { mutableStateOf(emptySet<String>()) }
-            LaunchedEffect(Unit) {
-                feedViewModel.zapSuccess.collect { eventId ->
-                    groupRoomZapAnimatingIds = groupRoomZapAnimatingIds + eventId
-                    kotlinx.coroutines.delay(1500)
-                    groupRoomZapAnimatingIds = groupRoomZapAnimatingIds - eventId
-                }
-            }
-            val isNwcConnected = feedViewModel.activeWalletProvider.hasConnection()
-
-            if (groupRoomZapTarget != null) {
-                val zapRecipient = groupRoomZapTarget!!.pubkey
-                var recipientHasDmRelays by remember(zapRecipient) {
-                    mutableStateOf(feedViewModel.relayListRepo.hasDmRelays(zapRecipient))
-                }
-                if (feedViewModel.relayPool.hasDmRelays() && !recipientHasDmRelays) {
-                    LaunchedEffect(zapRecipient) {
-                        recipientHasDmRelays = feedViewModel.fetchDmRelaysIfMissing(zapRecipient)
-                    }
-                }
-                ZapDialog(
-                    isWalletConnected = isNwcConnected,
-                    onDismiss = {
-                        groupRoomZapTarget = null
-                        groupRoomZapInitialSats = null
-                    },
-                    onZap = { amountMsats, message, isAnonymous, isPrivate ->
-                        val event = groupRoomZapTarget ?: return@ZapDialog
-                        groupRoomZapTarget = null
-                        groupRoomZapInitialSats = null
-                        feedViewModel.sendZap(event, amountMsats, message, isAnonymous, isPrivate)
-                    },
-                    onGoToWallet = { navController.navigate(Routes.WALLET) },
-                    zapPrefsRepo = feedViewModel.zapPrefs,
-                    canPrivateZap = feedViewModel.hasLocalKeypair && feedViewModel.relayPool.hasDmRelays() && recipientHasDmRelays,
-                    initialSatsHint = groupRoomZapInitialSats,
-                    recipientPubkey = groupRoomZapTarget?.pubkey,
-                    recipientHasLud16 = (groupRoomZapTarget?.pubkey)?.let { zapRecipientHasLud16(feedViewModel, it) } ?: true,
-                    fetchPaymentTargets = feedViewModel::fetchPaymentTargets,
-                    profileLookup = { feedViewModel.profileRepo.get(it) }
-                )
-            }
-            val groupRoomMediaLauncher = rememberLauncherForActivityResult(
-                androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia()
-            ) { uris ->
-                if (uris.isNotEmpty()) {
-                    groupRoomUploadScope.launch {
-                        val total = uris.size
-                        for ((index, uri) in uris.withIndex()) {
-                            try {
-                                groupRoomUploadProgress = if (total > 1) "Uploading ${index + 1}/$total..." else "Uploading..."
-                                val bytes = groupRoomContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                                    ?: continue
-                                val mimeType = groupRoomContext.contentResolver.getType(uri) ?: "application/octet-stream"
-                                val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "bin"
-                                val url = feedViewModel.blossomRepo.uploadMedia(bytes, mimeType, ext, activeSigner)
-                                groupRoomViewModel.appendToText(url)
-                            } catch (_: Exception) { }
-                        }
-                        groupRoomUploadProgress = null
-                    }
-                }
-            }
-            com.darkwisp.app.ui.screen.GroupRoomScreen(
-                viewModel = groupRoomViewModel,
-                initialRoom = initialRoom,
-                scrollToMessageId = scrollToMessageId,
-                initialInviteCode = initialInviteCode,
-                relayPool = feedViewModel.relayPool,
-                eventRepo = feedViewModel.eventRepo,
-                translationRepo = feedViewModel.translationRepo,
-                signer = activeSigner,
-                onBack = { navController.popBackStack() },
-                onProfileClick = { pk -> navController.navigate("profile/$pk") },
-                onNoteClick = { eventId ->
-                    val referencedEvent = feedViewModel.eventRepo.getEvent(eventId)
-                    if (referencedEvent != null && com.darkwisp.app.nostr.Stories.isStoryEvent(referencedEvent)) {
-                        navController.navigate("story_view/$eventId")
-                    } else {
-                        navController.navigate("thread/$eventId")
-                    }
-                },
-                onGroupDetail = { navController.navigate("group_detail/$encodedRelay/${android.net.Uri.encode(groupId)}") },
-                onJoin = { inviteCode -> groupListViewModel.joinGroup(relayUrl, groupId, activeSigner, inviteCode) },
-                onAlreadyMember = { groupListViewModel.silentJoin(relayUrl, groupId, activeSigner) },
-                fetchGroupPreview = { rUrl, gId -> groupListViewModel.fetchGroupPreview(rUrl, gId) },
-                onPickMedia = {
-                    groupRoomMediaLauncher.launch(
-                        androidx.activity.result.PickVisualMediaRequest(
-                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo
-                        )
-                    )
-                },
-                onUploadMedia = { uris, onUrl ->
-                    groupRoomUploadScope.launch {
-                        val total = uris.size
-                        for ((index, uri) in uris.withIndex()) {
-                            try {
-                                groupRoomUploadProgress = if (total > 1) "Uploading ${index + 1}/$total..." else "Uploading..."
-                                val bytes = groupRoomContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                                    ?: continue
-                                val mimeType = groupRoomContext.contentResolver.getType(uri) ?: "application/octet-stream"
-                                val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "bin"
-                                val url = feedViewModel.blossomRepo.uploadMedia(bytes, mimeType, ext, activeSigner)
-                                onUrl(url)
-                            } catch (_: Exception) { }
-                        }
-                        groupRoomUploadProgress = null
-                    }
-                },
-                uploadProgress = groupRoomUploadProgress,
-                myPubkey = feedViewModel.getUserPubkey(),
-                onZap = { msgId, senderPubkey ->
-                    groupRoomZapInitialSats = null
-                    groupRoomZapTarget = com.darkwisp.app.nostr.NostrEvent(
-                        id = msgId,
-                        pubkey = senderPubkey,
-                        created_at = 0L,
-                        kind = com.darkwisp.app.nostr.Nip29.KIND_CHAT_MESSAGE,
-                        tags = listOf(listOf("h", groupId)),
-                        content = "",
-                        sig = ""
-                    )
-                    feedViewModel.relayPool.sendToRelayOrEphemeral(
-                        relayUrl,
-                        com.darkwisp.app.nostr.ClientMessage.req(
-                            subscriptionId = "zap-rcpt-grp-${msgId.take(12)}",
-                            filter = com.darkwisp.app.nostr.Filter(kinds = listOf(9735), eTags = listOf(msgId))
-                        ),
-                        skipBadCheck = true
-                    )
-                },
-                onZapPreset = { msgId, senderPubkey, sats ->
-                    groupRoomZapInitialSats = sats
-                    groupRoomZapTarget = com.darkwisp.app.nostr.NostrEvent(
-                        id = msgId,
-                        pubkey = senderPubkey,
-                        created_at = 0L,
-                        kind = com.darkwisp.app.nostr.Nip29.KIND_CHAT_MESSAGE,
-                        tags = listOf(listOf("h", groupId)),
-                        content = "",
-                        sig = ""
-                    )
-                    feedViewModel.relayPool.sendToRelayOrEphemeral(
-                        relayUrl,
-                        com.darkwisp.app.nostr.ClientMessage.req(
-                            subscriptionId = "zap-rcpt-grp-${msgId.take(12)}",
-                            filter = com.darkwisp.app.nostr.Filter(kinds = listOf(9735), eTags = listOf(msgId))
-                        ),
-                        skipBadCheck = true
-                    )
-                },
-                resolvedEmojis = groupRoomResolvedEmojis,
-                unicodeEmojis = groupRoomUnicodeEmojis,
-                zapVersion = groupRoomZapVersion,
-                zapAnimatingIds = groupRoomZapAnimatingIds,
-                zapInProgressIds = groupRoomZapInProgress,
-                onOpenEmojiLibrary = { showGroupRoomEmojiLibrary = true },
-                onFollowAuthor = { pubkey -> feedViewModel.toggleFollow(pubkey) },
-                onBlockAuthor = { pubkey -> feedViewModel.blockUser(pubkey) },
-                isFollowing = { pubkey -> feedViewModel.contactRepo.isFollowing(pubkey) },
-                noteActions = remember {
-                    com.darkwisp.app.ui.component.NoteActions(
-                        onMarketplaceListingClick = { event -> navController.navigate(marketplaceAddressRoute(event)) },
-                        onArticleClick = { kind, author, dTag ->
-                            navController.navigate(addressableContentRoute(kind, author, dTag))
-                        },
-                        onCurationClick = { author, dTag, relayHints ->
-                            navController.navigate(curationSetRoute(author, dTag, relayHints))
-                        },
-                        nip05Repo = feedViewModel.nip05Repo,
-                        onPayInvoice = { bolt11 -> feedViewModel.payInvoice(bolt11) },
-                        onNoteClick = { eventId ->
-                    val referencedEvent = feedViewModel.eventRepo.getEvent(eventId)
-                    if (referencedEvent != null && com.darkwisp.app.nostr.Stories.isStoryEvent(referencedEvent)) {
-                        navController.navigate("story_view/$eventId")
-                    } else {
-                        navController.navigate("thread/$eventId")
-                    }
-                },
-                        onAddEmojiSet = { pk, dTag -> feedViewModel.addSetToEmojiList(pk, dTag) },
-                        onRemoveEmojiSet = { pk, dTag -> feedViewModel.removeSetFromEmojiList(pk, dTag) },
-                        isEmojiSetAdded = { pk, dTag ->
-                            val ref = com.darkwisp.app.nostr.Nip30.buildSetReference(pk, dTag)
-                            feedViewModel.customEmojiRepo.userEmojiList.value?.setReferences?.contains(ref) ?: false
-                        },
-                        resolvedEmojisProvider = { feedViewModel.customEmojiRepo.resolvedEmojis.value },
-                        unicodeEmojisProvider = { feedViewModel.customEmojiRepo.sortedUnicodeEmojis.value },
-                        onOpenEmojiLibrary = { showGroupRoomEmojiLibrary = true }
-                    )
-                },
-                onEmojiUsed = { feedViewModel.customEmojiRepo.recordEmojiUsage(it) }
-            )
-            if (showGroupRoomEmojiLibrary) {
-                val groupRoomSheetUnicodeEmojis by feedViewModel.customEmojiRepo.unicodeEmojis.collectAsState()
-                val groupRoomSheetResolvedEmojis by feedViewModel.customEmojiRepo.resolvedEmojis.collectAsState()
-                com.darkwisp.app.ui.component.EmojiLibrarySheet(
-                    currentEmojis = groupRoomSheetUnicodeEmojis,
-                    customEmojiMap = groupRoomSheetResolvedEmojis,
-                    onAddEmojis = { emojis ->
-                        emojis.forEach { feedViewModel.customEmojiRepo.addUnicodeEmoji(it) }
-                        if (emojis.isNotEmpty()) pendingEmojiReactCallback?.invoke(emojis.first())
-                        pendingEmojiReactCallback = null
-                    },
-                    onCustomEmojiPick = { shortcode ->
-                        pendingEmojiReactCallback?.invoke(":$shortcode:")
-                        pendingEmojiReactCallback = null
-                        showGroupRoomEmojiLibrary = false
-                    },
-                    onDismiss = { showGroupRoomEmojiLibrary = false; pendingEmojiReactCallback = null }
-                )
-            }
+        ) {
+            LaunchedEffect(Unit) { navController.navigate(Routes.FEED) {
+                popUpTo(Routes.GROUP_ROOM) { inclusive = true }
+                launchSingleTop = true
+            } }
         }
 
         composable(
@@ -2738,61 +2450,11 @@ fun WispNavHost(
                 navArgument("encodedRelay") { type = NavType.StringType },
                 navArgument("groupId") { type = NavType.StringType }
             )
-        ) { backStackEntry ->
-            val encodedRelay = backStackEntry.arguments?.getString("encodedRelay") ?: return@composable
-            val groupId = backStackEntry.arguments?.getString("groupId") ?: return@composable
-            val relayUrl = String(
-                android.util.Base64.decode(encodedRelay, android.util.Base64.URL_SAFE),
-                Charsets.UTF_8
-            )
-            val groupDetailContext = LocalContext.current
-            val groupPictureUploadScope = rememberCoroutineScope()
-            var pendingPictureCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
-            val groupPictureLauncher = rememberLauncherForActivityResult(
-                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
-            ) { uri ->
-                val callback = pendingPictureCallback ?: return@rememberLauncherForActivityResult
-                pendingPictureCallback = null
-                uri ?: run { callback(""); return@rememberLauncherForActivityResult }
-                groupPictureUploadScope.launch {
-                    try {
-                        val bytes = groupDetailContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                            ?: return@launch
-                        val mimeType = groupDetailContext.contentResolver.getType(uri) ?: "image/jpeg"
-                        val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "jpg"
-                        val url = feedViewModel.blossomRepo.uploadMedia(bytes, mimeType, ext, activeSigner)
-                        callback(url)
-                    } catch (_: Exception) { callback("") }
-                }
-            }
-            com.darkwisp.app.ui.screen.GroupDetailScreen(
-                groupId = groupId,
-                relayUrl = relayUrl,
-                groupListViewModel = groupListViewModel,
-                eventRepo = feedViewModel.eventRepo,
-                myPubkey = feedViewModel.getUserPubkey(),
-                signer = activeSigner,
-                relayPool = feedViewModel.relayPool,
-                onBack = { navController.popBackStack() },
-                onLeave = {
-                    navController.navigate(Routes.DM_LIST) {
-                        popUpTo(Routes.DM_LIST) { inclusive = false }
-                    }
-                },
-                onDelete = {
-                    navController.navigate(Routes.DM_LIST) {
-                        popUpTo(Routes.DM_LIST) { inclusive = false }
-                    }
-                },
-                onPickPicture = { callback ->
-                    pendingPictureCallback = callback
-                    groupPictureLauncher.launch(
-                        androidx.activity.result.PickVisualMediaRequest(
-                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
-                        )
-                    )
-                }
-            )
+        ) {
+            LaunchedEffect(Unit) { navController.navigate(Routes.FEED) {
+                popUpTo(Routes.GROUP_DETAIL) { inclusive = true }
+                launchSingleTop = true
+            } }
         }
 
         composable(
@@ -3094,6 +2756,8 @@ fun WispNavHost(
                 }
             } else {
                 val storyReplyDmViewModel: DmConversationViewModel = viewModel()
+                val storyZapIds by feedViewModel.zapInProgress.collectAsState()
+                var directZap by remember(story.id, activeSigner) { mutableStateOf<NostrEvent?>(null) }
                 val directGroup = remember(story) {
                     com.darkwisp.app.repo.StoryAuthorGroup(
                         pubkey = story.author,
@@ -3108,6 +2772,9 @@ fun WispNavHost(
                     currentUserPubkey = feedViewModel.getUserPubkey(),
                     eventRepo = feedViewModel.eventRepo,
                     onMarkSeen = { storyId -> feedViewModel.markStorySeen(storyId) },
+                    onZap = { directZap = it },
+                    zapDialogOpen = directZap != null,
+                    zapInProgress = storyZapIds,
                     onReact = { event, emoji -> feedViewModel.toggleReaction(event, emoji) },
                     onQuickReply = { authorPubkey, storyId, text ->
                         val nevent = Nip19.neventEncode(
@@ -3164,6 +2831,34 @@ fun WispNavHost(
                     onDismiss = { navController.popBackStack() },
                     initialStoryId = story.id
                 )
+                if (directZap != null) {
+                    val directStoryZapRecipient = directZap!!.pubkey
+                    val directStoryUserHasDmRelays = feedViewModel.relayPool.hasDmRelays()
+                    var directStoryRecipientHasDmRelays by remember(directStoryZapRecipient) {
+                        mutableStateOf(feedViewModel.relayListRepo.hasDmRelays(directStoryZapRecipient))
+                    }
+                    if (directStoryUserHasDmRelays && !directStoryRecipientHasDmRelays) {
+                        LaunchedEffect(directStoryZapRecipient) {
+                            directStoryRecipientHasDmRelays = feedViewModel.fetchDmRelaysIfMissing(directStoryZapRecipient)
+                        }
+                    }
+                    ZapDialog(
+                        isWalletConnected = feedViewModel.activeWalletProvider.hasConnection(),
+                        onDismiss = { directZap = null },
+                        onZap = { amountMsats, message, isAnonymous, isPrivate ->
+                            val event = directZap ?: return@ZapDialog
+                            directZap = null
+                            feedViewModel.sendZap(event, amountMsats, message, isAnonymous, isPrivate)
+                        },
+                        onGoToWallet = { navController.navigate(Routes.WALLET) },
+                        zapPrefsRepo = feedViewModel.zapPrefs,
+                        canPrivateZap = feedViewModel.hasLocalKeypair && directStoryUserHasDmRelays && directStoryRecipientHasDmRelays,
+                        recipientPubkey = directZap?.pubkey,
+                        recipientHasLud16 = (directZap?.pubkey)?.let { zapRecipientHasLud16(feedViewModel, it) } ?: true,
+                        fetchPaymentTargets = feedViewModel::fetchPaymentTargets,
+                        profileLookup = { feedViewModel.profileRepo.get(it) }
+                    )
+                }
             }
         }
 
@@ -3172,6 +2867,7 @@ fun WispNavHost(
             arguments = listOf(
                 navArgument("eventId") { type = NavType.StringType },
                 navArgument("relays") { type = NavType.StringType; defaultValue = "" },
+                navArgument("hintAuthor") { type = NavType.StringType; defaultValue = "" },
                 navArgument("focusId") { type = NavType.StringType; defaultValue = "" }
             )
         ) { backStackEntry ->
@@ -3195,8 +2891,9 @@ fun WispNavHost(
                     subManager = feedViewModel.subManager,
                     metadataFetcher = feedViewModel.metadataFetcher,
                     muteRepo = feedViewModel.muteRepo,
-                    topRelayUrls = (notificationRelayHints + feedViewModel.getScoredRelays().take(5).map { it.url })
-                        .distinct().take(8),
+                    topRelayUrls = feedViewModel.getScoredRelays().take(5).map { it.url },
+                    explicitHints = notificationRelayHints,
+                    hintedAuthor = backStackEntry.arguments?.getString("hintAuthor")?.takeIf { it.matches(Regex("[0-9a-f]{64}")) },
                     relayListRepo = feedViewModel.relayListRepo,
                     relayHintStore = feedViewModel.relayHintStore,
                     spamClassifier = feedViewModel.nspamClassifier,
@@ -3258,7 +2955,12 @@ fun WispNavHost(
             val threadPinnedIds by feedViewModel.pinRepo.pinnedIds.collectAsState()
             val threadResolvedEmojis by feedViewModel.customEmojiRepo.resolvedEmojis.collectAsState()
             val threadUnicodeEmojis by feedViewModel.customEmojiRepo.sortedUnicodeEmojis.collectAsState()
+            var threadSource by remember(npub) { mutableStateOf<NostrEvent?>(null) }
+            threadSource?.let { source ->
+                SharePublicSource(source, feedViewModel, viewModel(), activeSigner) { threadSource = null }
+            }
             ThreadScreen(
+                onShareAsStory = { threadSource = it },
                 viewModel = threadViewModel,
                 eventRepo = feedViewModel.eventRepo,
                 contactRepo = feedViewModel.contactRepo,
@@ -3322,9 +3024,7 @@ fun WispNavHost(
                 onTogglePin = { eventId -> feedViewModel.togglePin(eventId) },
                 onDeleteEvent = { eventId, kind -> feedViewModel.deleteEvent(eventId, kind) },
                 onAddToList = { eventId -> addToListEventId = eventId },
-                onHashtagClick = { tag ->
-                    navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                },
+                onHashtagClick = openHashtag,
                 onRelayClick = { url ->
                     feedViewModel.setSelectedRelay(url)
                     feedViewModel.setFeedType(FeedType.RELAY)
@@ -3342,13 +3042,6 @@ fun WispNavHost(
                 onOpenEmojiLibrary = { showThreadEmojiLibrary = true },
                 onPollVote = { pollId, optionIds -> feedViewModel.publishPollVote(pollId, optionIds) },
                 onPayInvoice = { bolt11 -> feedViewModel.payInvoice(bolt11) },
-                onGroupRoom = { relayUrl, groupId ->
-                    val encodedRelay = android.util.Base64.encodeToString(
-                        relayUrl.toByteArray(Charsets.UTF_8),
-                        android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-                    )
-                    navController.navigate("group_room/$encodedRelay/${android.net.Uri.encode(groupId)}")
-                },
                 onLiveStreamClick = { hostPubkey, dTag, relayHint ->
                     val route = buildString {
                         append("live_stream/$hostPubkey/${android.net.Uri.encode(dTag)}")
@@ -3356,7 +3049,6 @@ fun WispNavHost(
                     }
                     navController.navigate(route)
                 },
-                fetchGroupPreview = { relayUrl, groupId -> groupListViewModel.fetchGroupPreview(relayUrl, groupId) },
                 onAddEmojiSet = { pubkey, dTag -> feedViewModel.addSetToEmojiList(pubkey, dTag) },
                 onRemoveEmojiSet = { pubkey, dTag -> feedViewModel.removeSetFromEmojiList(pubkey, dTag) },
                 isEmojiSetAdded = { pubkey, dTag ->
@@ -3393,8 +3085,7 @@ fun WispNavHost(
             Routes.HASHTAG_FEED,
             arguments = listOf(navArgument("tag") { type = NavType.StringType })
         ) { backStackEntry ->
-            val encodedTag = backStackEntry.arguments?.getString("tag") ?: return@composable
-            val tag = java.net.URLDecoder.decode(encodedTag, "UTF-8")
+            val tag = backStackEntry.arguments?.getString("tag")?.let(::normalizeHashtag) ?: return@composable
             val hashtagFeedViewModel: HashtagFeedViewModel = viewModel()
             LaunchedEffect(tag) {
                 hashtagFeedViewModel.loadHashtag(
@@ -3491,9 +3182,7 @@ fun WispNavHost(
                     isFollowing = { pubkey -> feedViewModel.contactRepo.isFollowing(pubkey) },
                     userPubkey = feedViewModel.getUserPubkey(),
                     nip05Repo = feedViewModel.nip05Repo,
-                    onHashtagClick = { clickedTag ->
-                        navController.navigate("hashtag/${java.net.URLEncoder.encode(clickedTag, "UTF-8")}")
-                    },
+                    onHashtagClick = openHashtag,
                     onRelayClick = { url ->
                         feedViewModel.setSelectedRelay(url)
                         feedViewModel.setFeedType(FeedType.RELAY)
@@ -3507,21 +3196,6 @@ fun WispNavHost(
                     },
                     onPayInvoice = { bolt11 -> feedViewModel.payInvoice(bolt11) },
                     onPollVote = { pollId, optionIds -> feedViewModel.publishPollVote(pollId, optionIds) },
-                    onGroupRoom = { relayUrl, groupId ->
-                    val encodedRelay = android.util.Base64.encodeToString(
-                        relayUrl.toByteArray(Charsets.UTF_8),
-                        android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-                    )
-                    navController.navigate("group_room/$encodedRelay/${android.net.Uri.encode(groupId)}")
-                },
-                    groupMetadataProvider = { relayUrl, groupId -> feedViewModel.groupRepo.getRoom(relayUrl, groupId)?.metadata },
-                    fetchGroupPreview = { relayUrl, groupId -> groupListViewModel.fetchGroupPreview(relayUrl, groupId) },
-                    onAddEmojiSet = { pubkey, dTag -> feedViewModel.addSetToEmojiList(pubkey, dTag) },
-                    onRemoveEmojiSet = { pubkey, dTag -> feedViewModel.removeSetFromEmojiList(pubkey, dTag) },
-                    isEmojiSetAdded = { pubkey, dTag ->
-                        val ref = com.darkwisp.app.nostr.Nip30.buildSetReference(pubkey, dTag)
-                        feedViewModel.customEmojiRepo.userEmojiList.value?.setReferences?.contains(ref) ?: false
-                    },
                     resolvedEmojisProvider = { feedViewModel.customEmojiRepo.resolvedEmojis.value },
                     unicodeEmojisProvider = { feedViewModel.customEmojiRepo.sortedUnicodeEmojis.value }
                 )
@@ -3667,9 +3341,7 @@ fun WispNavHost(
                     isFollowing = { pubkey -> feedViewModel.contactRepo.isFollowing(pubkey) },
                     userPubkey = feedViewModel.getUserPubkey(),
                     nip05Repo = feedViewModel.nip05Repo,
-                    onHashtagClick = { clickedTag ->
-                        navController.navigate("hashtag/${java.net.URLEncoder.encode(clickedTag, "UTF-8")}")
-                    },
+                    onHashtagClick = openHashtag,
                     onRelayClick = { url ->
                         feedViewModel.setSelectedRelay(url)
                         feedViewModel.setFeedType(FeedType.RELAY)
@@ -3683,21 +3355,6 @@ fun WispNavHost(
                     },
                     onPayInvoice = { bolt11 -> feedViewModel.payInvoice(bolt11) },
                     onPollVote = { pollId, optionIds -> feedViewModel.publishPollVote(pollId, optionIds) },
-                    onGroupRoom = { relayUrl, groupId ->
-                    val encodedRelay = android.util.Base64.encodeToString(
-                        relayUrl.toByteArray(Charsets.UTF_8),
-                        android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-                    )
-                    navController.navigate("group_room/$encodedRelay/${android.net.Uri.encode(groupId)}")
-                },
-                    groupMetadataProvider = { relayUrl, groupId -> feedViewModel.groupRepo.getRoom(relayUrl, groupId)?.metadata },
-                    fetchGroupPreview = { relayUrl, groupId -> groupListViewModel.fetchGroupPreview(relayUrl, groupId) },
-                    onAddEmojiSet = { pubkey, dTag -> feedViewModel.addSetToEmojiList(pubkey, dTag) },
-                    onRemoveEmojiSet = { pubkey, dTag -> feedViewModel.removeSetFromEmojiList(pubkey, dTag) },
-                    isEmojiSetAdded = { pubkey, dTag ->
-                        val ref = com.darkwisp.app.nostr.Nip30.buildSetReference(pubkey, dTag)
-                        feedViewModel.customEmojiRepo.userEmojiList.value?.setReferences?.contains(ref) ?: false
-                    },
                     resolvedEmojisProvider = { feedViewModel.customEmojiRepo.resolvedEmojis.value },
                     unicodeEmojisProvider = { feedViewModel.customEmojiRepo.sortedUnicodeEmojis.value }
                 )
@@ -3766,6 +3423,8 @@ fun WispNavHost(
         composable(
             Routes.ARTICLE,
             arguments = listOf(
+                navArgument("hints") { type = NavType.StringType; defaultValue = "" },
+                navArgument("empty") { type = NavType.BoolType; defaultValue = false },
                 navArgument("kind") { type = NavType.IntType },
                 navArgument("author") { type = NavType.StringType },
                 navArgument("dTag") { type = NavType.StringType }
@@ -3773,12 +3432,13 @@ fun WispNavHost(
         ) { backStackEntry ->
             val kind = backStackEntry.arguments?.getInt("kind") ?: return@composable
             val author = backStackEntry.arguments?.getString("author") ?: return@composable
-            val dTag = java.net.URLDecoder.decode(
+            val dTag = if (backStackEntry.arguments?.getBoolean("empty") == true) "" else java.net.URLDecoder.decode(
                 backStackEntry.arguments?.getString("dTag") ?: return@composable, "UTF-8"
             )
+            val articleHints = backStackEntry.arguments?.getString("hints").orEmpty().split(",").filter(String::isNotBlank)
             val articleViewModel: ArticleViewModel = viewModel()
             LaunchedEffect(kind, author, dTag) {
-                articleViewModel.loadArticle(kind, author, dTag, feedViewModel.eventRepo)
+                articleViewModel.loadArticle(kind, author, dTag, feedViewModel.eventRepo, articleHints)
                 var articleEvent = feedViewModel.eventRepo.findAddressableEvent(kind, author, dTag)
                 var waitedMs = 0
                 while (articleEvent == null && waitedMs < 8_500) {
@@ -3893,9 +3553,7 @@ fun WispNavHost(
                     isFollowing = { pubkey -> feedViewModel.contactRepo.isFollowing(pubkey) },
                     userPubkey = feedViewModel.getUserPubkey(),
                     nip05Repo = feedViewModel.nip05Repo,
-                    onHashtagClick = { tag ->
-                        navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                    },
+                    onHashtagClick = openHashtag,
                     onArticleClick = { k, a, d ->
                         navController.navigate(addressableContentRoute(k, a, d))
                     },
@@ -3904,28 +3562,18 @@ fun WispNavHost(
                     },
                     onPayInvoice = { bolt11 -> feedViewModel.payInvoice(bolt11) },
                     onPollVote = { pollId, optionIds -> feedViewModel.publishPollVote(pollId, optionIds) },
-                    onGroupRoom = { relayUrl, groupId ->
-                    val encodedRelay = android.util.Base64.encodeToString(
-                        relayUrl.toByteArray(Charsets.UTF_8),
-                        android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-                    )
-                    navController.navigate("group_room/$encodedRelay/${android.net.Uri.encode(groupId)}")
-                },
-                    groupMetadataProvider = { relayUrl, groupId -> feedViewModel.groupRepo.getRoom(relayUrl, groupId)?.metadata },
-                    fetchGroupPreview = { relayUrl, groupId -> groupListViewModel.fetchGroupPreview(relayUrl, groupId) },
-                    onAddEmojiSet = { pubkey, dTag -> feedViewModel.addSetToEmojiList(pubkey, dTag) },
-                    onRemoveEmojiSet = { pubkey, dTag -> feedViewModel.removeSetFromEmojiList(pubkey, dTag) },
-                    isEmojiSetAdded = { pubkey, dTag ->
-                        val ref = com.darkwisp.app.nostr.Nip30.buildSetReference(pubkey, dTag)
-                        feedViewModel.customEmojiRepo.userEmojiList.value?.setReferences?.contains(ref) ?: false
-                    },
                     resolvedEmojisProvider = { feedViewModel.customEmojiRepo.resolvedEmojis.value },
                     unicodeEmojisProvider = { feedViewModel.customEmojiRepo.sortedUnicodeEmojis.value },
                     onOpenEmojiLibrary = { showArticleEmojiLibrary = true }
                 )
             }
 
+            var articleSource by remember(npub) { mutableStateOf<NostrEvent?>(null) }
+            articleSource?.let { source ->
+                SharePublicSource(source, feedViewModel, viewModel(), activeSigner) { articleSource = null }
+            }
             ArticleScreen(
+                onShareAsStory = { articleSource = it },
                 viewModel = articleViewModel,
                 eventRepo = feedViewModel.eventRepo,
                 translationRepository = feedViewModel.translationRepo,
@@ -3935,9 +3583,7 @@ fun WispNavHost(
                 },
                 onBack = { navController.popBackStack() },
                 onProfileClick = { pubkey -> navController.navigate("profile/$pubkey") },
-                onHashtagClick = { tag ->
-                    navController.navigate("hashtag/${java.net.URLEncoder.encode(tag, "UTF-8")}")
-                },
+                onHashtagClick = openHashtag,
                 onReply = { event ->
                     replyTarget = event
                     quoteTarget = null
@@ -4104,6 +3750,7 @@ fun WispNavHost(
                 )?.id
             }
             LiveStreamScreen(
+                translations = feedViewModel.translationRepo,
                 viewModel = liveStreamViewModel,
                 eventRepo = feedViewModel.eventRepo,
                 signer = activeSigner,
@@ -4173,8 +3820,36 @@ fun WispNavHost(
             )
         }
 
+        val notificationPreferences: @Composable (Boolean) -> Unit = { inlineControls ->
+            val currentPubkey = feedViewModel.getUserPubkey().orEmpty()
+            val readRelays = if (currentPubkey.isNotBlank()) {
+                feedViewModel.relayListRepo.getReadRelays(currentPubkey)
+                    ?: feedViewModel.getRelayUrls()
+            } else emptyList()
+            val dmRelays = if (currentPubkey.isNotBlank()) {
+                feedViewModel.relayListRepo.getDmRelays(currentPubkey)
+                    ?: feedViewModel.keyRepo.getDmRelays()
+            } else emptyList()
+            val notifiedGroups = feedViewModel.groupRepo.getNotifiedGroupKeys()
+            NotificationSettingsScreen(
+                userPubkey = currentPubkey,
+                readRelays = readRelays,
+                dmRelays = dmRelays,
+                notifiedNip29Groups = notifiedGroups,
+                inlineControls = inlineControls,
+                onBack = { navController.popBackStack() }
+            )
+        }
+
         composable(Routes.SETTINGS) {
             SettingsHubScreen(
+                prefs = feedViewModel.interfacePrefs,
+                account = feedViewModel.getUserPubkey().orEmpty(),
+                appearance = appearance,
+                onSelectAppearance = onSelectAppearance,
+                onChanged = { feedViewModel.syncHomeDiscovery(); onInterfaceChanged() },
+                onLegacyDmChanged = { feedViewModel.refreshDmsAndNotifications() },
+                notificationControls = { notificationPreferences(true) },
                 onBack = { navController.popBackStack() },
                 onInterface = { navController.navigate(Routes.INTERFACE_SETTINGS) },
                 onTranslations = { navController.navigate(Routes.TRANSLATION_SETTINGS) },
@@ -4196,23 +3871,7 @@ fun WispNavHost(
 
 
         composable(Routes.NOTIFICATION_SETTINGS) {
-            val currentPubkey = feedViewModel.getUserPubkey().orEmpty()
-            val readRelays = if (currentPubkey.isNotBlank()) {
-                feedViewModel.relayListRepo.getReadRelays(currentPubkey)
-                    ?: feedViewModel.getRelayUrls()
-            } else emptyList()
-            val dmRelays = if (currentPubkey.isNotBlank()) {
-                feedViewModel.relayListRepo.getDmRelays(currentPubkey)
-                    ?: feedViewModel.keyRepo.getDmRelays()
-            } else emptyList()
-            val notifiedGroups = feedViewModel.groupRepo.getNotifiedGroupKeys()
-            NotificationSettingsScreen(
-                userPubkey = currentPubkey,
-                readRelays = readRelays,
-                dmRelays = dmRelays,
-                notifiedNip29Groups = notifiedGroups,
-                onBack = { navController.popBackStack() }
-            )
+            notificationPreferences(false)
         }
 
         composable(Routes.TRANSLATION_SETTINGS) {
@@ -4231,11 +3890,10 @@ fun WispNavHost(
                 application = app,
                 interfacePrefs = interfacePrefs,
                 onBack = { navController.popBackStack() },
-                onChanged = onInterfaceChanged,
-                isDarkTheme = isDarkTheme,
-                onToggleTheme = onToggleTheme,
-                onLegacyDmChanged = { feedViewModel.refreshDmsAndNotifications() },
-                onReplaySwipeTutorial = { navController.navigate("swipe_tutorial") }
+                onChanged = { feedViewModel.syncHomeDiscovery(); onInterfaceChanged() },
+                appearance = appearance,
+                onSelectAppearance = onSelectAppearance,
+                onLegacyDmChanged = { feedViewModel.refreshDmsAndNotifications() }
             )
         }
 
@@ -4453,6 +4111,7 @@ fun WispNavHost(
             }
 
             BookmarksScreen(
+                onHashtagClick = openHashtag,
                 bookmarkedIds = bookmarkedIds,
                 eventRepo = feedViewModel.eventRepo,
                 userPubkey = feedViewModel.getUserPubkey(),
@@ -4503,6 +4162,7 @@ fun WispNavHost(
             }
 
             BookmarkSetScreen(
+                onHashtagClick = openHashtag,
                 bookmarkSet = bookmarkSet,
                 eventRepo = feedViewModel.eventRepo,
                 userPubkey = feedViewModel.getUserPubkey(),
@@ -4779,7 +4439,7 @@ fun WispNavHost(
 
             NotificationsScreen(
                 viewModel = notificationsViewModel,
-                scrollToTopTrigger = scrollToTopTrigger,
+                onHashtagClick = openHashtag,
                 userPubkey = feedViewModel.getUserPubkey(),
                 notifSoundEnabled = notifSoundEnabled,
                 onToggleNotifSound = {
@@ -4949,25 +4609,6 @@ fun WispNavHost(
                     }
                 },
                 onPayInvoice = { bolt11 -> feedViewModel.payInvoice(bolt11) },
-                onGroupRoom = { relayUrl, groupId ->
-                    val encodedRelay = android.util.Base64.encodeToString(
-                        relayUrl.toByteArray(Charsets.UTF_8),
-                        android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-                    )
-                    navController.navigate("group_room/$encodedRelay/${android.net.Uri.encode(groupId)}")
-                },
-                onGroupNotificationClick = { relayUrl, groupId ->
-                    val encodedRelay = android.util.Base64.encodeToString(
-                        relayUrl.toByteArray(Charsets.UTF_8),
-                        android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-                    )
-                    navController.navigate("group_room/$encodedRelay/${android.net.Uri.encode(groupId)}")
-                },
-                resolveGroupMessage = { groupChatId, messageId ->
-                    val result = feedViewModel.groupRepo.findGroupMessage(groupChatId, messageId)
-                    Triple(result?.content, result?.groupName, result?.emojiTags ?: emptyMap())
-                },
-                fetchGroupPreview = { relayUrl, groupId -> groupListViewModel.fetchGroupPreview(relayUrl, groupId) },
                 onAddEmojiSet = { pk, dTag -> feedViewModel.addSetToEmojiList(pk, dTag) },
                 onRemoveEmojiSet = { pk, dTag -> feedViewModel.removeSetFromEmojiList(pk, dTag) },
                 isEmojiSetAdded = { pk, dTag ->
@@ -5005,7 +4646,7 @@ fun WispNavHost(
         },
         modifier = Modifier
             .align(Alignment.BottomEnd)
-            .padding(end = 12.dp, bottom = 72.dp)
+            .padding(end = 12.dp, bottom = 12.dp)
     )
 
     if (pipFullScreenVideoUrl != null) {
@@ -5042,6 +4683,197 @@ fun WispNavHost(
     )
     NsecPasteWarningOverlay()
     } // Box
+    } // LocalSectionTaps
 
     } // Scaffold
+
+    if (atelierDrawerOpen && currentRoute !in nonAppRoutes && loadingComplete && !startupHandoff && !accountSwitching) {
+        val ownSets by feedViewModel.bookmarkSetRepo.ownSets.collectAsState()
+        val wishlist = remember(ownSets) { ownSets.firstOrNull { it.dTag == "dark-wisp-marketplace-watchlist" } }
+        val priceChanges by marketplaceWatchlistPriceTracker.priceChanges.collectAsState()
+        val drawerProfile = remember(bottomProfileKey, bottomProfileVersion) {
+            bottomProfileKey?.let { feedViewModel.eventRepo.getProfileData(it) }
+        }
+        val statusVersion by feedViewModel.eventRepo.statusVersion.collectAsState()
+        val torState by com.darkwisp.app.relay.TorManager.state.collectAsState()
+        val watchOnly = remember(bottomProfileKey) { feedViewModel.keyRepo.isReadOnly() }
+        val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+        val walletMode by walletViewModel.walletMode.collectAsState()
+        val walletStatus by walletViewModel.walletState.collectAsState()
+        LaunchedEffect(bottomProfileKey) { if (!watchOnly) walletViewModel.refreshState() }
+        val closeAndNavigate: (String) -> Unit = { route ->
+            atelierDrawerOpen = false
+            navController.navigate(route)
+        }
+        val drawerOnRight = feedViewModel.interfacePrefs.isDrawerOnRight()
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val navInset = androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(density)
+        val topInset = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(density)
+        val drawerHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp -
+            with(density) { (maxOf(navInset, measuredChromeHeight) + topInset).toDp() } - 24.dp).coerceAtLeast(160.dp)
+        androidx.compose.ui.window.Popup(
+            alignment = if (drawerOnRight) Alignment.BottomEnd else Alignment.BottomStart,
+            offset = androidx.compose.ui.unit.IntOffset(with(density) { (if (drawerOnRight) -12.dp else 12.dp).roundToPx() },
+                -maxOf(navInset, measuredChromeHeight)),
+            onDismissRequest = { atelierDrawerOpen = false },
+            properties = androidx.compose.ui.window.PopupProperties(focusable = true)
+        ) {
+            com.darkwisp.app.ui.component.WispDrawerContent(
+                modifier = Modifier.widthIn(max = if (density.fontScale > 1.25f) 320.dp else 284.dp).heightIn(max = drawerHeight),
+                profile = drawerProfile, pubkey = bottomProfileKey,
+                appearance = appearance, onToggleTheme = onToggleTheme,
+                accounts = accounts,
+                onSwitchAccount = { atelierDrawerOpen = false; onSwitchAccount(it) },
+                onAddAccount = { atelierDrawerOpen = false; onAddAccount() },
+                onMoveAccount = { pubkeyHex, offset -> authViewModel.moveAccount(pubkeyHex, offset) },
+                onProfile = { bottomProfileKey?.let { closeAndNavigate("profile/$it") } },
+                onMyStorefront = {
+                    val link = drawerProfile?.takeIf { it.pubkey == bottomProfileKey }?.bancarella
+                    if (link != null) {
+                        atelierDrawerOpen = false
+                        launchCatalog(link)
+                    } else bottomProfileKey?.let { closeAndNavigate("marketplace/seller/$it") }
+                },
+                onFeed = { atelierDrawerOpen = false; navController.popBackStack(Routes.FEED, false) },
+                onSearch = { closeAndNavigate(Routes.SEARCH) },
+                onMessages = { closeAndNavigate(Routes.DM_LIST) },
+                onMarketplaceWatchlist = { bottomProfileKey?.let { closeAndNavigate("bookmark_set/$it/dark-wisp-marketplace-watchlist") } },
+                marketplaceWatchlistExists = wishlist != null,
+                marketplaceWatchlistCount = wishlist?.coordinates.orEmpty().filter { it.startsWith("30402:") }.toSet().size + wishlist?.eventIds.orEmpty().size,
+                marketplaceWatchlistAlertCount = priceChanges.size,
+                onWallet = { walletViewModel.navigateHome(); closeAndNavigate(Routes.WALLET) },
+                onLists = { closeAndNavigate(Routes.LISTS_HUB) },
+                onDrafts = { closeAndNavigate(Routes.DRAFTS) },
+                onMediaServers = { closeAndNavigate(Routes.BLOSSOM_SERVERS) },
+                onMediaCenter = { closeAndNavigate(Routes.MEDIA_CENTER) },
+                onLivingMark = { closeAndNavigate(Routes.LIVING_MARK) },
+                onKeys = { closeAndNavigate(Routes.KEYS) },
+                onSocialGraph = { closeAndNavigate(Routes.SOCIAL_GRAPH) },
+                onSafety = { closeAndNavigate(Routes.SAFETY) },
+                onPowSettings = { closeAndNavigate(Routes.POW_SETTINGS) },
+                onCustomEmojis = { closeAndNavigate(Routes.CUSTOM_EMOJIS) },
+                onPaymentTargets = { closeAndNavigate(Routes.PAYMENT_TARGETS) },
+                onConsole = { closeAndNavigate(Routes.CONSOLE) },
+                onRelayHealth = { closeAndNavigate(Routes.RELAY_HEALTH) },
+                onRelaySettings = { closeAndNavigate(Routes.RELAYS) },
+                onSettings = { closeAndNavigate(Routes.SETTINGS) },
+                onInterfaceSettings = { closeAndNavigate(Routes.INTERFACE_SETTINGS) },
+                onLogout = { atelierDrawerOpen = false; performLogout() },
+                torState = torState,
+                onToggleTor = {
+                    val enable = torState is com.darkwisp.app.relay.TorManager.State.Off || torState is com.darkwisp.app.relay.TorManager.State.Error
+                    if (enable && android.os.Build.VERSION.SDK_INT >= 33 &&
+                        androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    feedViewModel.setTorEnabled(enable)
+                },
+                hasEmbeddedWallet = walletMode == com.darkwisp.app.repo.WalletMode.SPARK,
+                walletConfigured = walletMode != com.darkwisp.app.repo.WalletMode.NONE,
+                walletBalanceMsats = (walletStatus as? com.darkwisp.app.viewmodel.WalletState.Connected)?.balanceMsats,
+                isWatchOnly = watchOnly,
+                userStatus = statusVersion.let { bottomProfileKey?.let(feedViewModel.eventRepo::getUserStatus) },
+                onUpdateStatus = { feedViewModel.publishUserStatus(it) },
+                onScanResult = closeAndNavigate
+            )
+        }
+    }
+
+    // One stationary cover above the destination AND floating chrome. No briefly
+    // exposed empty NavHost, crossfade, half-rendered list or animated bottom bar.
+    val showStartupCover = currentRoute == Routes.LOADING ||
+        (currentRoute == null && startDestination == Routes.LOADING) ||
+        (currentRoute == Routes.FEED && startupHandoff) ||
+        (currentRoute != null && currentRoute !in nonAppRoutes && !loadingComplete)
+    if (showStartupCover) {
+        LoadingScreen(
+            viewModel = feedViewModel,
+            modifier = Modifier.pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            },
+            onReady = if (currentRoute == Routes.LOADING) {
+                {
+                    val target = deepLinkRoute
+                    startupHandoff = target == null
+                    if (target != null) onDeepLinkConsumed()
+                    navController.navigate(Routes.FEED) {
+                        popUpTo(Routes.LOADING) { inclusive = true }
+                    }
+                    if (target != null) navController.navigate(target)
+                }
+            } else null
+        )
+    }
+    } // Startup cover
+}
+
+@androidx.compose.runtime.Composable
+private fun SharePublicSource(
+    sharedEvent: com.darkwisp.app.nostr.NostrEvent,
+    feedViewModel: FeedViewModel,
+    profileStoryDmViewModel: DmConversationViewModel,
+    activeSigner: com.darkwisp.app.nostr.NostrSigner?,
+    dismiss: () -> Unit
+) {
+    var showProfileStoryComposer by remember(sharedEvent.id) { mutableStateOf(false) }
+    val profileStoryContacts by feedViewModel.contactRepo.followList.collectAsState()
+    if (!showProfileStoryComposer) {
+        com.darkwisp.app.ui.component.StoryShareSheet(
+            event = sharedEvent,
+            contacts = profileStoryContacts,
+            eventRepo = feedViewModel.eventRepo,
+            onSendToRecipient = { recipientPubkey, message ->
+                profileStoryDmViewModel.sendOneOffNip17(
+                    recipientPubkey = recipientPubkey,
+                    message = message,
+                    dmRepository = feedViewModel.dmRepo,
+                    relayListRepository = feedViewModel.relayListRepo,
+                    relayPool = feedViewModel.relayPool,
+                    powPreferences = feedViewModel.powPrefs,
+                    myPubkeyHex = feedViewModel.getUserPubkey(),
+                    signer = activeSigner
+                )
+            },
+            onAddToOwnStory = {
+                showProfileStoryComposer = true
+            },
+            onDismiss = dismiss
+        )
+    }
+    if (showProfileStoryComposer) {
+        com.darkwisp.app.ui.component.StoryComposerDialog(
+            eventRepo = feedViewModel.eventRepo,
+            defaultAutoDelete = feedViewModel.interfacePrefs.isAutoDeleteExpiredStories(),
+            initialQuotedEvent = sharedEvent,
+            onPublish = { rawBytes, sourceMime, isVideo, dim, durationSeconds, caption, title, contentWarning, overlays, link, keepStory ->
+                feedViewModel.publishStory(
+                    rawBytes = rawBytes,
+                    sourceMime = sourceMime,
+                    isVideo = isVideo,
+                    dim = dim,
+                    durationSeconds = durationSeconds,
+                    caption = caption,
+                    title = title,
+                    contentWarning = contentWarning,
+                    overlays = overlays,
+                    link = link,
+                    keepStory = keepStory
+                )
+            },
+            onPublished = {
+                showProfileStoryComposer = false
+                dismiss()
+                feedViewModel.refreshStories()
+            },
+            onDismiss = {
+                showProfileStoryComposer = false
+                dismiss()
+            }
+        )
+    }
 }

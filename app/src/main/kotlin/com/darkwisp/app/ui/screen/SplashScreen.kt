@@ -1,5 +1,11 @@
 package com.darkwisp.app.ui.screen
 
+import com.darkwisp.app.ui.component.StartupPigment
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -52,6 +58,7 @@ fun SplashScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
+        StartupPigment()
         if (onCancel != null) {
             Text(
                 text = stringResource(R.string.btn_cancel),
@@ -71,12 +78,15 @@ fun SplashScreen(
             modifier = Modifier
                 .align(Alignment.Center)
                 .fillMaxWidth()
-                .padding(horizontal = 32.dp, vertical = 36.dp),
+                .statusBarsPadding().navigationBarsPadding()
+                .padding(top = 56.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 32.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            PostillaBrandMark(size = 92.dp)
-            Spacer(Modifier.height(18.dp))
-            PostillaWordmark(fontSize = 52.sp)
+            PostillaBrandMark(size = 88.dp)
+            Spacer(Modifier.height(12.dp))
+            PostillaWordmark(fontSize = 40.sp)
             Spacer(Modifier.height(12.dp))
             Text(
                 text = stringResource(R.string.auth_tagline),
@@ -118,9 +128,9 @@ fun SplashScreen(
 
 @Composable
 private fun OnlineCard(metrics: LiveMetrics) {
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(12.dp))
     Card(
-        shape = RoundedCornerShape(8.dp),
+        shape = CircleShape,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant
         ),

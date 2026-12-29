@@ -400,8 +400,26 @@ class StoryRepository(
         viewPrefs.edit().putString(KEY_STORY_VIEWS_JSON, root.toString()).apply()
     }
 
+    private val storyGeneration = java.util.concurrent.atomic.AtomicLong()
+
+    // Account-local, memory only. No DM drafts in saved state.
+    private val drafts = LinkedHashMap<String, String>()
+
+    @Synchronized fun draftFor(owner: String?, id: String): String =
+        if (owner != null && owner == currentUserPubkey) drafts[id].orEmpty() else ""
+
+    @Synchronized fun rememberDraft(owner: String?, id: String, text: String) {
+        if (owner == null || owner != currentUserPubkey) return
+        if (text.isEmpty()) drafts.remove(id) else drafts[id] = text
+        if (drafts.size > 32) drafts.remove(drafts.keys.first())
+    }
+
     fun reload(newPubkey: String?) {
-        currentUserPubkey = newPubkey
+        synchronized(this) {
+            drafts.clear()
+            storyGeneration.incrementAndGet()
+            currentUserPubkey = newPubkey
+        }
         storiesById.clear()
         synchronized(seenIds) { seenIds.clear() }
         synchronized(cleanupRecords) { cleanupRecords.clear() }
@@ -543,6 +561,10 @@ class StoryRepository(
         outboxRouter: OutboxRouter,
         blossomRepo: BlossomRepository
     ): Result<StoryItem> = runCatching {
+        val generation = storyGeneration.get()
+        val owner = signer.pubkeyHex
+        fun sessionActive() = owner == currentUserPubkey && generation == storyGeneration.get()
+        check(sessionActive())
         require(rawBytes.isNotEmpty()) { "Media file is empty" }
         if (isVideo) {
             require(rawBytes.size <= MAX_VIDEO_BYTES) { "Video exceeds the 80 MB story limit" }
@@ -557,8 +579,10 @@ class StoryRepository(
         }
         // `dim` describes the uploaded file (EXIF-rotated, maybe scaled down), since
         // readers place story texts on it.
-        val uploadedDim = if (isVideo) dim else imageDimensions(uploadBytes) ?: dim
-        val sha256 = Blossom.sha256Hex(uploadBytes)
+        val (uploadedDim, sha256) = withContext(Dispatchers.Default) {
+            (if (isVideo) dim else imageDimensions(uploadBytes) ?: dim) to Blossom.sha256Hex(uploadBytes)
+        }
+        check(sessionActive())
         val mediaUrl = blossomRepo.uploadMedia(uploadBytes, uploadMime, uploadExt, signer)
         require(Stories.isUsableStoryMediaUrl(mediaUrl)) { "Blossom server returned an invalid story URL" }
 
@@ -581,16 +605,22 @@ class StoryRepository(
             keepStory = keepStory,
             includeClientTag = interfacePrefs.isClientTagEnabled()
         )
+        check(sessionActive())
         val signedEvent = signer.signEvent(
             kind = Stories.KIND_STORY,
             content = caption,
             tags = tags,
             createdAt = now
         )
+        require(signedEvent.pubkey == owner && signedEvent.kind == Stories.KIND_STORY &&
+            signedEvent.content == caption && signedEvent.tags == tags && signedEvent.created_at == now &&
+            withContext(Dispatchers.Default) { signedEvent.verifySignature() })
+        check(sessionActive())
         val story = Stories.tryParse(signedEvent)
             ?: throw IllegalStateException("Signed event failed story validation")
 
-        val broadcastCount = broadcastEvent(signedEvent, relayPool)
+        val broadcastCount = broadcastEvent(signedEvent, relayPool, ::sessionActive)
+        check(sessionActive())
         if (broadcastCount == 0) {
             // The file is already on Blossom; without a confirmed relay the story
             // does not exist for anyone else, so report it instead of faking success.
@@ -880,16 +910,17 @@ class StoryRepository(
      */
     private suspend fun broadcastEvent(
         event: NostrEvent,
-        relayPool: RelayPool
+        relayPool: RelayPool,
+        allowed: () -> Boolean = { true }
     ): Int = withContext(Dispatchers.IO) {
         val msg = ClientMessage.event(event)
         val send: suspend () -> Int = if (event.kind == Nip09.KIND_DELETION) {
             { relayPool.sendToAllRelays(msg) }
         } else {
-            { relayPool.sendToWriteRelays(msg) }
+            { if (allowed()) relayPool.sendToWriteRelays(msg) else 0 }
         }
         var outcome = relayPool.publishWithConfirmation(event.id, send = send)
-        if (!outcome.confirmed && relayPool.ensureWriteRelaysConnected(timeoutMs = 5_000L) > 0) {
+        if (!outcome.confirmed && allowed() && relayPool.ensureWriteRelaysConnected(timeoutMs = 5_000L) > 0) {
             outcome = relayPool.publishWithConfirmation(event.id, send = send)
         }
         if (outcome.confirmed) outcome.sentCount else 0
@@ -926,7 +957,6 @@ class StoryRepository(
 
     private fun rebuildGroups() {
         val now = System.currentTimeMillis() / 1000L
-        val myPubkey = currentUserPubkey
         val seenSnapshot = synchronized(seenIds) { seenIds.toSet() }
         val grouped = storiesById.values
             .asSequence()
@@ -942,11 +972,7 @@ class StoryRepository(
                     latestCreatedAt = ordered.last().createdAt
                 )
             }
-            .sortedWith(
-                compareByDescending<StoryAuthorGroup> { it.pubkey == myPubkey }
-                    .thenByDescending { it.hasUnseen }
-                    .thenByDescending { it.latestCreatedAt }
-            )
+            .sortedWith(compareByDescending<StoryAuthorGroup> { it.latestCreatedAt }.thenBy { it.pubkey })
         _storyGroups.value = grouped
     }
 

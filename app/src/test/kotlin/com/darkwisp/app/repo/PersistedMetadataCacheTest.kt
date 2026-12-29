@@ -52,6 +52,51 @@ class PersistedMetadataCacheTest {
         }
     }
 
+    @Test
+    fun inboxDistinguishesAbsenceRevocationAndUsableDestinationsAcrossRestart() = runBlocking {
+        val prefs = FakePrefs()
+        val peer = "aa".repeat(32)
+        val url = "wss://inbox.example"
+        val valid = com.darkwisp.app.nostr.NostrEvent("ff".repeat(32), peer, 9L, 10050,
+            listOf(listOf("r", "wss://ignored.example"), listOf("relay", url), listOf("relay", url)), "", "")
+        val revoked = valid.copy(id = "11".repeat(32), tags = listOf(listOf("r", url)))
+        val first = RelayListRepository(prefs)
+        assertNull(first.getDmRelays(peer))
+        first.updateDmRelaysFromEvent(valid)
+        assertEquals(listOf(url), first.getDmRelays(peer))
+        assertTrue(first.hasDmRelays(peer))
+        first.updateDmRelaysFromEvent(revoked)
+        assertFalse(first.hasDmRelays(peer))
+        first.flush()
+        first.shutdown()
+        val second = RelayListRepository(prefs)
+        second.updateDmRelaysFromEvent(valid)
+        second.updateDmRelaysFromEvent(valid.copy(created_at = 8L))
+        assertEquals(emptyList<String>(), second.getDmRelays(peer))
+        assertFalse(second.hasDmRelays(peer))
+        second.updateDmRelaysFromEvent(valid.copy(created_at = 10L))
+        assertTrue(second.hasDmRelays(peer))
+        second.shutdown()
+    }
+
+    @Test
+    fun legacyInboxNeedsRefreshButStillRejectsOlderRecords() = runBlocking {
+        val prefs = FakePrefs()
+        val peer = "ab".repeat(32)
+        val url = "wss://inbox.example"
+        prefs.values["dm_$peer"] = "[\"$url\"]"
+        prefs.values["dm_ts_$peer"] = 10L
+        val repo = RelayListRepository(prefs)
+        assertFalse(repo.hasDmRelays(peer))
+        val event = com.darkwisp.app.nostr.NostrEvent("ff".repeat(32), peer, 9L, 10050,
+            listOf(listOf("relay", url)), "", "")
+        repo.updateDmRelaysFromEvent(event)
+        assertNull(repo.getDmRelays(peer))
+        repo.updateDmRelaysFromEvent(event.copy(created_at = 10L))
+        assertEquals(listOf(url), repo.getDmRelays(peer))
+        repo.shutdown()
+    }
+
     private fun newCache(prefs: SharedPreferences, capacity: Int = 2000) = PersistedMetadataCache<String>(
         prefs, "m_", { it }, { it }, { }, capacity
     )

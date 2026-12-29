@@ -80,7 +80,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -89,10 +89,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -176,7 +177,8 @@ private data class MarketplaceWatchlistSnapshot(
 
 @Composable
 private fun MarketplaceNavigationButton(
-    icon: ImageVector,
+    icon: ImageVector? = null,
+    studioIcon: Int? = null,
     label: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
@@ -188,12 +190,13 @@ private fun MarketplaceNavigationButton(
         modifier = modifier,
         onClick = onClick
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            modifier = Modifier.size(22.dp),
-            tint = MaterialTheme.colorScheme.primary
-        )
+        if (studioIcon != null) {
+            Icon(androidx.compose.ui.res.painterResource(studioIcon), contentDescription = label,
+                modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+        } else if (icon != null) {
+            Icon(icon, contentDescription = label,
+                modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+        }
     }
 }
 
@@ -213,53 +216,65 @@ fun MarketplaceScreen(
     sellerName: String? = null,
     canCreateListing: Boolean = true
 ) {
-    val listings by viewModel.listings.collectAsState()
+    val rawListings by viewModel.listings.collectAsState()
     val sellerInventory by viewModel.sellerInventory.collectAsState()
     val sellerInventoryLoaded by viewModel.sellerInventoryLoaded.collectAsState()
-    val selectedScope by viewModel.scope.collectAsState()
+    var selectedScope by rememberSaveable { mutableStateOf(MarketplaceScope.MINE) }
+    val inventorySeller = sellerPubkey ?: userPubkey?.takeIf { selectedScope == MarketplaceScope.MINE }
+    val embeddedStorefront = sellerPubkey == null && inventorySeller != null
+    val scopedFollowed = if (selectedScope == MarketplaceScope.FOLLOWING && sellerPubkey == null) followedPubkeys else emptyList()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val selectedCategory by viewModel.selectedCategory.collectAsState()
     val categories by viewModel.availableCategories.collectAsState()
     val hideSold by viewModel.hideSold.collectAsState()
+    val hideHidden by viewModel.hideHidden.collectAsState()
+    val canFilterHidden = Nip99.canFilterHidden(userPubkey, inventorySeller)
+    val listings = remember(rawListings, userPubkey, inventorySeller, hideHidden) {
+        rawListings.filter {
+            (inventorySeller == null || it.pubkey == inventorySeller) &&
+                Nip99.matchesHiddenFilter(it, userPubkey, inventorySeller, hideHidden)
+        }
+    }
     val selectedLocation by viewModel.selectedLocation.collectAsState()
     val locations by viewModel.availableLocations.collectAsState()
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var categoriesMenuExpanded by remember { mutableStateOf(false) }
     var locationsMenuExpanded by remember { mutableStateOf(false) }
     val loading by viewModel.loading.collectAsState()
+    val incomplete by viewModel.incomplete.collectAsState()
     val error by viewModel.error.collectAsState()
     val naddrLookup by viewModel.naddrLookupState.collectAsState()
-    val sellerProfileVersion by remember(eventRepository, sellerPubkey) {
-        eventRepository.profileVersionFor(sellerPubkey.orEmpty())
+    val sellerProfileVersion by remember(eventRepository, inventorySeller) {
+        eventRepository.profileVersionFor(inventorySeller.orEmpty())
     }.collectAsState(initial = 0)
-    val sellerProfile = remember(eventRepository, sellerPubkey, sellerProfileVersion) {
-        sellerPubkey?.let { eventRepository.getProfileData(it) }
+    val sellerProfile = remember(eventRepository, inventorySeller, sellerProfileVersion) {
+        inventorySeller?.let { eventRepository.getProfileData(it) }
     }
-    LaunchedEffect(sellerPubkey) {
-        sellerPubkey?.let { eventRepository.requestProfileIfMissing(it) }
+    LaunchedEffect(inventorySeller) {
+        inventorySeller?.let { eventRepository.requestProfileIfMissing(it) }
     }
     val storefrontDisplayName = sellerProfile?.displayString?.takeIf { it.isNotBlank() } ?: sellerName
     val marketplaceHapticView = LocalView.current
     // "More" is a filter/action menu, not a browsing section; swipe only across real scopes.
     val marketplaceNavigationIndex = when (selectedScope) {
-        MarketplaceScope.ALL -> 0
+        MarketplaceScope.MINE -> 0
         MarketplaceScope.FOLLOWING -> 1
-        MarketplaceScope.MINE -> 2
+        MarketplaceScope.ALL -> 2
     }
     val onMarketplaceSwipeSelection: (Int) -> Unit = { index ->
         moreMenuExpanded = false
         categoriesMenuExpanded = false
         locationsMenuExpanded = false
         when (index) {
-            0 -> viewModel.setScope(MarketplaceScope.ALL)
-            1 -> viewModel.setScope(MarketplaceScope.FOLLOWING)
-            2 -> viewModel.setScope(MarketplaceScope.MINE)
+            0 -> run { selectedScope = MarketplaceScope.MINE }
+            1 -> run { selectedScope = MarketplaceScope.FOLLOWING }
+            2 -> run { selectedScope = MarketplaceScope.ALL }
         }
     }
-    var storefrontRating by remember(sellerPubkey) { mutableStateOf<SellerReviewSummary?>(null) }
+    var storefrontRating by remember(inventorySeller) { mutableStateOf<SellerReviewSummary?>(null) }
 
-    LaunchedEffect(sellerPubkey, sellerInventory, relayPool, eventRepository) {
-        if (sellerPubkey == null) {
+    LaunchedEffect(inventorySeller, sellerInventory, relayPool, eventRepository) {
+        if (inventorySeller == null) {
             storefrontRating = null
             return@LaunchedEffect
         }
@@ -272,7 +287,7 @@ fun MarketplaceScreen(
         storefrontRating = try {
             withContext(Dispatchers.IO) {
                 MarketplaceReviewRepository(relayPool, eventRepository)
-                    .fetchSellerReviews(sellerPubkey, sellerInventory)
+                    .fetchSellerReviews(inventorySeller, sellerInventory.filter { it.pubkey == inventorySeller })
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -281,38 +296,38 @@ fun MarketplaceScreen(
         }
     }
 
-    LaunchedEffect(searchQuery, eventRepository) {
+    LaunchedEffect(selectedScope, scopedFollowed, userPubkey, inventorySeller, relayListRepository, eventRepository, relayPool) {
+        viewModel.load(selectedScope, relayPool, eventRepository, scopedFollowed, userPubkey, relayListRepository, inventorySeller)
+    }
+
+    LaunchedEffect(searchQuery, userPubkey, eventRepository) {
         viewModel.resolveMarketplaceNaddrQuery(searchQuery, eventRepository)
     }
 
-    LaunchedEffect(selectedScope, followedPubkeys, userPubkey, sellerPubkey, relayListRepository) {
-        viewModel.load(selectedScope, relayPool, eventRepository, followedPubkeys, userPubkey, relayListRepository, sellerPubkey)
-    }
-
-    var storefrontWatchlists by remember(sellerPubkey, userPubkey) {
+    var storefrontWatchlists by remember(inventorySeller, userPubkey) {
         mutableStateOf<Map<String, MarketplaceWatchlistSnapshot>>(emptyMap())
     }
-    LaunchedEffect(sellerPubkey, userPubkey, eventRepository, relayPool) {
-        if (sellerPubkey == null || userPubkey == null || sellerPubkey != userPubkey) {
+    LaunchedEffect(inventorySeller, userPubkey, eventRepository, relayPool, embeddedStorefront) {
+        if (inventorySeller == null || userPubkey == null || inventorySeller != userPubkey) {
             storefrontWatchlists = emptyMap()
             return@LaunchedEffect
         }
 
-        val cachedEvents = withContext(Dispatchers.IO) {
-            eventRepository.getRecentMarketplaceWatchlistEvents(limit = 5000)
-        }
-        val latestByAuthor = mutableMapOf<String, MarketplaceWatchlistSnapshot>()
-        cachedEvents.forEach { candidate ->
-            val set = Nip51.parseBookmarkSet(candidate) ?: return@forEach
-            val previous = latestByAuthor[candidate.pubkey]
-            if (previous == null || candidate.created_at > previous.createdAt) {
-                latestByAuthor[candidate.pubkey] = MarketplaceWatchlistSnapshot(
-                    createdAt = candidate.created_at,
-                    coordinates = set.coordinates
-                )
+        val latestByAuthor = withContext(Dispatchers.IO) {
+            val result = mutableMapOf<String, MarketplaceWatchlistSnapshot>()
+            eventRepository.getRecentMarketplaceWatchlistEvents(limit = 5000).forEach { candidate ->
+                val set = Nip51.parseBookmarkSet(candidate) ?: return@forEach
+                val previous = result[candidate.pubkey]
+                if (previous == null || candidate.created_at > previous.createdAt) {
+                    result[candidate.pubkey] = MarketplaceWatchlistSnapshot(candidate.created_at, set.coordinates)
+                }
             }
+            result
         }
         storefrontWatchlists = latestByAuthor
+        // Opening My listings must not start a global watchlist subscription.
+        // The dedicated storefront retains its explicit live interest lookup.
+        if (embeddedStorefront) return@LaunchedEffect
 
         val marketplaceRelayUrls = (MarketplaceRelays.READ + MarketplaceRelays.WRITE).distinct()
         val targets = (
@@ -320,7 +335,7 @@ fun MarketplaceScreen(
                 RelayConfig.DEFAULT_INDEXER_RELAYS +
                 marketplaceRelayUrls
             ).distinct()
-        val subId = "marketplace-storefront-interests-" + sellerPubkey.take(12)
+        val subId = "marketplace-storefront-interests-" + inventorySeller.take(12)
         val collector = launch(start = CoroutineStart.UNDISPATCHED) {
             relayPool.relayEvents
                 .filter { it.subscriptionId == subId }
@@ -366,28 +381,32 @@ fun MarketplaceScreen(
         }
     }
 
-    val storefrontSoldCount = remember(sellerInventory, sellerPubkey, sellerInventoryLoaded) {
+    val storefrontSoldCount = remember(sellerInventory, inventorySeller, sellerInventoryLoaded) {
         if (!sellerInventoryLoaded && sellerInventory.isEmpty()) null else
             sellerInventory.count { event ->
-                sellerPubkey != null &&
-                    event.pubkey == sellerPubkey &&
+                inventorySeller != null &&
+                    event.pubkey == inventorySeller &&
                     Nip99.status(event) != "hidden" &&
                     Nip99.availability(event).state == Nip99.AvailabilityState.SOLD_OUT
             }
     }
-    val storefrontFirstListingYear = remember(sellerInventory, sellerPubkey) {
-        firstMarketplaceListingYear(sellerInventory, sellerPubkey)
+    val storefrontFirstListingYear = remember(sellerInventory, inventorySeller) {
+        firstMarketplaceListingYear(sellerInventory, inventorySeller)
     }
 
-    val storefrontBookmarkCounts = remember(listings, storefrontWatchlists, sellerPubkey, userPubkey) {
-        if (sellerPubkey == null || userPubkey == null || sellerPubkey != userPubkey) {
+    val storefrontBookmarkCounts = remember(listings, storefrontWatchlists, inventorySeller, userPubkey) {
+        if (inventorySeller == null || userPubkey == null || inventorySeller != userPubkey) {
             emptyMap()
         } else {
+            val counts = mutableMapOf<String, Int>()
+            storefrontWatchlists.forEach { (author, snapshot) ->
+                if (author != inventorySeller) snapshot.coordinates.forEach { coordinate ->
+                    counts[coordinate] = (counts[coordinate] ?: 0) + 1
+                }
+            }
             listings.associate { listing ->
                 val address = Nip99.addressTag(listing)
-                address to storefrontWatchlists.count { (author, snapshot) ->
-                    author != listing.pubkey && address in snapshot.coordinates
-                }
+                address to (counts[address] ?: 0)
             }
         }
     }
@@ -420,13 +439,13 @@ fun MarketplaceScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            viewModel.load(selectedScope, relayPool, eventRepository, followedPubkeys, userPubkey, relayListRepository, sellerPubkey)
+                            viewModel.load(selectedScope, relayPool, eventRepository, scopedFollowed, userPubkey, relayListRepository, inventorySeller)
                         },
                         enabled = !loading
                     ) {
                         if (loading) {
                             androidx.compose.material3.CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(24.dp),
                                 strokeWidth = 2.dp
                             )
                         } else {
@@ -440,12 +459,13 @@ fun MarketplaceScreen(
             )
         },
         floatingActionButton = {
-            if (canCreateListing) FloatingActionButton(onClick = onCreateListing, modifier = Modifier.padding(bottom = 88.dp)) {
-                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.marketplace_new))
+            if (canCreateListing) FloatingActionButton(onClick = onCreateListing, modifier = Modifier.padding(bottom = 0.dp)) {
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i071), contentDescription = stringResource(R.string.marketplace_new))
             }
         }
     ) { padding ->
         LazyColumn(
+            state = com.darkwisp.app.ui.component.sectionListState(com.darkwisp.app.ui.component.BottomTab.MARKETPLACE),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
@@ -461,7 +481,7 @@ fun MarketplaceScreen(
                         )
                     } else Modifier
                 ),
-            contentPadding = PaddingValues(bottom = 112.dp)
+            contentPadding = PaddingValues(bottom = 16.dp)
         ) {
             if (sellerPubkey != null) {
                 item(key = "storefront-header") {
@@ -487,25 +507,25 @@ fun MarketplaceScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         MarketplaceNavigationButton(
-                            icon = Icons.Outlined.Storefront,
-                            label = stringResource(R.string.marketplace_all),
-                            selected = selectedScope == MarketplaceScope.ALL,
+                            studioIcon = R.drawable.studio01_i069,
+                            label = stringResource(R.string.marketplace_mine),
+                            selected = selectedScope == MarketplaceScope.MINE,
                             modifier = Modifier.weight(1f),
-                            onClick = { viewModel.setScope(MarketplaceScope.ALL) }
+                            onClick = { run { selectedScope = MarketplaceScope.MINE } }
                         )
                         MarketplaceNavigationButton(
                             icon = Icons.Filled.FavoriteBorder,
                             label = stringResource(R.string.marketplace_following),
                             selected = selectedScope == MarketplaceScope.FOLLOWING,
                             modifier = Modifier.weight(1f),
-                            onClick = { viewModel.setScope(MarketplaceScope.FOLLOWING) }
+                            onClick = { run { selectedScope = MarketplaceScope.FOLLOWING } }
                         )
                         MarketplaceNavigationButton(
-                            icon = Icons.Filled.BookmarkBorder,
-                            label = stringResource(R.string.marketplace_mine),
-                            selected = selectedScope == MarketplaceScope.MINE,
+                            icon = Icons.Outlined.Storefront,
+                            label = stringResource(R.string.marketplace_all),
+                            selected = selectedScope == MarketplaceScope.ALL,
                             modifier = Modifier.weight(1f),
-                            onClick = { viewModel.setScope(MarketplaceScope.MINE) }
+                            onClick = { run { selectedScope = MarketplaceScope.ALL } }
                         )
                         Box(modifier = Modifier.weight(1f)) {
                             MarketplaceNavigationButton(
@@ -550,11 +570,24 @@ fun MarketplaceScreen(
                                         viewModel.setHideSold(!hideSold)
                                         moreMenuExpanded = false
                                     },
-                                    leadingIcon = { Icon(Icons.Filled.VisibilityOff, contentDescription = null) },
+                                    leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i075), contentDescription = null) },
                                     trailingIcon = {
                                         if (hideSold) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     }
                                 )
+                                if (canFilterHidden) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.marketplace_hide_hidden)) },
+                                        onClick = {
+                                            viewModel.setHideHidden(!hideHidden)
+                                            moreMenuExpanded = false
+                                        },
+                                        leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i073), contentDescription = null) },
+                                        trailingIcon = {
+                                            if (hideHidden) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        }
+                                    )
+                                }
                             }
                             PostillaDropdownMenu(
                                 expanded = categoriesMenuExpanded,
@@ -687,11 +720,24 @@ fun MarketplaceScreen(
                                         viewModel.setHideSold(!hideSold)
                                         moreMenuExpanded = false
                                     },
-                                    leadingIcon = { Icon(Icons.Filled.VisibilityOff, contentDescription = null) },
+                                    leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i075), contentDescription = null) },
                                     trailingIcon = {
                                         if (hideSold) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     }
                                 )
+                                if (canFilterHidden) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.marketplace_hide_hidden)) },
+                                        onClick = {
+                                            viewModel.setHideHidden(!hideHidden)
+                                            moreMenuExpanded = false
+                                        },
+                                        leadingIcon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i073), contentDescription = null) },
+                                        trailingIcon = {
+                                            if (hideHidden) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        }
+                                    )
+                                }
                             }
                             PostillaDropdownMenu(
                                 expanded = categoriesMenuExpanded,
@@ -774,6 +820,22 @@ fun MarketplaceScreen(
                     )
                 }
             }
+            if (embeddedStorefront) {
+                item(key = "embedded-storefront-header") {
+                    StorefrontHeader(
+                        bannerUrl = sellerProfile?.banner,
+                        pictureUrl = sellerProfile?.picture,
+                        soldCount = storefrontSoldCount,
+                        firstListingYear = storefrontFirstListingYear,
+                        rating = storefrontRating
+                    )
+                }
+            }
+            if (incomplete && !loading && naddrLookup == MarketplaceNaddrLookupState.Idle) {
+                item(key = "marketplace-partial") {
+                    Text(stringResource(R.string.search_partial_results), Modifier.padding(16.dp))
+                }
+            }
             when (val lookup = naddrLookup) {
                 MarketplaceNaddrLookupState.Loading -> item(key = "marketplace-naddr-loading") {
                     Box(
@@ -793,7 +855,8 @@ fun MarketplaceScreen(
                     }
                 }
                 is MarketplaceNaddrLookupState.Found -> {
-                    if (Nip99.matchesSoldFilter(lookup.event, hideSold)) {
+                    if (Nip99.matchesSoldFilter(lookup.event, hideSold) &&
+                        Nip99.matchesHiddenFilter(lookup.event, userPubkey, inventorySeller, hideHidden)) {
                         item(key = Nip99.addressTag(lookup.event)) {
                             Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                                 MarketplaceListingCard(
@@ -827,6 +890,9 @@ fun MarketplaceScreen(
                         )
                     }
                 }
+                MarketplaceNaddrLookupState.Incomplete -> item(key = "marketplace-incomplete") {
+                    Text(stringResource(R.string.search_partial_results), Modifier.padding(24.dp))
+                }
                 MarketplaceNaddrLookupState.NotFound -> item(key = "marketplace-naddr-not-found") {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         Text(
@@ -851,13 +917,14 @@ fun MarketplaceScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(
-                                    if (searchQuery.isNotBlank() || selectedCategory != null || selectedLocation != null) stringResource(R.string.marketplace_no_results)
+                                    if (incomplete) stringResource(R.string.search_no_confirmed_results)
+                                    else if (searchQuery.isNotBlank() || selectedCategory != null || selectedLocation != null) stringResource(R.string.marketplace_no_results)
                                     else stringResource(R.string.marketplace_empty),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                if (sellerPubkey != null && canCreateListing && searchQuery.isBlank() && selectedCategory == null) {
+                                if (inventorySeller != null && canCreateListing && searchQuery.isBlank() && selectedCategory == null) {
                                     OutlinedButton(onClick = onCreateListing) {
-                                        Icon(Icons.Default.Add, contentDescription = null)
+                                        Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i071), contentDescription = null)
                                         Spacer(Modifier.width(8.dp))
                                         Text(stringResource(R.string.marketplace_add_listing))
                                     }
@@ -927,7 +994,7 @@ private fun StorefrontHeader(
         ) {
             if (!bannerUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = bannerUrl,
+                    model = com.darkwisp.app.images.displayModel(bannerUrl, 1080),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -1661,7 +1728,7 @@ fun MarketplaceDetailScreen(
             modifier = Modifier.fillMaxSize().padding(padding).clip(RoundedCornerShape(0.dp))
         ) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp).imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(bottom = 112.dp),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp).imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (event.pubkey != userPubkey) {
@@ -2311,7 +2378,7 @@ private fun ZoomableMarketplaceImage(
     var showZoom by remember(imageUrl) { mutableStateOf(false) }
 
     AsyncImage(
-        model = imageUrl,
+        model = com.darkwisp.app.images.displayModel(imageUrl, 720),
         contentDescription = contentDescription,
         modifier = modifier.clickable { showZoom = true },
         contentScale = contentScale
@@ -2331,7 +2398,7 @@ private fun ZoomableMarketplaceImage(
                     .background(Color.Black)
             ) {
                 AsyncImage(
-                    model = imageUrl,
+                    model = com.darkwisp.app.images.displayModel(imageUrl, full = true),
                     contentDescription = contentDescription,
                     modifier = Modifier
                         .fillMaxSize()
@@ -2382,7 +2449,7 @@ private fun MarketplaceImageGallery(
     if (images.size == 1) {
         Box(Modifier.fillMaxWidth().height(280.dp), contentAlignment = Alignment.Center) {
             AsyncImage(
-                model = images.first(),
+                model = com.darkwisp.app.images.displayModel(images.first(), 720),
                 contentDescription = contentDescription,
                 modifier = Modifier.fillMaxSize().clickable { zoomedIndex = 0 },
                 contentScale = ContentScale.Fit
@@ -2392,7 +2459,7 @@ private fun MarketplaceImageGallery(
         androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(images.size) { index ->
                 AsyncImage(
-                    model = images[index],
+                    model = com.darkwisp.app.images.displayModel(images[index], 720),
                     contentDescription = contentDescription,
                     modifier = Modifier.width(280.dp).height(280.dp)
                         .clip(RoundedCornerShape(8.dp)).clickable { zoomedIndex = index },

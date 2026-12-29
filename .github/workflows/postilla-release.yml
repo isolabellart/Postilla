@@ -92,7 +92,7 @@ jobs:
 
       - name: Check out source
         if: steps.signing.outputs.ready == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Verify release branch matches the Gradle application version
         if: steps.signing.outputs.ready == 'true'
@@ -155,14 +155,13 @@ jobs:
           set -euo pipefail
           manifest="zapstore.yaml"
           screenshots=(
-            "01-home-feed.jpg"
-            "02-profile.jpg"
-            "03-marketplace.jpg"
-            "04-notifications.jpg"
-            "05-chat.jpg"
-            "06-wallet.jpg"
-            "07-settings.jpg"
-            "08-translations.jpg"
+            "01-home.png"
+            "02-profile.png"
+            "03-marketplace.png"
+            "04-quick-follow.png"
+            "05-interface.png"
+            "06-settings.png"
+            "07-drawer.png"
           )
           for screenshot in "${screenshots[@]}"; do
             path="fastlane/metadata/android/en-US/images/zapstore/$screenshot"
@@ -176,22 +175,22 @@ jobs:
             }
           done
           count="$(grep -Ec '^  - \./fastlane/metadata/android/en-US/images/zapstore/' "$manifest")"
-          [[ "$count" == "8" ]] || {
-            echo "::error::Expected exactly 8 Zapstore screenshots, found $count."
+          [[ "$count" == "7" ]] || {
+            echo "::error::Expected exactly 7 Zapstore screenshots, found $count."
             exit 1
           }
-          echo "All eight Zapstore screenshots exist and are referenced by zapstore.yaml."
+          echo "All seven Zapstore screenshots exist and are referenced by zapstore.yaml."
 
       - name: Set up JDK 21
         if: steps.signing.outputs.ready == 'true'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Gradle
         if: steps.signing.outputs.ready == 'true'
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
       - name: Download and verify Mozilla translation engine
         if: steps.signing.outputs.ready == 'true'
@@ -313,6 +312,21 @@ jobs:
 
           sha256sum "$APK" | tee "$RUNNER_TEMP/apk-sha256.txt"
 
+      - name: Record R8 identity and optionally encrypt mapping
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          POSTILLA_R8_RECIPIENT_CERT_PEM: ${{ vars.POSTILLA_R8_RECIPIENT_CERT_PEM }}
+        run: bash scripts/ci/archive-r8-mapping.sh release app/build/outputs/mapping/release/mapping.txt app/build/outputs/apk/release/app-release.apk r8-diagnostics
+
+      - name: Upload R8 provenance and encrypted mapping if configured
+        if: steps.signing.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: postilla-release-r8-${{ github.run_attempt }}
+          path: r8-diagnostics/
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Determine release metadata
         if: steps.signing.outputs.ready == 'true'
         id: release
@@ -354,7 +368,7 @@ jobs:
 
       - name: Upload signed APK as workflow artifact
         if: steps.signing.outputs.ready == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: postilla-${{ steps.release.outputs.tag }}
           path: app/build/outputs/apk/release/app-release.apk

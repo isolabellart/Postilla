@@ -1,5 +1,8 @@
 package com.darkwisp.app.repo
 
+import com.darkwisp.app.nostr.Bolt11
+import com.darkwisp.app.nostr.NofferPricing
+import com.darkwisp.app.nostr.NostrEvent
 import com.darkwisp.app.nostr.ClientMessage
 import com.darkwisp.app.nostr.Filter
 import com.darkwisp.app.nostr.NofferData
@@ -46,6 +49,13 @@ object NofferClient {
     private const val KIND_NOFFER_RPC = 21001
     private val json = Json { ignoreUnknownKeys = true }
 
+    internal fun matchesResponse(response: NostrEvent, service: String, payer: String, requestId: String): Boolean {
+        fun unique(key: String) = response.tags.singleOrNull { it.firstOrNull() == key }?.getOrNull(1)
+        return response.kind == KIND_NOFFER_RPC && response.pubkey == service &&
+            unique("p") == payer && unique("e") == requestId && unique("clink_version") == "1" &&
+            response.verifySignature()
+    }
+
     /**
      * Request a bolt11 invoice for [noffer], following a `code: 3`
      * "expired/moved" response to its `latest` offer once (per spec).
@@ -58,24 +68,40 @@ object NofferClient {
         description: String? = null,
         zapRequest: String? = null,
         timeoutMs: Long = 30_000,
-        allowRetry: Boolean = true
+        allowRetry: Boolean = true,
+        requiresConfirmation: Boolean = false
     ): String {
-        return try {
+        val expected = when (noffer.pricing) {
+            NofferPricing.FIXED -> noffer.price
+            NofferPricing.SPONTANEOUS -> amountSats
+            NofferPricing.VARIABLE -> null
+        }
+        // An immediate payment must never delegate the price to a service.
+        if ((expected == null && (!requiresConfirmation || noffer.pricing == NofferPricing.SPONTANEOUS)) ||
+            (expected != null && (expected <= 0 || expected > Long.MAX_VALUE / 1000L))) {
+            throw NofferException(0, "The offer request failed.")
+        }
+        val invoice = try {
             requestInvoiceOnce(noffer, signer, amountSats, description, zapRequest, timeoutMs)
         } catch (err: NofferException) {
             // Expired or moved — if the service handed us a replacement, decode
             // it and retry exactly once against the new offer.
             if (allowRetry && err.code == 3) {
                 val updated = err.latest?.let { Noffer.decodeOrNull(it) } ?: throw err
+                if (updated.pubkey != noffer.pubkey || updated.pricing != noffer.pricing ||
+                    updated.price != noffer.price || updated.currency != noffer.currency ||
+                    updated.offerId != noffer.offerId) throw err
                 requestInvoice(
                     noffer = updated, signer = signer, amountSats = amountSats,
                     description = description, zapRequest = zapRequest,
-                    timeoutMs = timeoutMs, allowRetry = false
+                    timeoutMs = timeoutMs, allowRetry = false, requiresConfirmation = requiresConfirmation
                 )
             } else {
                 throw err
             }
         }
+        if (Bolt11.payable(invoice, expected) == null) throw NofferException(0, "Invalid BOLT11 invoice")
+        return invoice
     }
 
     private suspend fun requestInvoiceOnce(
@@ -140,9 +166,7 @@ object NofferClient {
                     if (msg !is RelayMessage.EventMsg) return@first false
                     if (msg.subscriptionId != subId) return@first false
                     val response = msg.event
-                    // `authors` already guards this server-side; defend against
-                    // relays that ignore filters.
-                    if (response.pubkey != servicePubkey) return@first false
+                    if (!matchesResponse(response, servicePubkey, signer.pubkeyHex, event.id)) return@first false
                     val plaintext = try {
                         signer.nip44Decrypt(response.content, servicePubkey)
                     } catch (_: Exception) {
@@ -150,7 +174,7 @@ object NofferClient {
                     }
                     val parsed = parseResponse(plaintext) ?: return@first false
                     when {
-                        !parsed.bolt11.isNullOrEmpty() -> {
+                        !parsed.bolt11.isNullOrEmpty() && parsed.error == null && parsed.code == null -> {
                             result = parsed.bolt11
                             true
                         }

@@ -1,0 +1,9 @@
+<resources>
+    <string name="profile_web_label">Site ou vitrine</string>
+    <string name="profile_web_help">Insira o endereço do seu site ou da sua Bancarella. Deixe em branco para usar sua vitrine Nostr.</string>
+    <string name="profile_website">Site</string>
+    <string name="profile_no_articles">Nenhum artigo publicado</string>
+    <string name="rail_unseen">Story não visto</string>
+    <string name="rail_seen">Story visto</string>
+    <string name="profile_save_error">Não foi possível salvar o perfil. Recarregue e tente novamente.</string>
+</resources>

@@ -67,16 +67,34 @@ class InterfacePreferences(context: Context) {
     fun getAccentColor(): Int = prefs.getInt("accent_color", 0xFFFF9800.toInt())
     fun setAccentColor(colorInt: Int) = prefs.edit().putInt("accent_color", colorInt).apply()
 
-    fun isLargeText(): Boolean = prefs.getBoolean("large_text", false)
-    fun setLargeText(enabled: Boolean) = prefs.edit().putBoolean("large_text", enabled).apply()
+    fun getAppearance(): com.darkwisp.app.ui.theme.FormaAppearance =
+        com.darkwisp.app.ui.theme.FormaAppearance.fromStored(
+            prefs.getString("forma_appearance", null), prefs.getBoolean("dark_theme", true)
+        )
+
+    fun setAppearance(appearance: com.darkwisp.app.ui.theme.FormaAppearance) {
+        prefs.edit().putString("forma_appearance", appearance.key)
+            .putBoolean("dark_theme", appearance.isDark).apply()
+    }
+
+    fun getTextSize(): com.darkwisp.app.ui.theme.FormaTextSize =
+        com.darkwisp.app.ui.theme.FormaTextSize.fromStored(
+            prefs.getString("forma_text_size", null), prefs.getBoolean("large_text", false)
+        )
+    fun setTextSize(size: com.darkwisp.app.ui.theme.FormaTextSize) =
+        prefs.edit().putString("forma_text_size", size.key)
+            .putBoolean("large_text", size == com.darkwisp.app.ui.theme.FormaTextSize.LARGE).apply()
+
+    fun isLargeText(): Boolean = getTextSize() == com.darkwisp.app.ui.theme.FormaTextSize.LARGE
+    fun setLargeText(enabled: Boolean) = setTextSize(
+        if (enabled) com.darkwisp.app.ui.theme.FormaTextSize.LARGE
+        else com.darkwisp.app.ui.theme.FormaTextSize.MEDIUM
+    )
 
     fun isHapticFeedbackEnabled(): Boolean = prefs.getBoolean("haptic_feedback_enabled", true)
     fun setHapticFeedbackEnabled(enabled: Boolean) =
         prefs.edit().putBoolean("haptic_feedback_enabled", enabled).apply()
 
-    fun isSwipeTutorialShown(): Boolean = prefs.getBoolean("swipe_tutorial_shown", false)
-    fun setSwipeTutorialShown(shown: Boolean) =
-        prefs.edit().putBoolean("swipe_tutorial_shown", shown).apply()
 
     /** The drawer defaults to the right edge; left is available for left-handed use. */
     fun isDrawerOnRight(): Boolean = prefs.getBoolean(KEY_DRAWER_ON_RIGHT, true)
@@ -153,27 +171,21 @@ class InterfacePreferences(context: Context) {
     fun setZapBoltIcon(enabled: Boolean) = prefs.edit().putBoolean("zap_bolt_icon", enabled).apply()
 
     /** Preserve the previous home-strip selection when upgrading older installs. */
-    fun isStoriesHidden(): Boolean = prefs.getBoolean(
-        KEY_STORIES_HIDDEN,
-        getHomeMediaStripMode() != HomeMediaStripMode.STORIES
+    fun isStoriesHidden(): Boolean = homeMediaVisibility().storiesHidden
+
+    fun setStoriesHidden(hidden: Boolean) =
+        prefs.edit().putBoolean(KEY_STORIES_HIDDEN, hidden).apply()
+
+    fun isLiveStreamsHidden(): Boolean = homeMediaVisibility().liveHidden
+
+    private fun homeMediaVisibility() = resolveHomeMediaVisibility(
+        getHomeMediaStripMode(),
+        prefs.getBoolean(KEY_STORIES_HIDDEN, false).takeIf { prefs.contains(KEY_STORIES_HIDDEN) },
+        prefs.getBoolean(KEY_LIVE_STREAMS_HIDDEN, false).takeIf { prefs.contains(KEY_LIVE_STREAMS_HIDDEN) }
     )
 
-    fun setStoriesHidden(hidden: Boolean) {
-        val edit = prefs.edit().putBoolean(KEY_STORIES_HIDDEN, hidden)
-        if (!hidden) edit.putBoolean(KEY_LIVE_STREAMS_HIDDEN, true)
-        edit.apply()
-    }
-
-    fun isLiveStreamsHidden(): Boolean = prefs.getBoolean(
-        KEY_LIVE_STREAMS_HIDDEN,
-        getHomeMediaStripMode() != HomeMediaStripMode.LIVE_STREAMS
-    )
-
-    fun setLiveStreamsHidden(hidden: Boolean) {
-        val edit = prefs.edit().putBoolean(KEY_LIVE_STREAMS_HIDDEN, hidden)
-        if (!hidden) edit.putBoolean(KEY_STORIES_HIDDEN, true)
-        edit.apply()
-    }
+    fun setLiveStreamsHidden(hidden: Boolean) =
+        prefs.edit().putBoolean(KEY_LIVE_STREAMS_HIDDEN, hidden).apply()
 
     /** Missing preference means Stories: show the feature on first upgrade. */
     fun getHomeMediaStripMode(): HomeMediaStripMode =
@@ -190,7 +202,7 @@ class InterfacePreferences(context: Context) {
     fun setAutoDeleteExpiredStories(enabled: Boolean) =
         prefs.edit().putBoolean("delete_expired_stories", enabled).apply()
 
-    fun isFeedChromeAutoHideEnabled(): Boolean = prefs.getBoolean("feed_chrome_auto_hide", false)
+    fun isFeedChromeAutoHideEnabled(): Boolean = prefs.getBoolean("feed_chrome_auto_hide", true)
     fun setFeedChromeAutoHideEnabled(enabled: Boolean) = prefs.edit().putBoolean("feed_chrome_auto_hide", enabled).apply()
 
     fun isPostUndoTimerEnabled(): Boolean = prefs.getBoolean("post_undo_timer_enabled", true)
@@ -298,6 +310,7 @@ class InterfacePreferences(context: Context) {
             .remove("new_notes_button_hidden")
             .remove("zap_bolt_icon")
             .remove("dark_theme")
+            .remove("forma_appearance")
             .remove("balance_hidden")
             .remove("live_streams_hidden")
             .remove("stories_hidden")
@@ -317,3 +330,9 @@ class InterfacePreferences(context: Context) {
         _legacyDmEnabled.value = true
     }
 }
+
+internal data class HomeMediaVisibility(val storiesHidden: Boolean, val liveHidden: Boolean)
+
+internal fun resolveHomeMediaVisibility(legacy: InterfacePreferences.HomeMediaStripMode, storiesHidden: Boolean?, liveHidden: Boolean?) =
+    HomeMediaVisibility(storiesHidden ?: (legacy != InterfacePreferences.HomeMediaStripMode.STORIES),
+        liveHidden ?: (legacy != InterfacePreferences.HomeMediaStripMode.LIVE_STREAMS))

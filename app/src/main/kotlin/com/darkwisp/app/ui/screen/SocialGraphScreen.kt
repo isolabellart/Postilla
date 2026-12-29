@@ -32,7 +32,7 @@ import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -43,7 +43,7 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.material3.rememberStandardBottomSheetState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -264,7 +264,7 @@ private fun ProgressColumn(
             .fillMaxSize()
             .padding(padding)
             .padding(horizontal = 16.dp)
-            .padding(bottom = 96.dp),
+            .padding(bottom = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         content()
@@ -366,7 +366,7 @@ private fun GraphContent(
                 // Top accounts list
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 144.dp)
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)
                 ) {
                     itemsIndexed(topAccounts) { index, account ->
                         TopAccountRow(
@@ -402,7 +402,7 @@ private fun GraphContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(bottom = 96.dp)
+                .padding(bottom = 16.dp)
         )
     }
 

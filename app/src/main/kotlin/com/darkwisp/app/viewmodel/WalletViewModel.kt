@@ -26,6 +26,7 @@ import com.darkwisp.app.repo.SigningMode
 import com.darkwisp.app.repo.EventRepository
 import com.darkwisp.app.repo.KeyRepository
 import com.darkwisp.app.repo.BalanceUnit
+import com.darkwisp.app.repo.BreezLightningAddress
 import com.darkwisp.app.repo.NofferClient
 import com.darkwisp.app.repo.NwcRepository
 import com.darkwisp.app.repo.SparkRepository
@@ -37,6 +38,11 @@ import com.darkwisp.app.repo.WalletTransaction
 import com.darkwisp.app.repo.ZapSender
 import com.darkwisp.app.relay.RelayPool
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.filter
+import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,8 +53,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.yield
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 
 sealed class WalletState {
     object NotConnected : WalletState()
@@ -223,7 +227,10 @@ class WalletViewModel(
     // Fee estimation
     private val _feeState = MutableStateFlow<FeeState>(FeeState.Idle)
     val feeState: StateFlow<FeeState> = _feeState
-    private var _preparedPaymentData: Any? = null
+    private class Prepared(val page: WalletPage.SendConfirm, val data: Any)
+    private var preparedPayment: Prepared? = null
+    private var quoteGeneration = 0L
+    private var confirmationProvider: WalletProvider? = null
 
     private val _isLoadingMore = MutableStateFlow(false)
     val isLoadingMore: StateFlow<Boolean> = _isLoadingMore
@@ -244,6 +251,10 @@ class WalletViewModel(
 
     private val _lightningAddressError = MutableStateFlow<String?>(null)
     val lightningAddressError: StateFlow<String?> = _lightningAddressError
+
+    private val _sparkAddressPending = MutableStateFlow(false)
+    val sparkAddressPending: StateFlow<Boolean> = _sparkAddressPending
+    private var sparkAddressJob: Job? = null
 
     // NWC node info (alias + supported methods) — fetched once post-connect.
     val nwcNodeAlias: StateFlow<String?> = nwcRepo.nodeAlias
@@ -269,6 +280,16 @@ class WalletViewModel(
     // Nostr bio update prompt
     private val _showBioPrompt = MutableStateFlow(false)
     val showBioPrompt: StateFlow<Boolean> = _showBioPrompt
+
+    data class ProfileAddressPrompt(val owner: String, val address: String, val previous: String?, val migration: Boolean)
+    private val _profileAddressPrompt = MutableStateFlow<ProfileAddressPrompt?>(null)
+    val profileAddressPrompt: StateFlow<ProfileAddressPrompt?> = _profileAddressPrompt
+    private val _profileAddressBusy = MutableStateFlow(false)
+    val profileAddressBusy: StateFlow<Boolean> = _profileAddressBusy
+    private val _profileAddressFailed = MutableStateFlow(false)
+    val profileAddressFailed: StateFlow<Boolean> = _profileAddressFailed
+    private var profileAddressJob: Job? = null
+    private var profileWatchJob: Job? = null
 
     // Relay backup
     private val _backupStatus = MutableStateFlow<BackupStatus>(BackupStatus.None)
@@ -320,6 +341,14 @@ class WalletViewModel(
         _transactions.value = emptyList()
         _transactionsError.value = null
         _hasMoreTransactions.value = true
+        sparkAddressJob?.cancel()
+        profileAddressJob?.cancel()
+        profileWatchJob?.cancel()
+        _sparkAddressPending.value = false
+        _profileAddressPrompt.value = null
+        _profileAddressBusy.value = false
+        _profileAddressFailed.value = false
+        _showBioPrompt.value = false
         _lightningAddress.value = null
         _lightningAddressError.value = null
         _lightningAddressLoading.value = false
@@ -355,6 +384,7 @@ class WalletViewModel(
         relayPool.registerDedupBypass("wallet-backup-")
         relayPool.registerDedupBypass("delete-backup-")
         relayPool.registerDedupBypass("nwc-restore-")
+        relayPool.registerDedupBypass("wallet-profile-address-")
 
         val mode = walletModeRepo.getMode()
         when (mode) {
@@ -542,8 +572,15 @@ class WalletViewModel(
     // --- Navigation ---
 
     fun navigateTo(page: WalletPage) {
+        if (page is WalletPage.SendConfirm) {
+            clearFeeState()
+            confirmationProvider = activeProvider
+        }
         pageStack.add(page)
         _currentPage.value = page
+        if (_walletMode.value == WalletMode.SPARK && page is WalletPage.LightningAddressSetup) {
+            fetchLightningAddress()
+        }
         // Auto-check relay backup statuses when entering Settings.
         // Default wallets re-derive from the nsec so they don't use relay backup.
         if (page is WalletPage.Settings
@@ -563,6 +600,8 @@ class WalletViewModel(
     }
 
     fun navigateHome() {
+        clearFeeState()
+        confirmationProvider = null
         stopSyncPolling()
         pageStack.clear()
         pageStack.add(WalletPage.Home)
@@ -903,6 +942,7 @@ class WalletViewModel(
             return
         }
 
+        if (_walletMode.value != WalletMode.NWC) clearWalletDisplayState()
         walletModeRepo.setMode(WalletMode.NWC)
         _walletMode.value = WalletMode.NWC
         skipAutoCreate = false
@@ -1254,21 +1294,65 @@ class WalletViewModel(
     // --- Lightning Address ---
 
     fun fetchLightningAddress() {
-        if (_walletMode.value != WalletMode.SPARK) return
-        accountScope.launch {
+        if (accountSuspended || _walletMode.value != WalletMode.SPARK || _lightningAddressLoading.value || sparkAddressJob?.isActive == true) return
+        if (!sparkRepo.isConnected.value) return
+        val me = keyRepo.getPubkeyHex()
+        sparkAddressJob = accountScope.launch {
             _lightningAddressLoading.value = true
-            val result = sparkRepo.getLightningAddress()
-            result.fold(
-                onSuccess = { address ->
-                    _lightningAddress.value = address
-                },
-                onFailure = { /* silently ignore */ }
-            )
-            _lightningAddressLoading.value = false
+            try {
+                // Older SDKs recover asynchronously on connect. Give the
+                // authenticated recovery a bounded window, without creating an
+                // address or making a payment. Never expose a stale legacy alias.
+                repeat(5) { attempt ->
+                    val result = sparkRepo.getLightningAddress()
+                    if (accountSuspended || _walletMode.value != WalletMode.SPARK || keyRepo.getPubkeyHex() != me) return@launch
+                    val address = result.getOrNull()
+                    if (BreezLightningAddress.isCurrent(address)) {
+                        _lightningAddress.value = address
+                        _sparkAddressPending.value = false
+                        checkLegacyProfileAddress()
+                        watchProfileAddress()
+                        return@launch
+                    }
+                    if (result.isSuccess && address == null && !_sparkAddressPending.value) {
+                        _lightningAddress.value = null
+                        if (attempt < 4) {
+                            delay(1_500)
+                            return@repeat
+                        }
+                        return@launch
+                    }
+                    _lightningAddress.value = null
+                    _sparkAddressPending.value = true
+                    if (attempt < 4) delay(1_500)
+                }
+            } finally {
+                _lightningAddressLoading.value = false
+            }
         }
     }
 
+    private fun watchProfileAddress() {
+        if (profileWatchJob?.isActive == true) return
+        val me = keyRepo.getPubkeyHex() ?: return
+        profileWatchJob = accountScope.launch {
+            eventRepo.profileVersionFor(me).collect { checkLegacyProfileAddress() }
+        }
+    }
+
+    private fun checkLegacyProfileAddress() {
+        if (accountSuspended || _walletMode.value != WalletMode.SPARK || _profileAddressPrompt.value != null ||
+            _showBioPrompt.value || _profileAddressBusy.value || keyRepo.getSigningMode() == SigningMode.READ_ONLY) return
+        val me = keyRepo.getPubkeyHex() ?: return
+        val previous = eventRepo.getProfileData(me)?.lud16
+        val address = BreezLightningAddress.profileMigration(_lightningAddress.value, previous) ?: return
+        if (walletModeRepo.isLightningAddressProfilePromptDone(address)) return
+        _profileAddressFailed.value = false
+        _profileAddressPrompt.value = ProfileAddressPrompt(me, address, previous, true)
+    }
+
     fun checkAddressAvailable(username: String) {
+        if (accountSuspended || _walletMode.value != WalletMode.SPARK || _sparkAddressPending.value || _lightningAddressLoading.value) return
         _addressCheckLoading.value = true
         _addressAvailable.value = null
         _lightningAddressError.value = null
@@ -1290,16 +1374,27 @@ class WalletViewModel(
     }
 
     fun registerLightningAddress(username: String) {
+        if (accountSuspended || _walletMode.value != WalletMode.SPARK || _sparkAddressPending.value || _lightningAddressLoading.value) return
         _lightningAddressLoading.value = true
         _lightningAddressError.value = null
         accountScope.launch {
             val result = sparkRepo.registerLightningAddress(username)
             result.fold(
                 onSuccess = { fullAddress ->
-                    _lightningAddress.value = fullAddress
-                    _registeredAddress.value = fullAddress
-                    _showBioPrompt.value = true
                     _lightningAddressLoading.value = false
+                    if (BreezLightningAddress.isCurrent(fullAddress)) {
+                        _lightningAddress.value = fullAddress
+                        _registeredAddress.value = fullAddress
+                        val me = keyRepo.getPubkeyHex()
+                        if (me != null && keyRepo.getSigningMode() != SigningMode.READ_ONLY) {
+                            _profileAddressFailed.value = false
+                            _profileAddressPrompt.value = ProfileAddressPrompt(me, fullAddress, eventRepo.getProfileData(me)?.lud16, false)
+                        }
+                    } else {
+                        _lightningAddress.value = null
+                        _sparkAddressPending.value = true
+                        fetchLightningAddress()
+                    }
                 },
                 onFailure = { e ->
                     _lightningAddressError.value = e.message ?: "Registration failed"
@@ -1310,51 +1405,122 @@ class WalletViewModel(
     }
 
     fun dismissBioPrompt() {
-        _showBioPrompt.value = false
-        _registeredAddress.value = null
-        navigateBack()
+        dismissProfileAddressPrompt()
     }
 
     fun addAddressToNostrBio() {
-        val address = _registeredAddress.value ?: return
-        val signer = buildSigner() ?: return
-        val pubkeyHex = keyRepo.getPubkeyHex() ?: return
+        confirmProfileAddressPrompt()
+    }
+
+    fun dismissProfileAddressPrompt() {
+        if (_profileAddressBusy.value) return
+        val prompt = _profileAddressPrompt.value ?: return
+        if (prompt.migration && prompt.owner == keyRepo.getPubkeyHex()) {
+            walletModeRepo.setLightningAddressProfilePromptDone(prompt.address)
+        }
+        _profileAddressPrompt.value = null
+        _profileAddressFailed.value = false
+        _registeredAddress.value = null
         _showBioPrompt.value = false
+        if (!prompt.migration && _currentPage.value is WalletPage.LightningAddressSetup) navigateBack()
+    }
 
-        accountScope.launch {
+    private fun isPromptCurrent(prompt: ProfileAddressPrompt): Boolean =
+        !accountSuspended && _walletMode.value == WalletMode.SPARK &&
+            keyRepo.getPubkeyHex() == prompt.owner && _lightningAddress.value == prompt.address &&
+            _profileAddressPrompt.value == prompt && BreezLightningAddress.isCurrent(prompt.address)
+
+    fun confirmProfileAddressPrompt() {
+        val prompt = _profileAddressPrompt.value ?: return
+        if (_profileAddressBusy.value || !isPromptCurrent(prompt)) return
+        val signer = buildSigner() ?: return
+        if (signer.pubkeyHex != prompt.owner) return
+        _profileAddressBusy.value = true
+        _profileAddressFailed.value = false
+        profileAddressJob = accountScope.launch {
             try {
-                val profile = eventRepo.getProfileData(pubkeyHex)
-
-                // Build kind 0 JSON preserving all existing fields
-                val content = buildJsonObject {
-                    // Preserve existing fields
-                    if (profile != null) {
-                        profile.name?.let { put("name", JsonPrimitive(it)) }
-                        profile.displayName?.let { put("display_name", JsonPrimitive(it)) }
-                        profile.about?.let { put("about", JsonPrimitive(it)) }
-                        profile.picture?.let { put("picture", JsonPrimitive(it)) }
-                        profile.banner?.let { put("banner", JsonPrimitive(it)) }
-                        profile.nip05?.let { put("nip05", JsonPrimitive(it)) }
-                    }
-                    // Set the lightning address
-                    put("lud16", JsonPrimitive(address))
-                }.toString()
-
-                val event = signer.signEvent(kind = 0, content = content)
-                val msg = ClientMessage.event(event)
-                relayPool.sendToWriteRelays(msg)
-                // Update local profile cache so the UI reflects the change immediately
+                // Read back current signed metadata before editing. Unavailable
+                // metadata or a changed lud16 cannot be overwritten by consent
+                // given for an older profile.
+                val current = fetchLatestWalletProfile(prompt.owner) ?: return@launch
+                if (!isPromptCurrent(prompt)) return@launch
+                val previous = BreezLightningAddress.profileAddress(current.content)
+                if (previous != prompt.previous) return@launch
+                if (prompt.migration &&
+                    BreezLightningAddress.profileMigration(prompt.address, previous) != prompt.address) return@launch
+                val content = BreezLightningAddress.profileContentWithAddress(current.content, prompt.address) ?: return@launch
+                if (current.created_at >= System.currentTimeMillis() / 1000) return@launch
+                val event = signer.signEvent(kind = 0, content = content, tags = current.tags)
+                if (!isPromptCurrent(prompt) || event.pubkey != prompt.owner || event.kind != 0 ||
+                    event.content != content || event.tags != current.tags || event.created_at <= current.created_at ||
+                    !withContext(Dispatchers.Default) { event.verifySignature() }) return@launch
+                // A fresher cached event appearing during signer approval makes
+                // this edit stale. Do not publish it.
+                val latest = newestProfile(eventRepo.getCachedEventsByAuthor(prompt.owner, 0, 20) + current)
+                if (latest?.id != current.id) return@launch
+                val outcome = relayPool.publishWithConfirmation(event.id, timeoutMs = 5_000) {
+                    if (isPromptCurrent(prompt)) relayPool.sendToWriteRelays(ClientMessage.event(event)) else 0
+                }
+                if (!outcome.confirmed || !isPromptCurrent(prompt)) return@launch
                 eventRepo.cacheEvent(event)
+                if (prompt.migration) walletModeRepo.setLightningAddressProfilePromptDone(prompt.address)
+                _profileAddressPrompt.value = null
+                _registeredAddress.value = null
+                if (!prompt.migration && _currentPage.value is WalletPage.LightningAddressSetup) navigateBack()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
-                // Silently fail — profile update is best-effort
+                // No addresses, profile content or signer errors in logs.
+            } finally {
+                if (_profileAddressPrompt.value == prompt) _profileAddressFailed.value = true
+                _profileAddressBusy.value = false
             }
+        }
+    }
 
-            _registeredAddress.value = null
-            navigateBack()
+    private fun newestProfile(events: Collection<NostrEvent>): NostrEvent? =
+        events.maxWithOrNull(compareBy<NostrEvent> { it.created_at }.thenByDescending { it.id })
+
+    private suspend fun fetchLatestWalletProfile(owner: String): NostrEvent? = coroutineScope {
+        val subId = "wallet-profile-address-" + UUID.randomUUID().toString()
+        val found = mutableMapOf<String, NostrEvent>()
+        val answered = mutableSetOf<String>()
+        val request = ClientMessage.req(subId, Filter(kinds = listOf(0), authors = listOf(owner), limit = 1))
+        val connected = relayPool.getAllConnectedUrls().toSet()
+        val targets = (relayPool.getReadRelayUrls() + relayPool.getWriteRelayUrls()).distinct().filter { it in connected }
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+            relayPool.relayEvents.filter { it.subscriptionId == subId }.collect { frame ->
+                val event = frame.event
+                if (frame.relayUrl in targets && event.pubkey == owner && event.kind == 0 &&
+                    withContext(Dispatchers.Default) { event.verifySignature() }) found[event.id] = event
+            }
+        }
+        val eose = launch(start = CoroutineStart.UNDISPATCHED) {
+            relayPool.relayEoseSignals.filter { it.subscriptionId == subId }.collect { answered.add(it.relayUrl) }
+        }
+        try {
+            val sent = targets.filter { relayPool.sendToRelayOrEphemeral(it, request) }
+            if (sent.isEmpty()) return@coroutineScope null
+            val complete = withTimeoutOrNull(5_000) {
+                while (!answered.containsAll(sent)) delay(50)
+                // Allow the signature verification collector to finish queued events.
+                delay(200)
+                true
+            } ?: false
+            if (!complete) return@coroutineScope null
+            val remote = newestProfile(found.values) ?: return@coroutineScope null
+            val cached = newestProfile(eventRepo.getCachedEventsByAuthor(owner, 0, 20) + remote)
+            remote.takeIf { cached?.id == remote.id }
+        } finally {
+            collector.cancel()
+            eose.cancel()
+            relayPool.closeOnAllRelays(subId)
         }
     }
 
     fun deleteLightningAddress() {
+        if (accountSuspended || _walletMode.value != WalletMode.SPARK || _sparkAddressPending.value ||
+            _lightningAddressLoading.value || !BreezLightningAddress.isCurrent(_lightningAddress.value)) return
         _lightningAddressLoading.value = true
         _lightningAddressError.value = null
         accountScope.launch {
@@ -1362,6 +1528,7 @@ class WalletViewModel(
             result.fold(
                 onSuccess = {
                     _lightningAddress.value = null
+                    _profileAddressPrompt.value = null
                 },
                 onFailure = { e ->
                     _lightningAddressError.value = e.message ?: "Failed to delete address"
@@ -1427,7 +1594,7 @@ class WalletViewModel(
                 }
             }
             trimmed.lowercase().startsWith("lnbc") -> {
-                val decoded = Bolt11.decode(trimmed)
+                val decoded = Bolt11.payable(trimmed)
                 if (decoded == null) {
                     _sendError.value = "Invalid BOLT11 invoice"
                     return
@@ -1454,6 +1621,10 @@ class WalletViewModel(
     }
 
     fun resolveLightningAddress(address: String, amountSats: Long) {
+        if (amountSats <= 0 || amountSats > Long.MAX_VALUE / 1000L || accountSuspended) {
+            _sendError.value = "Invalid BOLT11 invoice"
+            return
+        }
         // The SendAmount page is shared between lightning addresses and CLINK
         // offers — route noffer-shaped input through the kind-21001 RPC.
         if (Noffer.isNofferString(address)) {
@@ -1465,6 +1636,8 @@ class WalletViewModel(
             resolveNofferInvoice(noffer, amountSats)
             return
         }
+        val origin = _currentPage.value
+        val wallet = activeProvider
         _isLoading.value = true
         accountScope.launch {
             try {
@@ -1489,12 +1662,18 @@ class WalletViewModel(
                     return@launch
                 }
 
-                val decoded = Bolt11.decode(invoice)
+                coroutineContext.ensureActive()
+                if (accountSuspended || _currentPage.value !== origin || wallet !== activeProvider) return@launch
+                val decoded = Bolt11.payable(invoice, amountSats)
+                if (decoded == null) {
+                    _sendError.value = "Invalid BOLT11 invoice"
+                    return@launch
+                }
                 navigateTo(WalletPage.SendConfirm(
                     invoice = invoice,
-                    amountSats = decoded?.amountSats ?: amountSats,
-                    paymentHash = decoded?.paymentHash,
-                    description = decoded?.description ?: address
+                    amountSats = decoded.amountSats,
+                    paymentHash = decoded.paymentHash,
+                    description = address
                 ))
             } catch (e: Exception) {
                 _sendError.value = e.message ?: "Failed to resolve address"
@@ -1510,6 +1689,9 @@ class WalletViewModel(
      * service knows the price).
      */
     private fun resolveNofferInvoice(noffer: NofferData, amountSats: Long?) {
+        if (accountSuspended) return
+        val origin = _currentPage.value
+        val wallet = activeProvider
         _isLoading.value = true
         accountScope.launch {
             try {
@@ -1518,16 +1700,22 @@ class WalletViewModel(
                     _sendError.value = "Sign in with a key that can sign to pay an offer"
                     return@launch
                 }
-                val invoice = NofferClient.requestInvoice(noffer, signer, amountSats)
-                val decoded = Bolt11.decode(invoice)
+                val invoice = NofferClient.requestInvoice(noffer, signer, amountSats, requiresConfirmation = true)
+                coroutineContext.ensureActive()
+                if (accountSuspended || _currentPage.value !== origin || wallet !== activeProvider) return@launch
+                val decoded = Bolt11.payable(invoice)
+                if (decoded == null) {
+                    _sendError.value = "Invalid BOLT11 invoice"
+                    return@launch
+                }
                 // Map the payment hash to the offer's service pubkey so the
                 // transaction history resolves the payee's profile, same as zaps.
                 decoded?.paymentHash?.let { ZapSender.persistRecipient(it, noffer.pubkey) }
                 val payeeName = eventRepo.getProfileData(noffer.pubkey)?.displayString
                 navigateTo(WalletPage.SendConfirm(
                     invoice = invoice,
-                    amountSats = decoded?.amountSats ?: amountSats,
-                    paymentHash = decoded?.paymentHash,
+                    amountSats = decoded.amountSats,
+                    paymentHash = decoded.paymentHash,
                     description = decoded?.description?.takeIf { it.isNotBlank() }
                         ?: payeeName?.let { "CLINK offer to $it" }
                         ?: "CLINK offer"
@@ -1547,41 +1735,63 @@ class WalletViewModel(
     }
 
     fun prepareFee(invoice: String) {
+        val page = _currentPage.value as? WalletPage.SendConfirm ?: return
+        if (page.invoice != invoice || accountSuspended || confirmationProvider !== activeProvider) return
+        clearFeeState()
         if (_walletMode.value != WalletMode.SPARK) {
             _feeState.value = FeeState.Unavailable
             return
         }
+        val generation = quoteGeneration
         _feeState.value = FeeState.Loading
         accountScope.launch {
-            sparkRepo.prepareSendPayment(invoice).fold(
+            val estimate = sparkRepo.prepareSendPayment(invoice)
+            coroutineContext.ensureActive()
+            if (generation != quoteGeneration || page !== _currentPage.value ||
+                accountSuspended || _walletMode.value != WalletMode.SPARK) return@launch
+            estimate.fold(
                 onSuccess = { (feeSats, prepareData) ->
-                    _preparedPaymentData = prepareData
+                    preparedPayment = Prepared(page, prepareData)
                     _feeState.value = if (feeSats != null) FeeState.Estimated(feeSats) else FeeState.Unavailable
                 },
-                onFailure = {
-                    _feeState.value = FeeState.Unavailable
-                }
+                onFailure = { _feeState.value = FeeState.Unavailable }
             )
         }
     }
 
     private fun clearFeeState() {
+        quoteGeneration++
         _feeState.value = FeeState.Idle
-        _preparedPaymentData = null
+        preparedPayment = null
     }
 
     fun payInvoice(invoice: String) {
-        navigateTo(WalletPage.Sending(invoice))
+        val page = _currentPage.value as? WalletPage.SendConfirm ?: return
+        if (page.invoice != invoice || accountSuspended) return
+        val provider = activeProvider
+        val checked = Bolt11.payable(invoice, page.amountSats)
+        val prepared = preparedPayment?.takeIf { it.page === page }
+        clearFeeState()
+        if (checked == null || checked.paymentHash != page.paymentHash ||
+            provider !== confirmationProvider || _walletMode.value == WalletMode.NONE) {
+            navigateBack()
+            _sendError.value = "Invalid BOLT11 invoice"
+            return
+        }
+        confirmationProvider = null
+        // Consume this confirmation once. Back must never present the paid request again.
+        pageStack.removeAt(pageStack.lastIndex)
+        val sending = WalletPage.Sending(invoice)
+        navigateTo(sending)
         accountScope.launch {
-            val preparedData = _preparedPaymentData
-            clearFeeState()
-
-            val result = if (preparedData != null && _walletMode.value == WalletMode.SPARK) {
-                sparkRepo.sendPreparedPayment(preparedData)
+            if (_currentPage.value !== sending || provider !== activeProvider || accountSuspended) return@launch
+            val result = if (prepared != null && provider === sparkRepo) {
+                sparkRepo.sendPreparedPayment(prepared.data)
             } else {
-                activeProvider.payInvoice(invoice)
+                provider.payInvoice(invoice)
             }
-
+            coroutineContext.ensureActive()
+            if (_currentPage.value !== sending || accountSuspended || pageStack.lastOrNull() !== sending) return@launch
             result.fold(
                 onSuccess = {
                     pageStack.removeAt(pageStack.lastIndex)

@@ -38,8 +38,8 @@ class NwcRepository(private val context: Context, private val relayPool: RelayPo
 
     private var encPrefs = createEncPrefs(pubkeyHex)
 
-    private var connection: Nip47.NwcConnection? = null
-    private var relay: Relay? = null
+    @Volatile private var connection: Nip47.NwcConnection? = null
+    @Volatile private var relay: Relay? = null
     private var scope: CoroutineScope? = null
 
     private val pendingRequests = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Nip47.NwcResponse>>()
@@ -118,14 +118,14 @@ class NwcRepository(private val context: Context, private val relayPool: RelayPo
         val r = Relay(RelayConfig(conn.relayUrl), { HttpClientFactory.getRelayClient() }, scope = newScope)
         relay = r
 
-        emitStatus("Connecting to relay ${conn.relayUrl}...")
+        emitStatus("Connecting to wallet relay...")
 
         // Collect messages — route response events to pending request deferreds
         newScope.launch {
             r.messages.collect { message ->
                 when (message) {
                     is RelayMessage.EventMsg -> {
-                        if (message.event.kind == 23195) {
+                        if (r === relay && message.event.kind == 23195) {
                             handleResponse(message.event)
                         }
                     }
@@ -137,6 +137,7 @@ class NwcRepository(private val context: Context, private val relayPool: RelayPo
         // Track relay connection state and signal immediately; negotiate + subscribe in background
         newScope.launch {
             r.connectionState.collect { connected ->
+                if (r !== relay) return@collect
                 _isConnected.value = connected
                 if (connected) {
                     emitStatus("Relay connected")
@@ -147,6 +148,7 @@ class NwcRepository(private val context: Context, private val relayPool: RelayPo
                     // with the ViewModel's 10s connect timeout.
                     launch {
                         negotiateEncryption(r, conn)
+                        if (r !== relay || !r.isConnected) return@launch
 
                         // Subscribe for NWC response events (no since filter —
                         // responses are matched by event ID so stale ones are harmlessly
@@ -156,7 +158,7 @@ class NwcRepository(private val context: Context, private val relayPool: RelayPo
                             kinds = listOf(23195),
                             pTags = listOf(conn.clientPubkey.toHex())
                         )
-                        r.send(ClientMessage.req("nwc-responses", filter))
+                        if (!r.send(ClientMessage.req("nwc-responses", filter), queueIfDisconnected = false)) return@launch
                         emitStatus("Subscribed for responses")
                         _isReady.value = true
                     }
@@ -207,6 +209,7 @@ class NwcRepository(private val context: Context, private val relayPool: RelayPo
         }
 
         val enc = encryption ?: Nip47.NwcEncryption.NIP04
+        if (relay !== this.relay || !relay.isConnected) return
         val updated = conn.withEncryption(enc)
         connection = updated
         updateConnectionInfo(updated)
@@ -215,16 +218,16 @@ class NwcRepository(private val context: Context, private val relayPool: RelayPo
 
     private fun handleResponse(event: com.darkwisp.app.nostr.NostrEvent) {
         val conn = connection ?: return
-        val requestId = event.tags.firstOrNull { it.size >= 2 && it[0] == "e" }?.get(1)
-        if (requestId == null || !pendingRequests.containsKey(requestId)) return
+        val requestId = event.tags.singleOrNull { it.firstOrNull() == "e" }?.getOrNull(1)
+        if (requestId == null) return
+        val pending = pendingRequests[requestId] ?: return
         try {
             // Authenticate the wallet service and the signed request correlation before decrypting.
             val response = Nip47.parseResponse(conn, event, requestId)
             emitStatus("Authenticated NWC response decrypted")
-            pendingRequests.remove(requestId)?.complete(response)
+            if (conn === connection && pendingRequests.remove(requestId, pending)) pending.complete(response)
         } catch (e: Exception) {
             emitStatus("Rejected untrusted NWC response")
-            Log.w(TAG, "Rejected NWC response: ${e.message}")
         }
     }
 
@@ -236,7 +239,6 @@ class NwcRepository(private val context: Context, private val relayPool: RelayPo
         request: Nip47.NwcRequest,
         timeoutMs: Long = 10_000
     ): Result<Nip47.NwcResponse> {
-        val conn = connection ?: return Result.failure(Exception("Not connected"))
         val r = relay ?: return Result.failure(Exception("No relay"))
         if (!_isReady.value) {
             emitStatus("Waiting for wallet relay to be ready...")
@@ -247,40 +249,48 @@ class NwcRepository(private val context: Context, private val relayPool: RelayPo
             }
         }
 
+        val conn = connection ?: return Result.failure(Exception("Not connected"))
+        if (r !== relay || !_isReady.value) {
+            return Result.failure(IllegalStateException("Wallet session changed"))
+        }
         val event = Nip47.buildRequest(conn, request)
 
         // Register deferred BEFORE publishing so we don't miss the response
         val deferred = CompletableDeferred<Nip47.NwcResponse>()
-        pendingRequests[event.id] = deferred
-
-        r.send(ClientMessage.event(event))
-        emitStatus("Request sent, waiting for response...")
-
+        if (pendingRequests.putIfAbsent(event.id, deferred) != null) {
+            return Result.failure(IllegalStateException("Wallet request already pending"))
+        }
         return try {
+            check(r === relay && conn === connection && _isReady.value) { "Wallet session changed" }
+            check(r.send(ClientMessage.event(event), queueIfDisconnected = false)) { "Wallet relay not ready" }
+            emitStatus("Request sent, waiting for response...")
             if (timeoutMs > 0) {
                 withTimeout(timeoutMs) {
-                    awaitNwcResponse(deferred, event.id)
+                    awaitNwcResponse(deferred, request)
                 }
             } else {
-                awaitNwcResponse(deferred, event.id)
+                awaitNwcResponse(deferred, request)
             }
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-            pendingRequests.remove(event.id)
             emitStatus("Timed out waiting for response")
             Result.failure(e)
         } catch (e: Exception) {
-            pendingRequests.remove(event.id)
             Result.failure(e)
+        } finally {
+            pendingRequests.remove(event.id, deferred)
         }
     }
 
     private suspend fun awaitNwcResponse(
         deferred: CompletableDeferred<Nip47.NwcResponse>,
-        eventId: String
+        request: Nip47.NwcRequest
     ): Result<Nip47.NwcResponse> {
         val response = deferred.await()
+        if (!Nip47.matchesRequest(request, response)) {
+            return Result.failure(IllegalStateException("Unexpected wallet result type"))
+        }
         return if (response is Nip47.NwcResponse.Error) {
-            emitStatus("Wallet error: ${response.code}")
+            emitStatus("Wallet returned an error")
             Result.failure(Exception("${response.code}: ${response.message}"))
         } else {
             emitStatus("Success")

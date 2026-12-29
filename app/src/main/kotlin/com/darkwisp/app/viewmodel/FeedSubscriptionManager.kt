@@ -5,6 +5,7 @@ import android.util.Log
 import com.darkwisp.app.nostr.ClientMessage
 import com.darkwisp.app.nostr.Filter
 import com.darkwisp.app.nostr.NostrEvent
+import com.darkwisp.app.repo.ZapTarget
 import com.darkwisp.app.nostr.ProfileData
 import com.darkwisp.app.relay.ConsoleLogType
 import com.darkwisp.app.relay.OutboxRouter
@@ -49,6 +50,10 @@ enum class FeedContentFilter(val postKinds: List<Int>?) {
     TEXT_ONLY(listOf(1, 6)),
     ARTICLES_ONLY(listOf(Nip23.KIND_LONG_FORM)),
     GALLERY_ONLY(listOf(20, 21, 22, 34235, 34236)),
+    PHOTOS_ONLY(listOf(1, 6, 20)),
+    VIDEOS_ONLY(listOf(1, 6, 21, 22, 34235, 34236)),
+    AUDIO_ONLY(listOf(1, 6)),
+    LINKS_ONLY(listOf(1, 6)),
     POLLS_ONLY(listOf(Nip88.KIND_POLL, Nip69.KIND_ZAP_POLL)),
     MARKETPLACE_ONLY(listOf(Nip99.KIND_LISTING, Nip99.KIND_LEGACY_PRODUCT)),
     STORIES_ONLY(emptyList()),
@@ -78,7 +83,8 @@ class FeedSubscriptionManager(
     private val scope: CoroutineScope,
     private val processingContext: CoroutineContext,
     initialPubkeyHex: String?,
-    private val prefs: SharedPreferences
+    private val prefs: SharedPreferences,
+    private val homeSettings: com.darkwisp.app.repo.InterfacePreferences? = null
 ) {
     companion object {
         val FEED_KINDS = listOf(1, 6, 1068, 6969, 30023, 30402, Nip99.KIND_LEGACY_PRODUCT, 20, 21, 22, 34235, 34236)
@@ -101,6 +107,12 @@ class FeedSubscriptionManager(
 
     /** Call after [reset] and before starting subscriptions for the new account. */
     fun rekeyPubkey(newPubkey: String?) { pubkeyHex = newPubkey }
+
+    private fun canPersistSelection(): Boolean =
+        pubkeyHex != null && keyRepo.getAnonSessionPubkey() == null
+
+    private fun selectionKey(field: String): String =
+        com.darkwisp.app.performance.feedSelectionKey(pubkeyHex.orEmpty(), field)
 
     init {
         // Relay feed subs bypass RelayPool's seen-event dedup so events already
@@ -290,9 +302,9 @@ class FeedSubscriptionManager(
         _selectedRelaySet.value = null
         _selectedRelay.value = url
         if (_feedType.value == FeedType.RELAY) {
-            prefs.edit()
-                .putString(KEY_LAST_RELAY_URL, url)
-                .remove(KEY_LAST_RELAY_SET_NAME).remove(KEY_LAST_RELAY_SET_RELAYS)
+            if (canPersistSelection()) prefs.edit()
+                .putString(selectionKey(KEY_LAST_RELAY_URL), url)
+                .remove(selectionKey(KEY_LAST_RELAY_SET_NAME)).remove(selectionKey(KEY_LAST_RELAY_SET_RELAYS))
                 .apply()
             eventRepo.clearRelayFeed()
             subscribeRelayFeed()
@@ -303,10 +315,10 @@ class FeedSubscriptionManager(
         _selectedRelaySet.value = relaySet
         _selectedRelay.value = null
         if (_feedType.value == FeedType.RELAY) {
-            prefs.edit()
-                .putString(KEY_LAST_RELAY_SET_NAME, relaySet.name)
-                .putString(KEY_LAST_RELAY_SET_RELAYS, relaySet.relays.joinToString(","))
-                .remove(KEY_LAST_RELAY_URL)
+            if (canPersistSelection()) prefs.edit()
+                .putString(selectionKey(KEY_LAST_RELAY_SET_NAME), relaySet.name)
+                .putString(selectionKey(KEY_LAST_RELAY_SET_RELAYS), relaySet.relays.joinToString(","))
+                .remove(selectionKey(KEY_LAST_RELAY_URL))
                 .apply()
             eventRepo.clearRelayFeed()
             subscribeRelayFeed()
@@ -338,12 +350,34 @@ class FeedSubscriptionManager(
         }
     }
 
+    private var lastEmptyRecoveryMs = -60_000L
+
+    /** A bounded retry for an unexpectedly empty standard feed, not a polling loop. */
+    fun recoverEmptyFeed() {
+        if (!_initialLoadDone.value || !_loadingScreenComplete.value ||
+            _feedContentFilter.value != FeedContentFilter.ALL ||
+            _feedType.value !in setOf(FeedType.FOR_YOU, FeedType.FOLLOWS, FeedType.EXTENDED_FOLLOWS) ||
+            currentFeedEvents().isNotEmpty() || feedEoseJob?.isActive == true) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastEmptyRecoveryMs < 30_000L) return
+        lastEmptyRecoveryMs = now
+        refreshFeed()
+    }
+
     fun refreshFeed() {
+        if (refreshJob?.isActive == true) return
         _isRefreshing.value = true
-        refreshJob?.cancel()
         refreshJob = scope.launch {
-            delay(3000)
-            _isRefreshing.value = false
+            try {
+                when (_feedType.value) {
+                    FeedType.RELAY -> retryRelayFeed()
+                    FeedType.TRENDING -> if (_trendingMode.value == TrendingMode.USERS) subscribeTrendingUsers() else subscribeTrendingFeed()
+                    else -> resubscribeFeed()
+                }
+                delay(3000)
+            } finally {
+                _isRefreshing.value = false
+            }
         }
     }
 
@@ -385,7 +419,7 @@ class FeedSubscriptionManager(
         } else 0L
         val sinceTimestamp = if (_feedType.value == FeedType.WITH_REPLIES) {
             nowSeconds - 7 * 24 * 3600L
-        } else if (savedFeedTs > 0) {
+        } else if (savedFeedTs > 0 && currentFeedEvents().isNotEmpty()) {
             maxOf(savedFeedTs - 5 * 60, defaultSince)
         } else {
             defaultSince
@@ -722,12 +756,19 @@ class FeedSubscriptionManager(
         _relayFeedStatus.value = RelayFeedStatus.Subscribing
         relayFeedEoseJob = scope.launch {
             try {
-                val events = fetchDittoTrendingNotes(
-                    generation = generation,
-                    subscriptionId = relayFeedSubId,
-                    timeframe = timeframe,
-                    sort = sort
-                )
+                val id = relayFeedSubId
+                val articles = async {
+                    try {
+                        fetchDittoTrending(generation, "$id-articles", timeframe, sort, articlesOnly = true)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+                val notes = fetchDittoTrending(generation, id, timeframe, sort)
+                val freshArticles = articles.await()
+                val events = (notes + freshArticles).distinctBy { it.id }
                 if (relayFeedGeneration != generation) return@launch
                 if (events.isEmpty()) {
                     _relayFeedStatus.value = RelayFeedStatus.NoEvents
@@ -782,7 +823,7 @@ class FeedSubscriptionManager(
         relayFeedEoseJob = scope.launch {
             try {
                 // Discover authors from Ditto's NIP-50 rising feed; no third-party trends API.
-                val events = fetchDittoTrendingNotes(
+                val events = fetchDittoTrending(
                     generation = generation,
                     subscriptionId = relayFeedSubId,
                     timeframe = _trendingTimeframe.value,
@@ -810,30 +851,34 @@ class FeedSubscriptionManager(
         }
     }
 
-    private suspend fun fetchDittoTrendingNotes(
+    private suspend fun fetchDittoTrending(
         generation: Int,
         subscriptionId: String,
         timeframe: TrendingTimeframe,
-        sort: DittoTrendingSort
+        sort: DittoTrendingSort,
+        articlesOnly: Boolean = false
     ): List<NostrEvent> {
+        val kind = if (articlesOnly) Nip23.KIND_LONG_FORM else 1
+        val limit = if (articlesOnly) 40 else 200
         val collected = linkedMapOf<String, NostrEvent>()
         val collector = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             relayPool.relayEvents.collect { relayEvent ->
                 if (relayEvent.subscriptionId != subscriptionId || relayFeedGeneration != generation) return@collect
                 val event = relayEvent.event
-                if (event.kind == 1) {
+                if (event.kind == kind) {
                     synchronized(collected) {
-                        if (event.id !in collected) collected[event.id] = event
+                        if (collected.size < limit && event.id !in collected) collected[event.id] = event
                     }
                 }
             }
         }
         val eoseAwaiter = scope.async(start = CoroutineStart.UNDISPATCHED) {
-            subManager.awaitEoseWithTimeout(subscriptionId, timeoutMs = 12_000)
+            subManager.awaitEoseWithTimeout(subscriptionId, timeoutMs = if (articlesOnly) 4_000L else 12_000L)
         }
         try {
             val since = System.currentTimeMillis() / 1000L - timeframe.hours * 3600L
-            val filter = DittoTrendingQuery.buildFilter(since = since, sort = sort, limit = 200)
+            val filter = if (articlesOnly) DittoTrendingQuery.articleFilter(since, sort)
+                else DittoTrendingQuery.buildFilter(since = since, sort = sort, limit = 200)
             val sent = relayPool.sendToRelayOrEphemeral(
                 RelayConfig.DITTO_RELAY_URL,
                 ClientMessage.req(subscriptionId, filter),
@@ -844,13 +889,13 @@ class FeedSubscriptionManager(
             val eoseReceived = eoseAwaiter.await()
             val snapshot = synchronized(collected) { collected.values.toList() }
             val verified = withContext(processingContext) {
-                snapshot.filter { it.kind == 1 && runCatching { it.verifySignature() }.getOrDefault(false) }
+                snapshot.filter { it.kind == kind && (!articlesOnly || it.created_at >= since) && runCatching { it.verifySignature() }.getOrDefault(false) }
                     .distinctBy { it.id }
             }
             if (verified.isEmpty() && !eoseReceived) {
                 throw IllegalStateException("Ditto relay did not answer before the timeout")
             }
-            return verified
+            return if (articlesOnly) DittoTrendingQuery.currentArticles(verified) else verified
         } finally {
             eoseAwaiter.cancel()
             collector.cancel()
@@ -893,7 +938,7 @@ class FeedSubscriptionManager(
     }
 
     private suspend fun fetchDittoEventStats(ids: List<String>, generation: Int) {
-        ids.distinct().take(200).chunked(100).forEachIndexed { index, chunk ->
+        ids.distinct().take(240).chunked(100).forEachIndexed { index, chunk ->
             if (relayFeedGeneration != generation) return
             val subId = "trending-ditto-stats-$generation-$index"
             val collector = scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1159,7 +1204,7 @@ class FeedSubscriptionManager(
             eventsByAuthor.getOrPut(event.pubkey) { mutableListOf() }.add(event.id)
         }
         val safetyNet = relayScoreBoard.getScoredRelays().take(5).map { it.url }
-        val relayCount = outboxRouter.subscribeEngagementByAuthors(batchSubId, eventsByAuthor, activeEngagementSubIds, safetyNet)
+        val relayCount = outboxRouter.subscribeEngagementByAuthors(batchSubId, eventsByAuthor, activeEngagementSubIds, safetyNet, articles = ZapTarget.articles(newEvents))
         engagementState.register(batchSubId, newEvents.map { it.id }.toSet())
 
         if (relayCount > 0) {
@@ -1346,12 +1391,13 @@ class FeedSubscriptionManager(
         }
         val safetyNet = relayScoreBoard.getScoredRelays().take(5).map { it.url }
         val since = notifRepo.getLatestNotifTimestamp()?.let { it - 5 * 60 }
-        outboxRouter.subscribeEngagementByAuthors("engage-notif", eventsByAuthor, activeEngagementSubIds, safetyNet, since)
+        val articles = ZapTarget.articles(eventIds.mapNotNull { eventRepo.peekEvent(it) })
+        outboxRouter.subscribeEngagementByAuthors("engage-notif", eventsByAuthor, activeEngagementSubIds, safetyNet, since, articles)
 
         val zapSubId = "engage-notif-zap"
         activeEngagementSubIds.add(zapSubId)
         val zapFilters = eventIds.chunked(OutboxRouter.MAX_ETAGS_PER_FILTER).map { chunk ->
-            Filter(kinds = listOf(9735), eTags = chunk, since = since)
+            Filter(kinds = listOf(9735), eTags = chunk, limit = 500)
         }
         val zapMsg = if (zapFilters.size == 1) ClientMessage.req(zapSubId, zapFilters[0])
         else ClientMessage.req(zapSubId, zapFilters)
@@ -1368,11 +1414,13 @@ class FeedSubscriptionManager(
     }
 
     /** Reset state for account switch. */
-    fun reset() {
+    fun reset(clearSelection: Boolean = false) {
+        unsubscribeStories()
         feedEoseJob?.cancel()
         feedEoseJob = null
         refreshJob?.cancel()
         refreshJob = null
+        lastEmptyRecoveryMs = -60_000L
         forYouGeneration++
         forYouSupplementaryJob?.cancel()
         forYouSupplementaryJob = null
@@ -1407,33 +1455,39 @@ class FeedSubscriptionManager(
         _trendingUsersLoading.value = false
         isLoadingMore = false
         hasRestoredFeedType = false
-        prefs.edit()
-            .remove(KEY_LAST_FEED_TYPE).remove(KEY_LAST_RELAY_URL)
-            .remove(KEY_LAST_RELAY_SET_NAME).remove(KEY_LAST_RELAY_SET_RELAYS)
-            .remove(KEY_LAST_LIST_PUBKEY).remove(KEY_LAST_LIST_DTAG)
-            .apply()
+        // Keep the selection on ordinary A→B switches, but delete the old owner's
+        // selection on explicit logout. Anon sessions never read/write this state.
+        if (clearSelection && pubkeyHex != null) {
+            val editor = prefs.edit()
+            for (field in listOf(KEY_LAST_FEED_TYPE, KEY_LAST_RELAY_URL, KEY_LAST_RELAY_SET_NAME,
+                KEY_LAST_RELAY_SET_RELAYS, KEY_LAST_LIST_PUBKEY, KEY_LAST_LIST_DTAG)) {
+                editor.remove(selectionKey(field)).remove(field)
+            }
+            editor.apply()
+        }
     }
 
     private fun persistFeedSelection(type: FeedType) {
-        val editor = prefs.edit().putString(KEY_LAST_FEED_TYPE, type.name)
+        if (!canPersistSelection()) return
+        val editor = prefs.edit().putString(selectionKey(KEY_LAST_FEED_TYPE), type.name)
         when (type) {
             FeedType.RELAY -> {
                 val set = _selectedRelaySet.value
                 if (set != null) {
-                    editor.putString(KEY_LAST_RELAY_SET_NAME, set.name)
-                    editor.putString(KEY_LAST_RELAY_SET_RELAYS, set.relays.joinToString(","))
-                    editor.remove(KEY_LAST_RELAY_URL)
+                    editor.putString(selectionKey(KEY_LAST_RELAY_SET_NAME), set.name)
+                    editor.putString(selectionKey(KEY_LAST_RELAY_SET_RELAYS), set.relays.joinToString(","))
+                    editor.remove(selectionKey(KEY_LAST_RELAY_URL))
                 } else {
                     val url = _selectedRelay.value
-                    if (url != null) editor.putString(KEY_LAST_RELAY_URL, url)
-                    editor.remove(KEY_LAST_RELAY_SET_NAME).remove(KEY_LAST_RELAY_SET_RELAYS)
+                    if (url != null) editor.putString(selectionKey(KEY_LAST_RELAY_URL), url)
+                    editor.remove(selectionKey(KEY_LAST_RELAY_SET_NAME)).remove(selectionKey(KEY_LAST_RELAY_SET_RELAYS))
                 }
             }
             FeedType.LIST -> {
                 val list = listRepo.selectedList.value
                 if (list != null) {
-                    editor.putString(KEY_LAST_LIST_PUBKEY, list.pubkey)
-                    editor.putString(KEY_LAST_LIST_DTAG, list.dTag)
+                    editor.putString(selectionKey(KEY_LAST_LIST_PUBKEY), list.pubkey)
+                    editor.putString(selectionKey(KEY_LAST_LIST_DTAG), list.dTag)
                 }
             }
             else -> {}
@@ -1445,7 +1499,8 @@ class FeedSubscriptionManager(
         if (hasRestoredFeedType) return
         hasRestoredFeedType = true
 
-        val savedName = prefs.getString(KEY_LAST_FEED_TYPE, null) ?: return
+        if (!canPersistSelection()) return
+        val savedName = prefs.getString(selectionKey(KEY_LAST_FEED_TYPE), null) ?: return
         val savedType = try { FeedType.valueOf(savedName) } catch (_: Exception) { return }
         if (savedType == _feedType.value) return
 
@@ -1453,8 +1508,8 @@ class FeedSubscriptionManager(
         when (savedType) {
             FeedType.FOLLOWS, FeedType.WITH_REPLIES, FeedType.TRENDING, FeedType.EXTENDED_FOLLOWS -> setFeedType(savedType)
             FeedType.RELAY -> {
-                val relaySetName = prefs.getString(KEY_LAST_RELAY_SET_NAME, null)
-                val relaySetRelays = prefs.getString(KEY_LAST_RELAY_SET_RELAYS, null)
+                val relaySetName = prefs.getString(selectionKey(KEY_LAST_RELAY_SET_NAME), null)
+                val relaySetRelays = prefs.getString(selectionKey(KEY_LAST_RELAY_SET_RELAYS), null)
                 if (relaySetName != null && relaySetRelays != null) {
                     val urls = relaySetRelays.split(",").filter { it.isNotBlank() }.toSet()
                     if (urls.isNotEmpty()) {
@@ -1464,15 +1519,15 @@ class FeedSubscriptionManager(
                         return
                     }
                 }
-                val url = prefs.getString(KEY_LAST_RELAY_URL, null)
+                val url = prefs.getString(selectionKey(KEY_LAST_RELAY_URL), null)
                 if (url != null) {
                     _selectedRelay.value = url
                     setFeedType(FeedType.RELAY)
                 }
             }
             FeedType.LIST -> {
-                val pubkey = prefs.getString(KEY_LAST_LIST_PUBKEY, null) ?: return
-                val dTag = prefs.getString(KEY_LAST_LIST_DTAG, null) ?: return
+                val pubkey = prefs.getString(selectionKey(KEY_LAST_LIST_PUBKEY), null) ?: return
+                val dTag = prefs.getString(selectionKey(KEY_LAST_LIST_DTAG), null) ?: return
                 val list = listRepo.getList(pubkey, dTag)
                 if (list != null) {
                     listRepo.selectList(list)
@@ -1536,7 +1591,25 @@ class FeedSubscriptionManager(
      * Readers filter on `#L = mialuna.story`, as the MiaLuna spec asks. Without an
      * account there is no rail: strangers' stories are never requested globally.
      */
+    internal fun discovery() = homeDiscovery(
+        feedType.value, feedContentFilter.value,
+        homeSettings?.isStoriesHidden() == true, homeSettings?.isLiveStreamsHidden() == true
+    )
+
+    private var storiesRequested = false
+
+    @Synchronized
+    internal fun syncStories() {
+        if (storiesRequested != discovery().stories) subscribeStories()
+    }
+
+    @Synchronized
     fun subscribeStories() {
+        storiesRequested = discovery().stories
+        if (!storiesRequested) {
+            unsubscribeStories()
+            return
+        }
         val oldSub = storiesSubId
         storiesGeneration++
         storiesSubId = "stories-$storiesGeneration"
@@ -1584,7 +1657,9 @@ class FeedSubscriptionManager(
         }
     }
 
+    @Synchronized
     fun unsubscribeStories() {
+        storiesRequested = false
         relayPool.closeOnAllRelays(storiesSubId)
     }
 }

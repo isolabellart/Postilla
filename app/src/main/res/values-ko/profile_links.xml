@@ -1,0 +1,9 @@
+<resources>
+    <string name="profile_web_label">웹사이트 또는 상점</string>
+    <string name="profile_web_help">웹사이트나 Bancarella 주소를 입력하세요. 비워 두면 Nostr 상점을 사용합니다.</string>
+    <string name="profile_website">웹사이트</string>
+    <string name="profile_no_articles">게시된 글이 없습니다</string>
+    <string name="rail_unseen">보지 않은 스토리</string>
+    <string name="rail_seen">본 스토리</string>
+    <string name="profile_save_error">프로필을 저장할 수 없습니다. 새로고침한 후 다시 시도하세요.</string>
+</resources>

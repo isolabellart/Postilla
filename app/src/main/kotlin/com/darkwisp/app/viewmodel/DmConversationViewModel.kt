@@ -1,5 +1,6 @@
 package com.darkwisp.app.viewmodel
 
+import kotlinx.coroutines.sync.withLock
 import android.content.ContentResolver
 import android.net.Uri
 import android.util.Log
@@ -105,6 +106,8 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
     private var protocol: DmProtocol = DmProtocol.NIP17
     private var requireRecipientDmRelays: Boolean = false
     private var oneOffStoryShare: Boolean = false
+    @Volatile private var confirmedStorySession: SendSession? = null
+    private var messageJob: kotlinx.coroutines.Job? = null
     private var conversationKey: String = ""
     /** All participants in this conversation, excluding the local user. */
     private var participants: List<String> = emptyList()
@@ -113,6 +116,26 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
     private var dmRepo: DmRepository? = null
     private var relayListRepo: RelayListRepository? = null
     private var powPrefs: PowPreferences? = null
+
+    // Bind asynchronous work to one conversation and one login, including A -> B -> A.
+    private data class SendSession(val owner: String, val generation: Long, val key: String)
+    @Volatile private var activeSendSession: SendSession? = null
+
+    private fun isCurrent(session: SendSession): Boolean =
+        activeSendSession === session && session.key == conversationKey &&
+            dmRepo?.inboxGeneration(session.owner) == session.generation
+
+    private fun sessionFor(signer: NostrSigner?): SendSession? {
+        val session = activeSendSession
+        if (session != null && isCurrent(session) &&
+            (signer?.pubkeyHex ?: keyRepo.getPubkeyHex()) == session.owner) return session
+        _sendError.value = getApplication<Application>().getString(R.string.dm_signer_unavailable)
+        return null
+    }
+
+    fun markVisibleMessagesRead(messages: List<DmMessage>) {
+        if (conversationKey.isNotEmpty()) dmRepo?.markConversationRead(conversationKey, protocol, messages)
+    }
 
     fun setReplyingTo(message: DmMessage?) {
         _replyingToMessage.value = message
@@ -150,6 +173,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
         requireRecipientDmRelays: Boolean = false,
         protocol: DmProtocol = DmProtocol.NIP17
     ) {
+        activeSendSession = null
         peerPubkey = peerPubkeyHex
         this.protocol = protocol
         this.requireRecipientDmRelays = requireRecipientDmRelays
@@ -162,6 +186,9 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
         dmRepo = dmRepository
         relayListRepo = relayListRepository
         powPrefs = powPreferences
+        activeSendSession = dmRepository.inboxGeneration(myKey)?.let {
+            SendSession(myKey, it, conversationKey)
+        }
         _messages.value = dmRepository.getConversation(conversationKey, protocol)
 
         // Expose user's own DM relays
@@ -265,14 +292,34 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
         val myPubkey = signer.pubkeyHex
 
         viewModelScope.launch(Dispatchers.Default) {
+            repo.inboxMutex.withLock {
+            val generation = repo.inboxGeneration(myPubkey) ?: return@launch
+            repo.retryDeferred(generation)
             if (repo.pendingDecryptCount.value == 0) return@launch
 
             repo.markDecryptingStart()
             try {
                 while (true) {
-                    val wrap = repo.takeNextPendingGiftWrap() ?: break
+                    if (repo.inboxGeneration(myPubkey) != generation) break
+                    val wrap = repo.takeNextPendingGiftWrap(generation) ?: break
+                    var retire = false
                     try {
-                        val rumor = Nip17.unwrapGiftWrapRemote(signer, wrap.event) ?: continue
+                        if (!Nip17.addressedTo(wrap.event, myPubkey)) continue
+                        val result = Nip17.unwrapGiftWrapWithDecrypt(wrap.event) { cipher, peer ->
+                            if (repo.inboxGeneration(myPubkey) == generation) signer.nip44Decrypt(cipher, peer) else null
+                        }
+                        if (repo.inboxGeneration(myPubkey) != generation) break
+                        val rumor = when (result) {
+                            is Nip17.GiftWrapUnwrapResult.Success -> result.rumor.also { retire = true }
+                            Nip17.GiftWrapUnwrapResult.Invalid -> {
+                                repo.finishNonMessage(wrap.event.id, generation)
+                                continue
+                            }
+                            Nip17.GiftWrapUnwrapResult.DecryptionUnavailable -> {
+                                repo.deferWrap(wrap, generation)
+                                continue
+                            }
+                        }
                         if (rumor.kind == com.darkwisp.app.nostr.Stories.KIND_STORY_VIEW_RECEIPT) {
                             storyRepository?.ingestStoryView(rumor)
                             continue
@@ -306,7 +353,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                             val emojiUrl = if (emojiContent.startsWith(":") && emojiContent.endsWith(":")) {
                                 com.darkwisp.app.nostr.Nip30.parseEmojiTags(rumor.tags)[emojiContent.removeSurrounding(":")]
                             } else null
-                            repo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, emojiContent, rumor.createdAt, emojiUrl))
+                            repo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, emojiContent, rumor.createdAt, emojiUrl), generation)
                             continue
                         }
 
@@ -335,16 +382,22 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                             debugGiftWrapJson = wrap.event.toJson(),
                             debugRumorJson = Nip17.rumorToJson(rumor)
                         )
-                        repo.addMessage(msg, convKey)
-                    } catch (_: Exception) {
-                        // Individual wrap failed, continue with the rest
+                        retire = false
+                        repo.addMessage(msg, convKey, generation)
+                    } catch (error: Exception) {
+                        retire = false
+                        repo.deferWrap(wrap, generation)
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                    } finally {
+                        if (retire) repo.finishNonMessage(wrap.event.id, generation)
                     }
                 }
-                while (InterfacePreferences(getApplication()).isLegacyDmEnabled() && repo.decryptNextPendingLegacyDm(signer, muteRepo)) {
+                while (repo.inboxGeneration(myPubkey) == generation && InterfacePreferences(getApplication()).isLegacyDmEnabled() && repo.decryptNextPendingLegacyDm(signer, muteRepo)) {
                     // NIP-04 events are decrypted into the same account-scoped conversation repository.
                 }
             } finally {
                 repo.markDecryptingEnd()
+            }
             }
         }
     }
@@ -371,6 +424,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (uris.isEmpty()) return
+        val session = sessionFor(signer) ?: return
         viewModelScope.launch(Dispatchers.Default) {
             val selectedUris = if (protocol == DmProtocol.NIP04) uris.take(1) else uris
             val total = selectedUris.size
@@ -394,7 +448,9 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                     }
 
                     val dimensions = dimsTagFor(bytes, mimeType)
+                    if (!isCurrent(session)) break
                     val result = blossomRepo.uploadEncryptedMedia(bytes, mimeType, signer)
+                    if (!isCurrent(session)) break
                     if (protocol == DmProtocol.NIP04) {
                         val metadata = EncryptedMedia.EncryptedFileMetadata(
                             fileUrl = result.url,
@@ -409,9 +465,9 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                             thumbhash = null,
                             blurhash = null
                         )
-                        sendLegacyMessage(relayPool, signer, legacyCaption, metadata)
+                        sendLegacyMessage(session, relayPool, signer, legacyCaption, metadata)
                     } else {
-                        sendFileMessage(result, mimeType, dimensions, bytes.size.toLong(), relayPool, signer)
+                        sendFileMessage(session, result, mimeType, dimensions, bytes.size.toLong(), relayPool, signer)
                     }
                 } catch (e: Exception) {
                     _sendError.value = "Upload failed: ${e.message}"
@@ -452,6 +508,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
      * Send a Kind 15 encrypted file message to all conversation participants + self.
      */
     private suspend fun sendFileMessage(
+        session: SendSession,
         uploadResult: BlossomRepository.EncryptedUploadResult,
         mimeType: String,
         dimensions: String?,
@@ -503,9 +560,12 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                     deliveryRelays
                 } else {
                     val dmRelays = fetchRelaysForParticipant(recipient, relayPool)
-                    dmRelays.ifEmpty { resolveRelaysForParticipant(recipient, relayPool) }
+                    dmRelays
                 }
-                sendToDeliveryRelays(relayPool, recipientRelays, ClientMessage.event(wrap))
+                if (sendGiftWrapToDeliveryRelays(session, recipient, relayPool, recipientRelays, wrap.id, ClientMessage.event(wrap)).isEmpty()) {
+                    _sendError.value = getApplication<Application>().getString(R.string.dm_delivery_unconfirmed)
+                    return
+                }
             }
 
             val selfWrap = Nip17.createGiftWrapRemote(
@@ -518,8 +578,9 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                 targetDifficulty = dmDifficulty,
                 createdAt = rumorCreatedAt
             )
+            if (!isCurrent(session)) return
             val selfMsg = ClientMessage.event(selfWrap)
-            if (relayPool.hasDmRelays()) relayPool.sendToDmRelays(selfMsg) else relayPool.sendToWriteRelays(selfMsg)
+            if (relayPool.hasDmRelays()) relayPool.sendToDmRelays(selfMsg)
 
             val fileMetadata = EncryptedMedia.EncryptedFileMetadata(
                 fileUrl = uploadResult.url,
@@ -544,7 +605,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                 participants = participants,
                 encryptedFileMetadata = fileMetadata
             )
-            dmRepo?.addMessage(dmMsg, conversationKey)
+            dmRepo?.addMessage(dmMsg, session.key, session.generation)
             dmRepo?.markGiftWrapSeen(selfWrap.id, dmMsg.id)
         } else {
             // Local signer path
@@ -568,9 +629,12 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                     deliveryRelays
                 } else {
                     val dmRelays = fetchRelaysForParticipant(recipient, relayPool)
-                    dmRelays.ifEmpty { resolveRelaysForParticipant(recipient, relayPool) }
+                    dmRelays
                 }
-                sendToDeliveryRelays(relayPool, recipientRelays, ClientMessage.event(wrap))
+                if (sendGiftWrapToDeliveryRelays(session, recipient, relayPool, recipientRelays, wrap.id, ClientMessage.event(wrap)).isEmpty()) {
+                    _sendError.value = getApplication<Application>().getString(R.string.dm_delivery_unconfirmed)
+                    return
+                }
             }
 
             val selfWrap = Nip17.createGiftWrap(
@@ -584,8 +648,9 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                 targetDifficulty = dmDifficulty,
                 createdAt = rumorCreatedAt
             )
+            if (!isCurrent(session)) return
             val selfMsg = ClientMessage.event(selfWrap)
-            if (relayPool.hasDmRelays()) relayPool.sendToDmRelays(selfMsg) else relayPool.sendToWriteRelays(selfMsg)
+            if (relayPool.hasDmRelays()) relayPool.sendToDmRelays(selfMsg)
 
             val senderPubkeyHex = keypair.pubkey.toHex()
             val fileMetadata = EncryptedMedia.EncryptedFileMetadata(
@@ -611,7 +676,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                 participants = participants,
                 encryptedFileMetadata = fileMetadata
             )
-            dmRepo?.addMessage(dmMsg, conversationKey)
+            dmRepo?.addMessage(dmMsg, session.key, session.generation)
             dmRepo?.markGiftWrapSeen(selfWrap.id, dmMsg.id)
         }
     }
@@ -632,35 +697,10 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /**
-     * Resolve which relays to send to for the recipient, with fallback chain:
-     * 1. Recipient's kind 10050 DM relays
-     * 2. Recipient's kind 10002 read/inbox relays
-     * 3. Recipient's kind 10002 write relays
-     * 4. Sender's own write relays
-     *
-     * If the peer's relay list (kind 10002) isn't cached, fetches it from indexers first.
-     */
     private suspend fun resolveRecipientRelaysWithSource(
         recipientDmRelays: List<String>,
         relayPool: RelayPool
-    ): PeerDeliveryRelays {
-        if (recipientDmRelays.isNotEmpty())
-            return PeerDeliveryRelays(recipientDmRelays, DeliveryRelaySource.DM_RELAYS)
-
-        // Always fetch the freshest kind 10002 relay list — cached version may be stale
-        fetchPeerRelayList(peerPubkey, relayPool)
-
-        val readRelays = relayListRepo?.getReadRelays(peerPubkey)
-        if (!readRelays.isNullOrEmpty())
-            return PeerDeliveryRelays(readRelays, DeliveryRelaySource.READ_RELAYS)
-
-        val writeRelays = relayListRepo?.getWriteRelays(peerPubkey)
-        if (!writeRelays.isNullOrEmpty())
-            return PeerDeliveryRelays(writeRelays, DeliveryRelaySource.WRITE_RELAYS)
-
-        return PeerDeliveryRelays(relayPool.getWriteRelayUrls(), DeliveryRelaySource.OWN_RELAYS)
-    }
+    ): PeerDeliveryRelays = PeerDeliveryRelays(recipientDmRelays, DeliveryRelaySource.DM_RELAYS)
 
     /**
      * Fetch a pubkey's kind 10002 relay list from indexer relays.
@@ -701,19 +741,6 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Full fallback relay resolution for any group participant.
-     * Used when kind 10050 fetch returns nothing: tries kind 10002 read → write → own write relays.
-     */
-    private suspend fun resolveRelaysForParticipant(pubkeyHex: String, relayPool: RelayPool): List<String> {
-        fetchPeerRelayList(pubkeyHex, relayPool)
-        val readRelays = relayListRepo?.getReadRelays(pubkeyHex)
-        if (!readRelays.isNullOrEmpty()) return readRelays
-        val writeRelays = relayListRepo?.getWriteRelays(pubkeyHex)
-        if (!writeRelays.isNullOrEmpty()) return writeRelays
-        return relayPool.getWriteRelayUrls()
-    }
-
-    /**
      * Sends one direct NIP-17 message outside the currently displayed conversation.
      * The caller awaits the relay-confirmed completion used by the DM composer.
      */
@@ -736,6 +763,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
             return Result.failure(IllegalArgumentException("Invalid story-share recipient or message"))
         }
 
+        activeSendSession = null
         peerPubkey = recipientPubkey
         protocol = DmProtocol.NIP17
         requireRecipientDmRelays = true
@@ -745,19 +773,30 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
         dmRepo = dmRepository
         relayListRepo = relayListRepository
         powPrefs = powPreferences
+        activeSendSession = dmRepository.inboxGeneration(ownPubkey)?.let {
+            SendSession(ownPubkey, it, conversationKey)
+        }
         _replyingToMessage.value = null
         _messageText.value = message
         _sendError.value = null
 
+        val session = activeSendSession
+        val unconfirmed = getApplication<Application>().getString(R.string.story_reply_delivery_unconfirmed)
+        if (session == null) return Result.failure(IllegalStateException(unconfirmed))
+        confirmedStorySession = null
+        messageJob = null
         sendMessage(relayPool, signer)
-        if (!_sending.value) {
-            val error = _sendError.value ?: "NIP-17 message was not started"
-            return Result.failure(IllegalStateException(error))
+        val job = messageJob
+        if (job != null) {
+            try {
+                withTimeoutOrNull(45_000L) { job.join() }
+            } finally {
+                if (!job.isCompleted && confirmedStorySession !== session) job.cancel()
+            }
         }
-        val completed = withTimeoutOrNull(45_000L) { _sending.first { !it } }
-            ?: return Result.failure(IllegalStateException("NIP-17 delivery confirmation timed out"))
-        val error = _sendError.value
-        return if (error == null) Result.success(Unit) else Result.failure(IllegalStateException(error))
+        // Failure of a self-copy cannot undo an accepted recipient wrap.
+        return if (confirmedStorySession === session && isCurrent(session)) Result.success(Unit)
+        else Result.failure(IllegalStateException(_sendError.value ?: unconfirmed))
     }
 
     fun sendMessage(relayPool: RelayPool, signer: NostrSigner? = null, resolvedEmojis: Map<String, String> = emptyMap()) {
@@ -767,6 +806,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
         }
         val text = _messageText.value.trim()
         if (text.isBlank() || _sending.value) return
+        val session = sessionFor(signer) ?: return
         if (protocol == DmProtocol.NIP04) {
             // NIP-04 kind 4 has no structured reply field. Keep the quote inside
             // the encrypted payload instead of publishing a public e-tag.
@@ -774,7 +814,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
             val quotedText = replyingTo?.let {
                 "↪ " + it.content.take(400) + "\n\n" + text
             } ?: text
-            sendLegacyMessage(relayPool, signer, quotedText)
+            sendLegacyMessage(session, relayPool, signer, quotedText)
             return
         }
         val replyingTo = _replyingToMessage.value
@@ -793,11 +833,11 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
             _messageText.value = ""
             _sendError.value = null
             _sending.value = true
-            viewModelScope.launch(Dispatchers.Default) {
+            messageJob = viewModelScope.launch(Dispatchers.Default) {
                 try {
                     val recipientDmRelays = fetchRecipientDmRelays(relayPool, forceRefresh = requireRecipientDmRelays)
-                    if (requireRecipientDmRelays && recipientDmRelays.isEmpty()) {
-                        _messageText.value = text
+                    if (recipientDmRelays.isEmpty()) {
+                        if (isCurrent(session)) _messageText.value = text
                         _sendError.value = getApplication<Application>().getString(if (oneOffStoryShare) R.string.story_share_missing_dm_relays else R.string.marketplace_dm_relay_required)
                         return@launch
                     }
@@ -845,14 +885,22 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                             deliveryRelays
                         } else {
                             val dmRelays = fetchRelaysForParticipant(recipient, relayPool)
-                            dmRelays.ifEmpty { resolveRelaysForParticipant(recipient, relayPool) }
+                            dmRelays
                         }
-                        val sent = sendGiftWrapToDeliveryRelays(relayPool, recipientRelays, wrap.id, ClientMessage.event(wrap))
-                        if (recipient == peerPubkey) firstSentRelayUrls = sent
+                        val sent = sendGiftWrapToDeliveryRelays(session, recipient, relayPool, recipientRelays, wrap.id, ClientMessage.event(wrap))
+                        if (sent.isEmpty()) {
+                            if (isCurrent(session)) _messageText.value = text
+                            _sendError.value = getApplication<Application>().getString(if (oneOffStoryShare) R.string.story_share_delivery_unconfirmed else R.string.dm_delivery_unconfirmed)
+                            return@launch
+                        }
+                        if (recipient == peerPubkey) {
+                            firstSentRelayUrls = sent
+                            if (oneOffStoryShare && isCurrent(session)) confirmedStorySession = session
+                        }
                     }
 
-                    if (firstSentRelayUrls.isEmpty() && participants.size == 1) {
-                        _messageText.value = text
+                    if (firstSentRelayUrls.isEmpty()) {
+                        if (isCurrent(session)) _messageText.value = text
                         _sendError.value = getApplication<Application>().getString(if (oneOffStoryShare) R.string.story_share_delivery_unconfirmed else R.string.dm_delivery_unconfirmed)
                         return@launch
                     }
@@ -866,11 +914,10 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                         targetDifficulty = dmDifficulty,
                         createdAt = rumorCreatedAt
                     )
+                    if (!isCurrent(session)) return@launch
                     val selfMsg = ClientMessage.event(selfWrap)
                     if (relayPool.hasDmRelays()) {
                         relayPool.sendToDmRelays(selfMsg)
-                    } else if (!requireRecipientDmRelays) {
-                        relayPool.sendToWriteRelays(selfMsg)
                     }
 
                     val sentEmojiMap = com.darkwisp.app.nostr.Nip30.buildEmojiTagsForContent(text, resolvedEmojis)
@@ -887,16 +934,16 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                         participants = participants,
                         emojiMap = sentEmojiMap
                     )
-                    dmRepo?.addMessage(dmMsg, conversationKey)
+                    dmRepo?.addMessage(dmMsg, session.key, session.generation)
                     dmRepo?.markGiftWrapSeen(selfWrap.id, dmMsg.id)
                     clearReply()
                 } catch (e: SignerCancelledException) {
-                    _messageText.value = text
-                    _sendError.value = "Signing cancelled"
+                    if (isCurrent(session)) _messageText.value = text
+                    _sendError.value = getApplication<Application>().getString(R.string.dm_signer_unavailable)
                 } catch (e: Exception) {
-                    _messageText.value = text
-                    _sendError.value = "Failed to send message"
-                    Log.w("DmConversation", "Send failed (remote signer)", e)
+                    if (isCurrent(session)) _messageText.value = text
+                    _sendError.value = getApplication<Application>().getString(R.string.dm_delivery_unconfirmed)
+                    Log.w("DmConversation", "Send failed (remote signer)")
                 } finally {
                     _sending.value = false
                     _miningStatus.value = PowStatus.Idle
@@ -916,15 +963,15 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
         _sendError.value = null
         _sending.value = true
 
-        viewModelScope.launch(Dispatchers.Default) {
+        messageJob = viewModelScope.launch(Dispatchers.Default) {
             try {
                 val senderPubkeyHex = keypair.pubkey.toHex()
                 val emojiTags2 = com.darkwisp.app.nostr.Nip30.buildEmojiTagsForContent(text, resolvedEmojis)
                 val combinedTags = replyTags + allParticipantTags + emojiTags2
 
                 val recipientDmRelays = fetchRecipientDmRelays(relayPool, forceRefresh = requireRecipientDmRelays)
-                if (requireRecipientDmRelays && recipientDmRelays.isEmpty()) {
-                    _messageText.value = text
+                if (recipientDmRelays.isEmpty()) {
+                    if (isCurrent(session)) _messageText.value = text
                     _sendError.value = getApplication<Application>().getString(if (oneOffStoryShare) R.string.story_share_missing_dm_relays else R.string.marketplace_dm_relay_required)
                     return@launch
                 }
@@ -970,14 +1017,22 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                         deliveryRelays
                     } else {
                         val dmRelays = fetchRelaysForParticipant(recipient, relayPool)
-                        dmRelays.ifEmpty { resolveRelaysForParticipant(recipient, relayPool) }
+                        dmRelays
                     }
-                    val sent = sendGiftWrapToDeliveryRelays(relayPool, recipientRelays, wrap.id, ClientMessage.event(wrap))
-                    if (recipient == peerPubkey) firstSentRelayUrls = sent
+                    val sent = sendGiftWrapToDeliveryRelays(session, recipient, relayPool, recipientRelays, wrap.id, ClientMessage.event(wrap))
+                    if (sent.isEmpty()) {
+                        if (isCurrent(session)) _messageText.value = text
+                        _sendError.value = getApplication<Application>().getString(if (oneOffStoryShare) R.string.story_share_delivery_unconfirmed else R.string.dm_delivery_unconfirmed)
+                        return@launch
+                    }
+                    if (recipient == peerPubkey) {
+                            firstSentRelayUrls = sent
+                            if (oneOffStoryShare && isCurrent(session)) confirmedStorySession = session
+                        }
                 }
 
-                if (firstSentRelayUrls.isEmpty() && participants.size == 1) {
-                    _messageText.value = text
+                if (firstSentRelayUrls.isEmpty()) {
+                    if (isCurrent(session)) _messageText.value = text
                     _sendError.value = getApplication<Application>().getString(if (oneOffStoryShare) R.string.story_share_delivery_unconfirmed else R.string.dm_delivery_unconfirmed)
                     return@launch
                 }
@@ -992,11 +1047,10 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                     targetDifficulty = dmDifficulty,
                     createdAt = rumorCreatedAt
                 )
+                if (!isCurrent(session)) return@launch
                 val selfMsg = ClientMessage.event(selfWrap)
                 if (relayPool.hasDmRelays()) {
                     relayPool.sendToDmRelays(selfMsg)
-                } else {
-                    relayPool.sendToWriteRelays(selfMsg)
                 }
 
                 val sentEmojiMap = com.darkwisp.app.nostr.Nip30.buildEmojiTagsForContent(text, resolvedEmojis)
@@ -1013,13 +1067,13 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                     participants = participants,
                     emojiMap = sentEmojiMap
                 )
-                dmRepo?.addMessage(dmMsg, conversationKey)
+                dmRepo?.addMessage(dmMsg, session.key, session.generation)
                 dmRepo?.markGiftWrapSeen(selfWrap.id, dmMsg.id)
                 clearReply()
             } catch (e: Exception) {
-                _messageText.value = text
-                _sendError.value = "Failed to send message"
-                Log.w("DmConversation", "Send failed (local signer)", e)
+                if (isCurrent(session)) _messageText.value = text
+                _sendError.value = getApplication<Application>().getString(R.string.dm_delivery_unconfirmed)
+                Log.w("DmConversation", "Send failed (local signer)")
             } finally {
                 _sending.value = false
                 _miningStatus.value = PowStatus.Idle
@@ -1030,7 +1084,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Send a private DM reaction (gift-wrapped kind 14) to all conversation participants.
      */
-    private fun sendLegacyMessage(relayPool: RelayPool, signer: NostrSigner?, text: String, fileMetadata: EncryptedMedia.EncryptedFileMetadata? = null) {
+    private fun sendLegacyMessage(session: SendSession, relayPool: RelayPool, signer: NostrSigner?, text: String, fileMetadata: EncryptedMedia.EncryptedFileMetadata? = null) {
         if (!InterfacePreferences(getApplication()).isLegacyDmEnabled()) {
             _sendError.value = getApplication<Application>().getString(R.string.dm_legacy_chat_disabled)
             return
@@ -1049,7 +1103,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                 val localKeypair = if (signer == null) {
                     val found = keyRepo.getKeypair()
                     if (found == null) {
-                        _messageText.value = text
+                        if (isCurrent(session)) _messageText.value = text
                         _sendError.value = getApplication<Application>().getString(R.string.dm_signer_unavailable)
                         return@launch
                     }
@@ -1058,7 +1112,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                 val deliveryRelays = if (requireRecipientDmRelays) {
                     fetchRecipientDmRelays(relayPool, forceRefresh = true).also { relays ->
                         if (relays.isEmpty()) {
-                            _messageText.value = text
+                            if (isCurrent(session)) _messageText.value = text
                             _sendError.value = getApplication<Application>().getString(R.string.marketplace_dm_relay_required)
                         }
                     }
@@ -1070,7 +1124,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                         ?: relayPool.getWriteRelayUrls()
                 }
                 if (deliveryRelays.isEmpty()) {
-                    _messageText.value = text
+                    if (isCurrent(session)) _messageText.value = text
                     _sendError.value = getApplication<Application>().getString(R.string.dm_legacy_delivery_unconfirmed)
                     return@launch
                 }
@@ -1097,9 +1151,14 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
 
+                if (!isCurrent(session)) return@launch
+                check(event.pubkey == session.owner && event.kind == 4 && event.tags == tags &&
+                    event.content == encryptedContent && InterfacePreferences(getApplication()).isLegacyDmEnabled())
                 var acknowledgedRelays = emptySet<String>()
                 val outcome = relayPool.publishWithConfirmation(event.id, timeoutMs = 12_000L) {
                     acknowledgedRelays = sendToDeliveryRelays(
+                        session,
+                        if (requireRecipientDmRelays) peerPubkey else null,
                         relayPool,
                         deliveryRelays,
                         ClientMessage.event(event)
@@ -1107,12 +1166,13 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                     acknowledgedRelays.size
                 }
                 if (!outcome.confirmed) {
-                    _messageText.value = text
+                    if (isCurrent(session)) _messageText.value = text
                     _sendError.value = getApplication<Application>().getString(R.string.dm_legacy_delivery_unconfirmed)
                     return@launch
                 }
 
-                val senderPubkey = signer?.pubkeyHex ?: localKeypair?.pubkey?.toHex() ?: return@launch
+                if (!isCurrent(session)) return@launch
+                val senderPubkey = session.owner
                 val message = DmMessage(
                     id = event.id,
                     senderPubkey = senderPubkey,
@@ -1124,12 +1184,12 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                     encryptedFileMetadata = fileMetadata,
                     protocol = DmProtocol.NIP04
                 )
-                dmRepo?.addMessage(message, conversationKey)
+                dmRepo?.addMessage(message, session.key, session.generation)
                 clearReply()
             } catch (error: Exception) {
-                _messageText.value = text
+                if (isCurrent(session)) _messageText.value = text
                 _sendError.value = getApplication<Application>().getString(R.string.dm_legacy_delivery_unconfirmed)
-                Log.w("DmConversation", "NIP-04 send failed", error)
+                Log.w("DmConversation", "NIP-04 send failed")
             } finally {
                 _sending.value = false
                 _miningStatus.value = PowStatus.Idle
@@ -1150,6 +1210,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
         if (targetEventId.isBlank()) return
         val targetKind = if (protocol == DmProtocol.NIP04) 4 else 14
         val targetAuthor = target.senderPubkey
+        val session = sessionFor(signer) ?: return
 
         viewModelScope.launch(Dispatchers.Default) {
             try {
@@ -1157,7 +1218,7 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                 val emojiUrl = if (emoji.startsWith(":") && emoji.endsWith(":")) {
                     resolvedEmojis[emoji.removeSurrounding(":")]
                 } else null
-                dmRepo?.addReaction(conversationKey, targetEventId, DmReaction(myPubkey, emoji, System.currentTimeMillis() / 1000, emojiUrl))
+
 
                 if (signer != null) {
                     for (recipient in participants) {
@@ -1171,8 +1232,10 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                             emojiUrl = emojiUrl
                         )
                         val relays = fetchRelaysForParticipant(recipient, relayPool)
-                            .ifEmpty { resolveRelaysForParticipant(recipient, relayPool) }
-                        sendToDeliveryRelays(relayPool, relays, ClientMessage.event(wrap))
+                        if (sendGiftWrapToDeliveryRelays(session, recipient, relayPool, relays, wrap.id, ClientMessage.event(wrap)).isEmpty()) {
+                            _sendError.value = getApplication<Application>().getString(R.string.dm_delivery_unconfirmed)
+                            return@launch
+                        }
                     }
                     val selfWrap = Nip17.createGiftWrappedReactionRemote(
                         signer = signer,
@@ -1183,8 +1246,8 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                         emoji = emoji,
                         emojiUrl = emojiUrl
                     )
+                    if (!isCurrent(session)) return@launch
                     if (relayPool.hasDmRelays()) relayPool.sendToDmRelays(ClientMessage.event(selfWrap))
-                    else relayPool.sendToWriteRelays(ClientMessage.event(selfWrap))
                 } else {
                     val keypair = keyRepo.getKeypair() ?: return@launch
                     for (recipient in participants) {
@@ -1199,8 +1262,10 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                             emojiUrl = emojiUrl
                         )
                         val relays = fetchRelaysForParticipant(recipient, relayPool)
-                            .ifEmpty { resolveRelaysForParticipant(recipient, relayPool) }
-                        sendToDeliveryRelays(relayPool, relays, ClientMessage.event(wrap))
+                        if (sendGiftWrapToDeliveryRelays(session, recipient, relayPool, relays, wrap.id, ClientMessage.event(wrap)).isEmpty()) {
+                            _sendError.value = getApplication<Application>().getString(R.string.dm_delivery_unconfirmed)
+                            return@launch
+                        }
                     }
                     val selfWrap = Nip17.createGiftWrappedReaction(
                         senderPrivkey = keypair.privkey,
@@ -1212,11 +1277,13 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
                         emoji = emoji,
                         emojiUrl = emojiUrl
                     )
+                    if (!isCurrent(session)) return@launch
                     if (relayPool.hasDmRelays()) relayPool.sendToDmRelays(ClientMessage.event(selfWrap))
-                    else relayPool.sendToWriteRelays(ClientMessage.event(selfWrap))
                 }
+                if (!isCurrent(session)) return@launch
+                dmRepo?.addReaction(session.key, targetEventId, DmReaction(myPubkey, emoji, System.currentTimeMillis() / 1000, emojiUrl))
             } catch (e: Exception) {
-                Log.w("DmConversation", "sendReaction failed", e)
+                Log.w("DmConversation", "sendReaction failed")
             }
         }
     }
@@ -1231,7 +1298,8 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
             pubkey = pubkey,
             relayPool = relayPool,
             dmRepo = repo,
-            forceRefresh = true
+            forceRefresh = true,
+            relayListRepo = relayListRepo
         )
     }
 
@@ -1240,20 +1308,29 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
      * A WebSocket enqueue (or an ephemeral relay's pending queue) is not proof of delivery.
      */
     private suspend fun sendGiftWrapToDeliveryRelays(
+        session: SendSession,
+        recipient: String,
         relayPool: RelayPool,
         deliveryRelays: List<String>,
         eventId: String,
         message: String
     ): Set<String> {
-        var sentRelayUrls = emptySet<String>()
-        val outcome = relayPool.publishWithConfirmation(eventId, timeoutMs = 12_000L) {
-            sentRelayUrls = sendToDeliveryRelays(relayPool, deliveryRelays, message)
-            sentRelayUrls.size
+        if (deliveryRelays.isEmpty() || !isCurrent(session)) return emptySet()
+        val sentRelayUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        fun permitted(): Boolean {
+            val directory = relayListRepo
+            val urls = if (directory != null) directory.getDmRelays(recipient)
+                else dmRepo?.getCachedDmRelays(recipient)
+            return isCurrent(session) && urls == deliveryRelays
+        }
+        val outcome = relayPool.publishToInboxWithAuth(eventId, deliveryRelays, 12_000L, ::permitted) { url ->
+            relayPool.sendToRelayOrEphemeral(url, message, skipBadCheck = true, write = true)
+                .also { if (it) sentRelayUrls.add(url) }
         }
         if (!outcome.confirmed) {
             Log.w(
                 "DmConversation",
-                "Gift wrap ${eventId.take(12)} was not acknowledged by any recipient DM relay"
+                "Gift wrap was not acknowledged by any recipient DM relay"
             )
             return emptySet()
         }
@@ -1266,22 +1343,35 @@ class DmConversationViewModel(app: Application) : AndroidViewModel(app) {
      * Tries all relays independently — failure on one doesn't block others.
      */
     private suspend fun sendToDeliveryRelays(
+        session: SendSession,
+        inboxOwner: String?,
         relayPool: RelayPool,
         deliveryRelays: List<String>,
         message: String
     ): Set<String> {
+        fun permitted(): Boolean {
+            if (!isCurrent(session)) return false
+            if (inboxOwner == null) return true // Explicit legacy NIP-04, outside Marketplace.
+            val directory = relayListRepo
+            val latest = if (directory != null) directory.getDmRelays(inboxOwner)
+                else dmRepo?.getCachedDmRelays(inboxOwner)
+            return latest == deliveryRelays
+        }
+        if (!permitted()) return emptySet()
         // Tag each delivery relay so RelayPool knows it's tier 2 for AUTH
         for (url in deliveryRelays) {
             relayPool.markDmDeliveryTarget(url)
         }
         val sentRelayUrls = mutableSetOf<String>()
         for (url in deliveryRelays) {
+            if (!permitted()) break
             try {
                 if (relayPool.sendToRelayOrEphemeral(url, message, skipBadCheck = true)) {
                     sentRelayUrls.add(url)
                 }
             } catch (e: Exception) {
-                Log.w("DmConversation", "Failed to send to relay $url", e)
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Log.w("DmConversation", "Delivery relay unavailable")
             }
         }
         return sentRelayUrls

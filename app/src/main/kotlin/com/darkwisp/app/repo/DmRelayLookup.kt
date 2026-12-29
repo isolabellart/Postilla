@@ -4,10 +4,9 @@ import com.darkwisp.app.nostr.ClientMessage
 import com.darkwisp.app.nostr.Filter
 import com.darkwisp.app.nostr.Nip51
 import com.darkwisp.app.relay.RelayConfig
-import com.darkwisp.app.relay.RelayEvent
+import com.darkwisp.app.nostr.NostrEvent
 import com.darkwisp.app.relay.RelayPool
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
@@ -33,8 +32,8 @@ object DmRelayLookup {
         relayListRepo: RelayListRepository? = null
     ): List<String> {
         val dmCached = dmRepo.getCachedDmRelays(pubkey)
-        val relayListHasEvent = relayListRepo?.hasDmRelays(pubkey) == true
-        val relayListCached = if (relayListHasEvent) relayListRepo?.getDmRelays(pubkey) else null
+        val relayListCached = relayListRepo?.getDmRelays(pubkey)
+        val relayListHasEvent = relayListCached != null
         val cached = selectCachedDmRelaySet(relayListHasEvent, relayListCached, dmCached)
 
         // EventRouter persists kind 10050 in RelayListRepository. A one-off Story
@@ -50,14 +49,14 @@ object DmRelayLookup {
             limit = 1
         )
         val reqMsg = ClientMessage.req(subId, filter)
-        val results = mutableListOf<RelayEvent>()
+        var newest: NostrEvent? = null
 
         coroutineScope {
             // SharedFlow has no replay: subscribe before the first REQ can be sent.
             val collector = launch(start = CoroutineStart.UNDISPATCHED) {
                 relayPool.relayEvents
                     .filter { it.subscriptionId == subId }
-                    .collect { results.add(it) }
+                    .collect { newest = selectInboxEvent(pubkey, newest, it.event) }
             }
             try {
                 for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
@@ -69,26 +68,36 @@ object DmRelayLookup {
                 // across indexers and already-connected relays.
                 delay(4000L)
             } finally {
-                collector.cancelAndJoin()
+                // Always close even if the calling account scope has been cancelled.
+                collector.cancel()
                 val closeMsg = ClientMessage.close(subId)
                 for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
                     relayPool.sendToRelay(url, closeMsg)
                 }
                 relayPool.sendToAll(closeMsg)
+                collector.join()
             }
         }
 
-        val best = results.maxByOrNull { it.event.created_at }
-        if (best != null) {
-            val urls = Nip51.parseRelaySet(best.event)
-            // Cache even an empty set: a received latest kind 10050 with no relay
-            // entries is different from a refresh that returned no event at all.
-            dmRepo.cacheDmRelays(pubkey, urls)
-            return urls
+        // The shared directory rejects older timestamps. Re-read it even when the
+        // request timed out, as an explicit revocation may have arrived in parallel.
+        val best = newest
+        if (best != null) relayListRepo?.updateDmRelaysFromEvent(best)
+        val urls = when {
+            relayListRepo != null -> relayListRepo.getDmRelays(pubkey) ?: return cached.orEmpty()
+            best != null -> Nip51.parseRelaySet(best).distinct()
+            else -> return cached.orEmpty()
         }
+        dmRepo.cacheDmRelays(pubkey, urls)
+        return urls
+    }
 
-        // A timeout/no response must not erase a previously observed seller list.
-        return cached ?: emptyList()
+    // RelayPool authenticates each event before delivery, including bypass subscriptions.
+    // The subscription id alone does not establish that the event matches our filter.
+    internal fun selectInboxEvent(peer: String, current: NostrEvent?, next: NostrEvent): NostrEvent? {
+        if (next.kind != Nip51.KIND_DM_RELAYS || next.pubkey != peer) return current
+        return if (current == null || next.created_at > current.created_at ||
+            (next.created_at == current.created_at && next.id < current.id)) next else current
     }
 
     /**

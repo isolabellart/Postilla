@@ -89,7 +89,8 @@ object Nip51 {
 
     fun parseRelaySet(event: NostrEvent): List<String> {
         return event.tags.mapNotNull { tag ->
-            if (tag.size >= 2 && (tag[0] == "relay" || tag[0] == "r")) {
+            // NIP-17 only authorizes "relay". An unrelated "r" tag is not an inbox.
+            if (tag.size >= 2 && (tag[0] == "relay" || (event.kind != KIND_DM_RELAYS && tag[0] == "r"))) {
                 val url = tag[1].trim().trimEnd('/')
                 if (RelayConfig.isValidUrl(url)) url else null
             } else null

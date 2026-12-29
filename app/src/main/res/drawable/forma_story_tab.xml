@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="18dp" android:height="18dp" android:viewportWidth="62" android:viewportHeight="64">
+    <!-- Exact orange path from postilla_mark.xml. -->
+    <group android:translateX="-200" android:translateY="-66">
+        <path android:fillColor="#F08331" android:pathData="M200.0,66.0 200.0,112.0 201.0,113.0 201.0,116.0 203.0,120.0 210.0,127.0 214.0,129.0 217.0,129.0 218.0,130.0 262.0,130.0 256.0,124.0 256.0,123.0 228.0,95.0 228.0,94.0 Z"/>
+    </group>
+</vector>

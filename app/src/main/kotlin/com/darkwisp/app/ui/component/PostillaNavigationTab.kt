@@ -6,9 +6,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,7 +38,10 @@ fun PostillaNavigationTab(
     isAction: Boolean = false,
     showLabel: Boolean = true,
     forcePrimary: Boolean = false,
+    dotIndicator: Boolean = false,
     onClick: () -> Unit,
+    circleIndicator: Boolean = false,
+    sharedIndicator: Boolean = false,
     icon: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
@@ -43,9 +50,11 @@ fun PostillaNavigationTab(
 
     Column(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clip(shape)
+            .then(if (!showLabel) Modifier.semantics { contentDescription = label } else Modifier)
             .background(
-                color = if (selected) selectedColor.copy(alpha = 0.12f) else androidx.compose.ui.graphics.Color.Transparent,
+                color = if (selected && !dotIndicator && !circleIndicator) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha) else androidx.compose.ui.graphics.Color.Transparent,
                 shape = shape
             )
             .then(
@@ -55,15 +64,23 @@ fun PostillaNavigationTab(
                     Modifier.selectable(selected = selected, role = Role.Tab, onClick = { HapticHelper.blip(); onClick() })
                 }
             )
-            .padding(horizontal = 2.dp, vertical = 8.dp),
+            .padding(horizontal = 2.dp, vertical = if (circleIndicator) 4.dp else 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Box(
-            modifier = Modifier.size(22.dp),
+            modifier = if (circleIndicator) Modifier.size(40.dp).background(
+                if (selected && !sharedIndicator) com.darkwisp.app.ui.theme.PostillaPalette.Pigment.copy(
+                    alpha = com.darkwisp.app.ui.theme.FormaTokens.SelectionAlpha
+                ) else androidx.compose.ui.graphics.Color.Transparent,
+                CircleShape
+            ) else Modifier.size(24.dp),
             contentAlignment = Alignment.Center
         ) {
             icon()
+        }
+        if (dotIndicator) {
+            Box(Modifier.size(4.dp).background(if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent, CircleShape))
         }
         if (showLabel) {
             Text(

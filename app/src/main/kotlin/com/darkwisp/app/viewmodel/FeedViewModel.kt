@@ -13,7 +13,6 @@ import com.darkwisp.app.nostr.Keys
 import com.darkwisp.app.nostr.LocalSigner
 import com.darkwisp.app.nostr.NostrEvent
 import com.darkwisp.app.nostr.NostrSigner
-import com.darkwisp.app.util.AnonNameGenerator
 import com.darkwisp.app.relay.Relay
 import com.darkwisp.app.relay.RelayLifecycleManager
 import com.darkwisp.app.relay.OutboxRouter
@@ -137,11 +136,6 @@ sealed class InitLoadingState {
     data object Done : InitLoadingState()
 }
 
-data class AnonSession(
-    val keypair: Keys.Keypair,
-    val name: String
-)
-
 class FeedViewModel(app: Application) : AndroidViewModel(app) {
     private val accountScope = AccountSessionScope(viewModelScope)
     private val _accountSwitching = MutableStateFlow(false)
@@ -161,15 +155,9 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     var signer: NostrSigner? = null
         private set
 
-    private var savedSigner: NostrSigner? = null
-
-    private val _anonMode = MutableStateFlow<AnonSession?>(null)
-    val anonMode: StateFlow<AnonSession?> = _anonMode.asStateFlow()
-
     fun setSigner(s: NostrSigner) {
         if (_accountSwitching.value) return
-        // Anon sessions sign with an ephemeral key that differs from the stored account pubkey.
-        if (_anonMode.value == null && s.pubkeyHex != getUserPubkey()) return
+        if (s.pubkeyHex != getUserPubkey()) return
         signer = s
         zapSender.signer = s
         registerAuthSigner()
@@ -179,28 +167,6 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         signer = null
         zapSender.signer = null
         relayPool.setAuthSigner(null)
-    }
-
-    fun enterAnonMode() {
-        if (_anonMode.value != null) return
-        val anonKeypair = Keys.generate()
-        val anonName = AnonNameGenerator.generate()
-        if (savedSigner == null) {
-            savedSigner = signer
-        }
-        val anonSigner = LocalSigner(anonKeypair.privkey, anonKeypair.pubkey)
-        setSigner(anonSigner)
-        _anonMode.value = AnonSession(anonKeypair, anonName)
-        keyRepo.setAnonSessionActive(anonKeypair.pubkey.toHex(), anonName)
-    }
-
-    fun exitAnonMode() {
-        val session = _anonMode.value ?: return
-        session.keypair.wipe()
-        _anonMode.value = null
-        keyRepo.clearAnonSession()
-        savedSigner?.let { setSigner(it) }
-        savedSigner = null
     }
 
     private fun registerAuthSigner() {
@@ -230,7 +196,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         EventPersistence(pubkeyHex)
     } else null
     val dmPersistence: com.darkwisp.app.db.DmPersistence? = if (WispObjectBox.isInitialized) {
-        com.darkwisp.app.db.DmPersistence()
+        com.darkwisp.app.db.DmPersistence(app)
     } else null
     val eventRepo = EventRepository(profileRepo, muteRepo, relayHintStore).also {
         it.currentUserPubkey = pubkeyHex
@@ -241,7 +207,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         it.nspamFeedbackRepository = com.darkwisp.app.repo.NSpamFeedbackRepository(app, pubkeyHex)
         it.nspamReportPublisher = reportPublisher@{ target, reason ->
             val activeSigner = signer
-            if (activeSigner == null || _anonMode.value != null ||
+            if (activeSigner == null ||
                 activeSigner.pubkeyHex != getUserPubkey()
             ) {
                 return@reportPublisher false
@@ -296,7 +262,6 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                 // may be stale. Re-fetch self-data so they're up to date.
                 startup.refreshSelfData()
             }
-            onGroupReconnect?.invoke()
         }
     )
     val socialGraphDb = SocialGraphDb(app, pubkeyHex)
@@ -333,7 +298,8 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
             pubkey = authorPubkey,
             relayPool = relayPool,
             dmRepo = dmRepo,
-            forceRefresh = true
+            forceRefresh = true,
+            relayListRepo = relayListRepo
         )
         if (deliveryRelays.isEmpty()) return false
         val currentSigner = signer?.takeIf { it.pubkeyHex == myPubkey }
@@ -357,8 +323,12 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                 rumorKind = StoryViewReceipt.KIND
             )
         }
+        // The account or the author's inbox may have changed while the signer was open.
+        if (getUserPubkey() != myPubkey || storyRepo.currentUserPubkey != myPubkey ||
+            !interfacePrefs.isStoryViewReceiptsEnabled() ||
+            relayListRepo.getDmRelays(authorPubkey) != deliveryRelays) return false
         var sentRelays = emptySet<String>()
-        val outcome = relayPool.publishWithConfirmation(giftWrap.id, timeoutMs = 12_000L) {
+        val outcome = relayPool.publishWithConfirmation(giftWrap.id, timeoutMs = 12_000L, showProgress = false, targets = deliveryRelays.toSet()) {
             val accepted = mutableSetOf<String>()
             deliveryRelays.forEach { url ->
                 relayPool.markDmDeliveryTarget(url)
@@ -367,7 +337,8 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                         accepted.add(url)
                     }
                 } catch (error: Exception) {
-                    Log.w("StoryViews", "Receipt relay send failed: ${url.take(48)}", error)
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    Log.w("StoryViews", "Receipt relay send failed")
                 }
             }
             sentRelays = accepted
@@ -403,7 +374,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
             else -> nwcRepo
         }
 
-    val zapSender = ZapSender(keyRepo, { activeWalletProvider }, relayPool, relayListRepo, { HttpClientFactory.getGeneralClient() }, interfacePrefs)
+    val zapSender = ZapSender(keyRepo, { activeWalletProvider }, relayPool, relayListRepo, { HttpClientFactory.getGeneralClient() }, interfacePrefs) { accountGeneration.value }
     val powManager = PowManager(powPrefs, relayPool, outboxRouter, eventRepo, accountScope)
 
     // -- Manager classes --
@@ -411,7 +382,8 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         relayPool, outboxRouter, subManager, eventRepo, contactRepo, listRepo, notifRepo,
         extendedNetworkRepo, interestRepo, keyRepo, healthTracker, relayScoreBoard, profileRepo,
         metadataFetcher, accountScope, processingDispatcher, pubkeyHex,
-        getApplication<Application>().getSharedPreferences("wisp_feed", android.content.Context.MODE_PRIVATE)
+        getApplication<Application>().getSharedPreferences("wisp_feed", android.content.Context.MODE_PRIVATE),
+        homeSettings = interfacePrefs
     )
 
     val eventRouter: EventRouter = EventRouter(
@@ -426,7 +398,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         onRelayFeedEventReceived = { feedSub.onRelayFeedEventReceived() },
         isNip04Enabled = { interfacePrefs.isLegacyDmEnabled() },
         storyRepo = storyRepo,
-        appContext = app
+        appContext = app, receiptScope = accountScope
     )
 
     val socialActions: SocialActionManager = SocialActionManager(
@@ -560,11 +532,6 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         groupRepo.clear()
         liveStreamRepo.clear()
     }
-    fun resetForAnonSwitch() {
-        startup.resetForAnonSwitch()
-        groupRepo.clear()
-        liveStreamRepo.clear()
-    }
     fun reloadForNewAccount() {
         // Keep local NSpam feedback isolated when the active Nostr account changes.
         eventRepo.nspamFeedbackRepository =
@@ -626,7 +593,6 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun awaitAccountSwitch() { pendingSwitchJob?.join() }
     /** Called after relay reconnect to re-subscribe notified group channels. */
-    var onGroupReconnect: (() -> Unit)? = null
     fun onAppPause() = startup.onAppPause()
     fun onAppResume(pausedMs: Long) = startup.onAppResume(pausedMs)
     fun refreshRelays() = startup.refreshRelays()
@@ -635,9 +601,15 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshNotifRepliesEtag() = startup.refreshNotifRepliesEtag()
 
     // -- Feed subscription delegates --
-    fun setFeedType(type: FeedType) = feedSub.setFeedType(type)
+    fun setFeedType(type: FeedType) {
+        feedSub.setFeedType(type)
+        syncHomeDiscovery()
+    }
     fun setSelectedRelay(url: String) = feedSub.setSelectedRelay(url)
     fun refreshFeed() = feedSub.refreshFeed()
+    fun recoverEmptyFeed() {
+        if (!accountSwitching.value) feedSub.recoverEmptyFeed()
+    }
     fun retryRelayFeed() = feedSub.retryRelayFeed()
     fun loadMore() = feedSub.loadMore()
     fun onVisibleRangeChanged(first: Int, last: Int) = feedSub.onViewportChanged(first, last)
@@ -645,7 +617,16 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     fun setTrendingMetric(metric: TrendingMetric) = feedSub.setTrendingMetric(metric)
     fun setTrendingTimeframe(timeframe: TrendingTimeframe) = feedSub.setTrendingTimeframe(timeframe)
     fun setTrendingMode(mode: TrendingMode) = feedSub.setTrendingMode(mode)
-    fun setFeedContentFilter(filter: FeedContentFilter) = feedSub.setFeedContentFilter(filter)
+    fun setFeedContentFilter(filter: FeedContentFilter) {
+        feedSub.setFeedContentFilter(filter)
+        syncHomeDiscovery()
+    }
+
+    fun syncHomeDiscovery() {
+        if (accountSwitching.value || !startup.relaysInitialized || getUserPubkey() == null) return
+        feedSub.syncStories()
+        startup.syncLiveDiscovery()
+    }
     fun pauseEngagement() = feedSub.pauseEngagement()
     fun resumeEngagement() = feedSub.resumeEngagement()
 
@@ -978,34 +959,10 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
      * Returns true if the pubkey has DM relays (from cache or fresh fetch).
      */
     suspend fun fetchDmRelaysIfMissing(pubkey: String): Boolean {
-        if (relayListRepo.hasDmRelays(pubkey)) return true
-
-        val subId = "zap_dm_relay_${pubkey.take(8)}"
-        val filter = Filter(
-            kinds = listOf(Nip51.KIND_DM_RELAYS),
-            authors = listOf(pubkey),
-            limit = 1
+        relayListRepo.getDmRelays(pubkey)?.let { return it.isNotEmpty() }
+        com.darkwisp.app.repo.DmRelayLookup.fetch(
+            pubkey, relayPool, dmRepo, forceRefresh = true, relayListRepo = relayListRepo
         )
-        val reqMsg = ClientMessage.req(subId, filter)
-        for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
-            relayPool.sendToRelayOrEphemeral(url, reqMsg, skipBadCheck = true)
-        }
-        relayPool.sendToAll(reqMsg)
-
-        val result = withTimeoutOrNull(4000L) {
-            relayPool.relayEvents.first { it.subscriptionId == subId }
-        }
-
-        val closeMsg = ClientMessage.close(subId)
-        for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
-            relayPool.sendToRelay(url, closeMsg)
-        }
-        relayPool.sendToAll(closeMsg)
-
-        if (result != null) {
-            relayListRepo.updateDmRelaysFromEvent(result.event)
-        }
-
         return relayListRepo.hasDmRelays(pubkey)
     }
 

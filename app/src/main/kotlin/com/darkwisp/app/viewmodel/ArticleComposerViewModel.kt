@@ -57,6 +57,8 @@ class ArticleComposerViewModel(app: Application) : AndroidViewModel(app) {
     private val _published = MutableStateFlow(false)
     val published: StateFlow<Boolean> = _published
 
+    private var editSource: NostrEvent? = null
+    private var editSession = 0L
     private var articleDTag = UUID.randomUUID().toString()
     private var articlePublishedAt = System.currentTimeMillis() / 1000
     private var currentDraftId: String? = null
@@ -65,6 +67,9 @@ class ArticleComposerViewModel(app: Application) : AndroidViewModel(app) {
     companion object { private const val MAX_ARTICLE_VIDEO_BYTES = 256L * 1024L * 1024L }
 
     fun startNew() {
+        editSession++
+        _uploadingCover.value = false
+        editSource = null
         _title.value = ""
         _summary.value = ""
         _coverImage.value = ""
@@ -85,10 +90,13 @@ class ArticleComposerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadDraft(draft: Nip37.Draft) {
         if (draft.kind != Nip23.KIND_LONG_FORM) return
+        editSession++
+        _uploadingCover.value = false
+        editSource = null
         currentDraftId = draft.dTag
         _articleMediaTags.value = draft.tags.filter { it.firstOrNull() == "imeta" }
         articleDTag = draft.tags.firstOrNull { it.size >= 2 && it[0] == "d" }?.get(1)
-            ?.takeIf(String::isNotBlank) ?: UUID.randomUUID().toString()
+            ?: UUID.randomUUID().toString()
         _title.value = draft.tags.firstOrNull { it.size >= 2 && it[0] == "title" }?.get(1).orEmpty()
         _summary.value = draft.tags.firstOrNull { it.size >= 2 && it[0] == "summary" }?.get(1).orEmpty()
         _coverImage.value = draft.tags.firstOrNull { it.size >= 2 && it[0] == "image" }?.get(1).orEmpty()
@@ -104,7 +112,10 @@ class ArticleComposerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadExisting(event: NostrEvent) {
         require(event.kind == Nip23.KIND_LONG_FORM) { "Only NIP-23 articles can be edited here" }
-        articleDTag = Nip23.dTag(event).ifBlank { UUID.randomUUID().toString() }
+        editSession++
+        _uploadingCover.value = false
+        editSource = event
+        articleDTag = Nip23.dTag(event)
         _articleMediaTags.value = event.tags.filter { it.firstOrNull() == "imeta" }
         articlePublishedAt = event.tags.firstOrNull { it.size >= 2 && it[0] == "published_at" }?.get(1)
             ?.toLongOrNull() ?: event.created_at
@@ -131,13 +142,16 @@ class ArticleComposerViewModel(app: Application) : AndroidViewModel(app) {
         dirty = true
     }
 
-    fun uploadCover(uri: Uri, resolver: ContentResolver, signer: NostrSigner?) {
-        if (_uploadingCover.value) return
+    fun uploadCover(uri: Uri, resolver: ContentResolver, signer: NostrSigner?, inlineUrl: String? = null) {
+        if (_uploadingCover.value || _publishing.value || signer == null) return
+        val session = editSession
+        val initialBody = _body.value
         viewModelScope.launch {
             _uploadingCover.value = true
             _error.value = null
             try {
-                val mimeType = resolver.getType(uri)?.takeIf { it.startsWith("image/") } ?: "image/jpeg"
+                val mimeType = withContext(Dispatchers.IO) { resolver.getType(uri) }
+                    ?.takeIf { it.startsWith("image/") } ?: "image/jpeg"
                 val bytes = withContext(Dispatchers.IO) {
                     resolver.openInputStream(uri)?.use { it.readBytes() }
                         ?: throw IllegalStateException("Unable to read selected image")
@@ -145,12 +159,21 @@ class ArticleComposerViewModel(app: Application) : AndroidViewModel(app) {
                 require(bytes.isNotEmpty()) { "Selected image is empty" }
                 val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType)
                     ?.takeIf(String::isNotBlank) ?: "jpg"
-                _coverImage.value = blossomRepository.uploadMedia(bytes, mimeType, extension, signer)
+                val uploaded = blossomRepository.uploadMedia(bytes, mimeType, extension, signer)
+                require(uploaded.isNotBlank())
+                if (session != editSession || signer.pubkeyHex != keyRepo.getPubkeyHex()) return@launch
+                if (inlineUrl == null) _coverImage.value = uploaded
+                else {
+                    check(_body.value == initialBody)
+                    _body.value = requireNotNull(replaceArticleImage(initialBody, inlineUrl, uploaded))
+                }
                 dirty = true
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
             } catch (e: Exception) {
-                _error.value = e.localizedMessage ?: e.message ?: "Cover upload failed"
+                if (session == editSession) _error.value = getApplication<Application>().getString(R.string.marketplace_upload_failed, getApplication<Application>().getString(R.string.article_cover))
             } finally {
-                _uploadingCover.value = false
+                if (session == editSession) _uploadingCover.value = false
             }
         }
     }
@@ -256,6 +279,7 @@ class ArticleComposerViewModel(app: Application) : AndroidViewModel(app) {
     private fun articleTags(includeClientTag: Boolean): List<List<String>> =
         Nip23.buildArticleTags(
             dTag = articleDTag,
+            existing = editSource != null || currentDraftId != null,
             title = _title.value,
             summary = _summary.value,
             image = _coverImage.value,
@@ -299,8 +323,9 @@ class ArticleComposerViewModel(app: Application) : AndroidViewModel(app) {
         includeClientTag: Boolean = true,
         onPublished: (NostrEvent) -> Unit
     ) {
-        if (_publishing.value) return
-        if (signer == null) {
+        if (_publishing.value || _uploadingCover.value) return
+        val previous = editSource
+        if (signer == null || (previous != null && previous.pubkey != signer.pubkeyHex)) {
             _error.value = getApplication<Application>().getString(R.string.article_not_signed_in)
             return
         }
@@ -322,6 +347,8 @@ class ArticleComposerViewModel(app: Application) : AndroidViewModel(app) {
                 val event = signer.signEvent(
                     kind = Nip23.KIND_LONG_FORM,
                     content = articleBody,
+                    createdAt = com.darkwisp.app.nostr.Nip01EventOrder.nextCreatedAt(
+                        System.currentTimeMillis() / 1000, previous?.created_at),
                     tags = tags
                 )
                 val send = { relayPool.sendToWriteRelays(ClientMessage.event(event)) }
@@ -371,4 +398,14 @@ class ArticleComposerViewModel(app: Application) : AndroidViewModel(app) {
             // Deletion is best effort after the article has been confirmed.
         }
     }
+}
+
+/** Replace just a single standalone image. Ambiguous duplicates stay editable as Markdown. */
+internal fun replaceArticleImage(body: String, previous: String, uploaded: String): String? {
+    if (previous.isBlank() || uploaded.isBlank()) return null
+    val start = body.indexOf(previous)
+    if (start < 0 || start != body.lastIndexOf(previous)) return null
+    val line = body.substring(0, start).substringAfterLast('\n').trimStart()
+    if (line.isNotEmpty() && !(line.startsWith("![") && line.endsWith("]("))) return null
+    return body.replaceRange(start, start + previous.length, uploaded)
 }

@@ -1,6 +1,7 @@
 package com.darkwisp.app.relay
 
 import android.content.Context
+import android.os.Looper
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -40,6 +41,7 @@ object HttpClientFactory {
     @Volatile private var mediaClient: OkHttpClient? = null
     @Volatile private var nip05Client: OkHttpClient? = null
     @Volatile private var downloadClient: OkHttpClient? = null
+    @Volatile private var blossomUploadClient: OkHttpClient? = null
     @Volatile private var dmMediaClient: OkHttpClient? = null
     @Volatile private var relayClient: OkHttpClient? = null
     @Volatile private var loopbackClient: OkHttpClient? = null
@@ -88,6 +90,7 @@ object HttpClientFactory {
             mediaClient = null
             nip05Client = null
             downloadClient = null
+            blossomUploadClient = null
             dmMediaClient = null
             relayClient = null
             // loopbackClient intentionally survives — never proxied, can't leak
@@ -124,7 +127,12 @@ object HttpClientFactory {
             }
     }
 
-    fun createRelayClient(): OkHttpClient = track(relayClientBuilder().applyProxy().build())
+    fun createRelayClient(): OkHttpClient = track(relayClientBuilder()
+        .followSslRedirects(false)
+        .addInterceptor { chain ->
+            if (!chain.request().url.isHttps) throw java.io.IOException("Remote relays require WSS")
+            chain.proceed(chain.request())
+        }.applyProxy().build())
 
     /** Shared relay WebSocket client; relays resolve it through their client provider on every (re)connect. */
     fun getRelayClient(): OkHttpClient {
@@ -141,7 +149,13 @@ object HttpClientFactory {
     fun getLoopbackClient(): OkHttpClient {
         loopbackClient?.let { return it }
         return synchronized(this) {
-            loopbackClient ?: relayClientBuilder().build().also { loopbackClient = it }
+            loopbackClient ?: relayClientBuilder().followRedirects(false).addInterceptor { chain ->
+                val url = chain.request().url
+                if (!url.isHttps && !RelayConfig.isLocalRelayUrl(url.toString().replaceFirst("http://", "ws://"))) {
+                    throw java.io.IOException("Only local relays may use WS")
+                }
+                chain.proceed(chain.request())
+            }.build().also { loopbackClient = it }
         }
     }
 
@@ -150,7 +164,8 @@ object HttpClientFactory {
         return synchronized(this) {
             imageClient ?: createHttpClient(
                 connectTimeoutSeconds = 10,
-                readTimeoutSeconds = 30
+                readTimeoutSeconds = 30,
+                protectImages = true
             ).also { imageClient = it }
         }
     }
@@ -199,6 +214,18 @@ object HttpClientFactory {
 
     // Full-file downloads need longer read timeouts than streaming —
     // a stalled chunk on a flaky connection shouldn't kill the download.
+    fun getBlossomUploadClient(): OkHttpClient {
+        blossomUploadClient?.let { return it }
+        return synchronized(this) {
+            blossomUploadClient ?: createHttpClient(
+                connectTimeoutSeconds = 10,
+                readTimeoutSeconds = 60,
+                writeTimeoutSeconds = 60,
+                followRedirects = false
+            ).also { blossomUploadClient = it }
+        }
+    }
+
     fun getDownloadClient(): OkHttpClient {
         downloadClient?.let { return it }
         return synchronized(this) {
@@ -216,20 +243,46 @@ object HttpClientFactory {
             dmMediaClient ?: createHttpClient(
                 connectTimeoutSeconds = 15,
                 readTimeoutSeconds = 60,
-                writeTimeoutSeconds = 15
+                writeTimeoutSeconds = 15,
+                privateMedia = true
             ).also { dmMediaClient = it }
         }
     }
 
-    fun createExoPlayer(context: Context): ExoPlayer {
+    fun createExoPlayer(context: Context, inline: Boolean = false, publicClip: Boolean = false, preview: Boolean = false): ExoPlayer {
         val client = getMediaClient()
-        val dataSourceFactory = OkHttpDataSource.Factory(client)
-        return ExoPlayer.Builder(context)
+        val calls = if (inline && publicClip && torSocks == TorSocks.Off)
+            com.darkwisp.app.performance.PublicVideo.factory(client) else client
+        val dataSourceFactory = OkHttpDataSource.Factory(calls)
+        val builder = ExoPlayer.Builder(context)
+        if (inline) {
+            val small = Runtime.getRuntime().maxMemory() <= 256L * 1024 * 1024 ||
+                com.darkwisp.app.performance.PerformanceMode.constrained()
+            builder.setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(if (preview) 1_000 else 4_000, if (preview) 2_000 else if (small) 8_000 else 16_000, 1_000, if (preview) 1_000 else 2_000)
+                .setTargetBufferBytes(if (preview) 1024 * 1024 else if (small) 4 * 1024 * 1024 else 8 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build())
+        }
+        return builder
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()
     }
 
     fun safeShutdownClient(client: OkHttpClient) {
+        // Eviction may close a TLS socket synchronously, and awaitTermination
+        // is blocking. Keep both off the UI thread, even from lifecycle callers.
+        if (Looper.getMainLooper()?.thread === Thread.currentThread()) {
+            thread(name = "postilla-http-shutdown", isDaemon = true) {
+                runCatching { shutdownClientBlocking(client) }
+                    .onFailure { android.util.Log.w("HttpClientFactory", "Client cleanup failed") }
+            }
+            return
+        }
+        shutdownClientBlocking(client)
+    }
+
+    private fun shutdownClientBlocking(client: OkHttpClient) {
         client.dispatcher.cancelAll()
         client.connectionPool.evictAll()
         client.dispatcher.executorService.shutdown()
@@ -239,6 +292,7 @@ object HttpClientFactory {
             }
         } catch (_: InterruptedException) {
             client.dispatcher.executorService.shutdownNow()
+            Thread.currentThread().interrupt()
         }
     }
 
@@ -246,14 +300,24 @@ object HttpClientFactory {
         connectTimeoutSeconds: Long = 10,
         readTimeoutSeconds: Long = 10,
         writeTimeoutSeconds: Long = 0,
-        followRedirects: Boolean = true
+        followRedirects: Boolean = true,
+        protectImages: Boolean = false,
+        privateMedia: Boolean = false
     ): OkHttpClient {
         val builder = OkHttpClient.Builder()
             .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
             .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
             .followRedirects(followRedirects)
+            .followSslRedirects(false)
+            .addInterceptor { chain ->
+                if (!chain.request().url.isHttps) throw java.io.IOException("HTTPS required")
+                chain.proceed(chain.request())
+            }
             .applyProxy()
 
+        if (protectImages || privateMedia) {
+            com.darkwisp.app.images.ImageTraffic.protect(builder, privateMedia)
+        }
         if (writeTimeoutSeconds > 0) {
             builder.writeTimeout(writeTimeoutSeconds, TimeUnit.SECONDS)
         }

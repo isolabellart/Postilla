@@ -114,7 +114,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -127,7 +127,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import com.darkwisp.app.ui.component.WithdrawOnchainSheet
@@ -184,6 +184,7 @@ import com.darkwisp.app.BuildConfig
 import com.darkwisp.app.R
 import com.darkwisp.app.nostr.NipA3
 import com.darkwisp.app.repo.BalanceUnit
+import com.darkwisp.app.repo.BreezLightningAddress
 import com.darkwisp.app.repo.WalletBalanceDisplayMode
 import com.darkwisp.app.repo.FiatPreferences
 import com.darkwisp.app.repo.WalletMode
@@ -232,6 +233,7 @@ fun WalletScreen(
 ) {
     val walletState by viewModel.walletState.collectAsState()
     val currentPage by viewModel.currentPage.collectAsState()
+    if (currentPage is WalletPage.SparkRestoreSeed) SecretWindow { viewModel.updateRestoreMnemonic("") }
     var showWithdrawOnchain by remember { mutableStateOf(false) }
 
     if (showWithdrawOnchain) {
@@ -245,6 +247,40 @@ fun WalletScreen(
                 result
             },
             onDismiss = { showWithdrawOnchain = false }
+        )
+    }
+
+    val profilePrompt by viewModel.profileAddressPrompt.collectAsState()
+    val profileBusy by viewModel.profileAddressBusy.collectAsState()
+    val profileFailed by viewModel.profileAddressFailed.collectAsState()
+    profilePrompt?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = { if (!profileBusy) viewModel.dismissProfileAddressPrompt() },
+            title = { Text(stringResource(R.string.postilla_wallet_update_profile_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.postilla_wallet_update_profile_message))
+                    prompt.previous?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(prompt.address, fontWeight = FontWeight.SemiBold)
+                    if (profileFailed) Text(
+                        stringResource(R.string.wallet_profile_update_unconfirmed),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    if (profileBusy) CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmProfileAddressPrompt, enabled = !profileBusy) {
+                    Text(stringResource(R.string.postilla_wallet_yes))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissProfileAddressPrompt, enabled = !profileBusy) {
+                    Text(stringResource(R.string.postilla_wallet_no))
+                }
+            }
         )
     }
 
@@ -615,6 +651,8 @@ fun WalletScreen(
                         onBalanceUnitChange = { viewModel.setBalanceUnit(it) },
                         lightningAddress = viewModel.lightningAddress.collectAsState().value,
                         lightningAddressLoading = viewModel.lightningAddressLoading.collectAsState().value,
+                        sparkAddressPending = viewModel.sparkAddressPending.collectAsState().value,
+                        onRetrySparkAddress = viewModel::fetchLightningAddress,
                         onSetupAddress = {
                             viewModel.resetAddressSetupState()
                             viewModel.navigateTo(WalletPage.LightningAddressSetup)
@@ -653,17 +691,22 @@ fun WalletScreen(
                         addressCheckLoading = viewModel.addressCheckLoading.collectAsState().value,
                         isLoading = viewModel.lightningAddressLoading.collectAsState().value,
                         error = viewModel.lightningAddressError.collectAsState().value,
-                        showBioPrompt = viewModel.showBioPrompt.collectAsState().value,
+                        sparkAddressPending = viewModel.sparkAddressPending.collectAsState().value,
+                        onRetrySparkAddress = viewModel::fetchLightningAddress,
                         onCheckAvailability = { viewModel.checkAddressAvailable(it) },
                         onRegister = { viewModel.registerLightningAddress(it) },
-                        onAddToBio = { viewModel.addAddressToNostrBio() },
-                        onDismissBioPrompt = { viewModel.dismissBioPrompt() },
                         modifier = Modifier.padding(padding)
                     )
-                    is WalletPage.LightningAddressQR -> LightningAddressQRContent(
-                        address = viewModel.lightningAddress.value ?: "",
-                        modifier = Modifier.padding(padding)
-                    )
+                    is WalletPage.LightningAddressQR -> {
+                        val address by viewModel.lightningAddress.collectAsState()
+                        if (BreezLightningAddress.isCurrent(address)) {
+                            LightningAddressQRContent(address = address.orEmpty(), modifier = Modifier.padding(padding))
+                        } else {
+                            Column(modifier = Modifier.padding(padding).padding(16.dp)) {
+                                SparkAddressPendingContent(viewModel::fetchLightningAddress)
+                            }
+                        }
+                    }
                     is WalletPage.DeleteWalletConfirm -> {
                         val context = LocalContext.current
                         val walletMode = viewModel.walletMode.collectAsState().value
@@ -1760,7 +1803,7 @@ private fun WalletHomeContent(
                             BalanceUnit.LIGHTNING -> {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        painter = painterResource(R.drawable.ic_bolt),
+                                        painter = painterResource(R.drawable.studio01_i078),
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.height(40.dp)
@@ -1802,7 +1845,7 @@ private fun WalletHomeContent(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_bolt),
+                        painter = painterResource(R.drawable.studio01_i078),
                         contentDescription = null,
                         tint = accent,
                         modifier = Modifier.size(14.dp)
@@ -1832,7 +1875,7 @@ private fun WalletHomeContent(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_bolt),
+                        painter = painterResource(R.drawable.studio01_i078),
                         contentDescription = null,
                         tint = accent,
                         modifier = Modifier.size(14.dp)
@@ -1852,7 +1895,7 @@ private fun WalletHomeContent(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(com.darkwisp.app.ui.component.walletScrollState())
                 .padding(top = 18.dp)
         ) {
             if (recentTransactions.isNotEmpty()) {
@@ -1896,7 +1939,7 @@ private fun WalletHomeContent(
                             )
                             Spacer(Modifier.width(4.dp))
                             Icon(
-                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                painterResource(R.drawable.studio01_i081),
                                 contentDescription = null,
                                 tint = accent,
                                 modifier = Modifier.size(18.dp)
@@ -1930,7 +1973,7 @@ private fun WalletHomeContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             WalletActionButton(
-                icon = Icons.Default.ArrowUpward,
+                icon = R.drawable.studio01_i079,
                 label = stringResource(R.string.wallet_send),
                 tint = PostillaPalette.OrangeDark,
                 highlighted = true,
@@ -1956,7 +1999,7 @@ private fun WalletHomeContent(
                 }
             }
             WalletActionButton(
-                icon = Icons.Default.ArrowDownward,
+                icon = R.drawable.studio01_i080,
                 label = stringResource(R.string.wallet_receive),
                 tint = actionAccent,
                 highlighted = false,
@@ -1970,7 +2013,7 @@ private fun WalletHomeContent(
 
 @Composable
 private fun WalletActionButton(
-    icon: ImageVector,
+    icon: Int,
     label: String,
     tint: Color,
     highlighted: Boolean,
@@ -1993,9 +2036,9 @@ private fun WalletActionButton(
             horizontalArrangement = Arrangement.Center
         ) {
             Icon(
-                icon,
+                painterResource(icon),
                 contentDescription = null,
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(24.dp),
                 tint = if (highlighted) Color.White else tint
             )
             Spacer(Modifier.width(9.dp))
@@ -2447,7 +2490,7 @@ private fun SendConfirmContent(
             modifier = Modifier.fillMaxWidth(),
             enabled = feeState !is FeeState.Loading
         ) {
-            Icon(painter = painterResource(R.drawable.ic_bolt), contentDescription = null, modifier = Modifier.size(15.dp))
+            Icon(painter = painterResource(R.drawable.studio01_i078), contentDescription = null, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.wallet_pay))
         }
@@ -2528,7 +2571,7 @@ private fun SendingContent(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.Center
     ) {
         Icon(
-            painter = painterResource(R.drawable.ic_bolt),
+            painter = painterResource(R.drawable.studio01_i078),
             contentDescription = null,
             modifier = Modifier
                 .size(64.dp)
@@ -3326,7 +3369,7 @@ private fun TransactionHistoryContent(
                 }
             }
             else -> {
-                LazyColumn {
+                LazyColumn(state = com.darkwisp.app.ui.component.sectionListState(com.darkwisp.app.ui.component.BottomTab.WALLET)) {
                     // Key by paymentHash + direction so a self-send's two legs
                     // (same hash, opposite type) keep distinct identities and
                     // both render. The list is deduped by (paymentHash, type)
@@ -3432,7 +3475,7 @@ private fun TransactionRow(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    if (isIncoming) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
+                    painterResource(if (isIncoming) R.drawable.studio01_i080 else R.drawable.studio01_i079),
                     contentDescription = if (isIncoming) stringResource(R.string.wallet_received) else stringResource(R.string.wallet_sent),
                     tint = if (isIncoming) WispThemeColors.zapColor else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
@@ -3645,11 +3688,11 @@ private fun TransactionDetailPanel(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         TxDetailRow(
-            "Status",
+            stringResource(R.string.tab_status),
             when (tx.status) {
-                TransactionStatus.PENDING -> "Pending"
-                TransactionStatus.COMPLETED -> "Completed"
-                TransactionStatus.FAILED -> "Failed — not sent"
+                TransactionStatus.PENDING -> stringResource(R.string.wallet_tx_pending)
+                TransactionStatus.COMPLETED -> stringResource(R.string.secure_completed)
+                TransactionStatus.FAILED -> stringResource(R.string.wallet_tx_failed)
             }
         )
         val conversionType = tx.conversionFromAsset?.let { from ->
@@ -4291,20 +4334,23 @@ private fun SparkBackupContent(
     onConfirm: () -> Unit
 ) {
     val words = mnemonic.split(" ")
-    val clipboardManager = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-    var revealed by remember { mutableStateOf(false) }
+    var revealed by remember(mnemonic) { mutableStateOf(false) }
+    SecretWindow { revealed = false }
+    val unlock = rememberCredentialCheck(
+        stringResource(R.string.postilla_wallet_reveal_phrase),
+        stringResource(R.string.postilla_wallet_backup_warning)
+    ) { revealed = true }
 
     Spacer(Modifier.height(16.dp))
 
     Text(
-        "Recovery Phrase",
+        stringResource(R.string.postilla_wallet_recovery_phrase),
         style = MaterialTheme.typography.headlineSmall,
         color = MaterialTheme.colorScheme.onSurface
     )
     Spacer(Modifier.height(8.dp))
     Text(
-        "Write down these words in order and store them safely. This is the only way to recover your wallet.",
+        stringResource(R.string.secure_phrase_paper),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.error
     )
@@ -4350,7 +4396,7 @@ private fun SparkBackupContent(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { revealed = true },
+                .clickable { unlock() },
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceVariant
             )
@@ -4369,30 +4415,12 @@ private fun SparkBackupContent(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Tap to reveal",
+                    stringResource(R.string.wallet_tap_to_reveal),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
-    }
-
-    Spacer(Modifier.height(12.dp))
-
-    OutlinedButton(
-        onClick = {
-            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(mnemonic))
-            copied = true
-        },
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Icon(
-            if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(if (copied) "Copied!" else "Copy to Clipboard")
     }
 
     Spacer(Modifier.height(12.dp))
@@ -4406,10 +4434,11 @@ private fun SparkBackupContent(
     Spacer(Modifier.height(24.dp))
 
     Button(
+        enabled = revealed,
         onClick = onConfirm,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Text("I've Backed This Up")
+        Text(stringResource(R.string.secure_backed_up))
     }
 
     Spacer(Modifier.height(32.dp))
@@ -4424,6 +4453,8 @@ private fun WalletSettingsContent(
     onBalanceUnitChange: (BalanceUnit) -> Unit = {},
     lightningAddress: String?,
     lightningAddressLoading: Boolean = false,
+    sparkAddressPending: Boolean = false,
+    onRetrySparkAddress: () -> Unit = {},
     onSetupAddress: () -> Unit,
     onShowAddressQR: () -> Unit,
     onDeleteAddress: () -> Unit = {},
@@ -4484,6 +4515,8 @@ private fun WalletSettingsContent(
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp))
                 }
+            } else if (sparkAddressPending) {
+                SparkAddressPendingContent(onRetrySparkAddress)
             } else if (lightningAddress != null) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -4550,7 +4583,7 @@ private fun WalletSettingsContent(
                     onClick = onSetupAddress,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(painter = painterResource(R.drawable.ic_bolt), contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(painter = painterResource(R.drawable.studio01_i078), contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.wallet_setup_lightning_address))
                 }
@@ -4559,11 +4592,17 @@ private fun WalletSettingsContent(
 
         // ── Wallet Info expandable (Spark + NWC) ─────────────────
         Spacer(Modifier.height(24.dp))
-        Text(
-            if (walletMode == WalletMode.NWC) stringResource(R.string.wallet_connection) else stringResource(R.string.wallet_info),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (walletMode == WalletMode.NWC) {
+                Icon(painterResource(R.drawable.studio01_i082), contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                if (walletMode == WalletMode.NWC) stringResource(R.string.wallet_connection) else stringResource(R.string.wallet_info),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
         Spacer(Modifier.height(12.dp))
         WalletInfoCard(
             walletMode = walletMode,
@@ -4630,7 +4669,7 @@ private fun WalletSettingsContent(
                         )
                         BalanceUnit.LIGHTNING -> {
                             Icon(
-                                painter = painterResource(R.drawable.ic_bolt),
+                                painter = painterResource(R.drawable.studio01_i078),
                                 contentDescription = null,
                                 tint = tint,
                                 modifier = Modifier.height(14.dp)
@@ -4948,14 +4987,21 @@ private fun LightningAddressSetupContent(
     addressCheckLoading: Boolean,
     isLoading: Boolean,
     error: String?,
-    showBioPrompt: Boolean,
+    sparkAddressPending: Boolean,
+    onRetrySparkAddress: () -> Unit,
     onCheckAvailability: (String) -> Unit,
     onRegister: (String) -> Unit,
-    onAddToBio: () -> Unit,
-    onDismissBioPrompt: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var username by remember { mutableStateOf("") }
+
+    if (sparkAddressPending) {
+        Column(modifier = modifier.fillMaxWidth().padding(16.dp)) {
+            if (isLoading) CircularProgressIndicator(modifier = Modifier.size(24.dp))
+            else SparkAddressPendingContent(onRetrySparkAddress)
+        }
+        return
+    }
 
     Column(
         modifier = modifier
@@ -4997,7 +5043,7 @@ private fun LightningAddressSetupContent(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                "@breez.tips",
+                BreezLightningAddress.SUFFIX,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -5072,24 +5118,16 @@ private fun LightningAddressSetupContent(
         }
     }
 
-    // Bio update prompt dialog
-    if (showBioPrompt) {
-        AlertDialog(
-            onDismissRequest = onDismissBioPrompt,
-            title = { Text(stringResource(R.string.postilla_wallet_update_profile_title)) },
-            text = { Text(stringResource(R.string.postilla_wallet_update_profile_message)) },
-            confirmButton = {
-                TextButton(onClick = onAddToBio) {
-                    Text(stringResource(R.string.postilla_wallet_yes))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissBioPrompt) {
-                    Text(stringResource(R.string.postilla_wallet_no))
-                }
-            }
-        )
-    }
+}
+
+@Composable
+private fun SparkAddressPendingContent(onRetry: () -> Unit) {
+    Text(
+        stringResource(R.string.wallet_spark_address_pending),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium
+    )
+    TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
 }
 
 // --- Lightning Address QR ---

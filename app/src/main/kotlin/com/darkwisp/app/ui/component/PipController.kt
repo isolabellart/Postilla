@@ -61,22 +61,45 @@ object PipController {
     val globalMuted = MutableStateFlow(true)
     val activeVideoUrl = MutableStateFlow<String?>(null)
     val pipState = MutableStateFlow<PipState?>(null)
+    internal val previewLease = com.darkwisp.app.performance.PreviewLease()
+    private var activePlayer: ExoPlayer? = null
+    private var dismissedUrl: String? = null
+
+    internal fun canAutoPlay(url: String, player: ExoPlayer?): Boolean = dismissedUrl != url &&
+        (activePlayer == null || activePlayer === player) && pipState.value == null
+
+    internal fun claimPlayback(url: String, player: ExoPlayer, explicit: Boolean = true) {
+        if (activePlayer !== player) activePlayer?.pause()
+        activePlayer = player
+        activeVideoUrl.value = url
+        if (explicit && dismissedUrl == url) dismissedUrl = null
+    }
+
+    internal fun relinquishPlayback(player: ExoPlayer) {
+        if (activePlayer === player && pipState.value?.player !== player) {
+            activePlayer = null
+            activeVideoUrl.value = null
+        }
+    }
 
     fun enterPip(url: String, player: ExoPlayer, aspectRatio: Float) {
         val old = pipState.value
-        if (old != null && old.url != url) {
-            old.player.release()
+        if (old != null && old.player !== player) {
+            exitPip()
         }
+        claimPlayback(url, player)
         pipState.value = PipState(url, player, aspectRatio)
-        activeVideoUrl.value = url
     }
 
     fun exitPip() {
         val state = pipState.value ?: return
+        dismissedUrl = state.url
+        state.player.pause()
         VideoMediaSession.release()
-        state.player.release()
         pipState.value = null
-        activeVideoUrl.compareAndSet(state.url, null)
+        relinquishPlayback(state.player)
+        state.player.clearVideoSurface()
+        state.player.release()
     }
 
     fun reclaimPlayer(url: String): ExoPlayer? {
@@ -115,10 +138,10 @@ fun FloatingVideoPlayer(
             pipState.player.volume = if (isMuted) 0f else 1f
         }
 
-        DisposableEffect(pipState.url) {
+        DisposableEffect(pipState.player) {
             onDispose {
                 val current = PipController.pipState.value
-                if (current?.url == pipState.url) {
+                if (current?.player === pipState.player) {
                     PipController.exitPip()
                 }
             }
@@ -239,6 +262,7 @@ fun FloatingVideoPlayer(
                             if (pipState.player.isPlaying) {
                                 pipState.player.pause()
                             } else {
+                                PipController.claimPlayback(pipState.url, pipState.player)
                                 pipState.player.play()
                             }
                             controlsTrigger++

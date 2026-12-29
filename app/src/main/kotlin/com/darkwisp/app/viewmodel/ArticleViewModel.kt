@@ -67,6 +67,7 @@ class ArticleViewModel : ViewModel() {
     private var topRelayUrls: List<String> = emptyList()
     private var relayListRepoRef: RelayListRepository? = null
     private var relayHintStoreRef: RelayHintStore? = null
+    private val subscriptionKey = java.util.UUID.randomUUID().toString().take(12)
     private val activeSubIds = mutableListOf<String>()
 
     // Incremental metadata tracking
@@ -74,28 +75,22 @@ class ArticleViewModel : ViewModel() {
     private val pendingMetadataIds = mutableSetOf<String>()
     private var metadataBatchIndex = 0
 
-    fun loadArticle(kind: Int, author: String, dTag: String, eventRepo: EventRepository) {
-        viewModelScope.launch {
-            val cached = eventRepo.findAddressableEvent(kind, author, dTag)
-            if (cached != null) {
-                parseAndEmit(cached)
-                return@launch
+    private var articleObserver: Job? = null
+
+    fun loadArticle(kind: Int, author: String, dTag: String, eventRepo: EventRepository, hints: List<String> = emptyList()) {
+        articleObserver?.cancel()
+        articleObserver = viewModelScope.launch {
+            val timeout = launch {
+                delay(8000)
+                _isLoading.value = false
             }
-
-            eventRepo.requestAddressableEvent(kind, author, dTag)
-
-            // Poll for arrival with timeout
-            var elapsed = 0L
-            while (elapsed < 8000) {
-                delay(200)
-                elapsed += 200
-                val event = eventRepo.findAddressableEvent(kind, author, dTag)
-                if (event != null) {
+            launch { eventRepo.metadataFetcher?.resolveAddress(kind, author, dTag, hints) }
+            eventRepo.observeAddressableEvent(kind, author, dTag).collect { event ->
+                if (event != null && event.id != _article.value?.id) {
+                    timeout.cancel()
                     parseAndEmit(event)
-                    return@launch
                 }
             }
-            _isLoading.value = false
         }
     }
 
@@ -128,9 +123,9 @@ class ArticleViewModel : ViewModel() {
         val commentFilters = Nip22.addressableRootCommentFilters(coordinate, articleEventId)
         val commentSubIds = commentFilters.mapIndexed { index, _ ->
             when (index) {
-                0 -> "article-comments-A"
-                1 -> "article-comments-a"
-                else -> "article-comments-e-$index"
+                0 -> "article-comments-$subscriptionKey-A"
+                1 -> "article-comments-$subscriptionKey-a"
+                else -> "article-comments-$subscriptionKey-e-$index"
             }
         }
         activeSubIds.addAll(commentSubIds)
@@ -170,6 +165,7 @@ class ArticleViewModel : ViewModel() {
                     val isNew = event.id !in commentEvents
                     if (isNew) {
                         commentEvents[event.id] = event
+                        if (articleEventId != null) eventRepo.addReplyCount(articleEventId, event.id)
                         eventRepo.addEvent(event)
                         eventRepo.addEventRelay(event.id, relayUrl)
                         if (eventRepo.getProfileData(event.pubkey) == null) {
@@ -188,16 +184,10 @@ class ArticleViewModel : ViewModel() {
         engagementCollectorJob?.cancel()
         engagementCollectorJob = viewModelScope.launch {
             relayPool.relayEvents.collect { (event, _, subId) ->
-                if (!subId.startsWith("article-engage")) return@collect
+                if (!subId.startsWith("article-engage-$subscriptionKey")) return@collect
                 when (event.kind) {
                     7, 6 -> eventRepo.addEvent(event)
-                    9735 -> {
-                        eventRepo.addEvent(event)
-                        val zapperPubkey = eventRepo.resolveZapSender(event).first
-                        if (zapperPubkey != null && eventRepo.getProfileData(zapperPubkey) == null) {
-                            metadataFetcher.addToPendingProfiles(zapperPubkey)
-                        }
-                    }
+                    // EventRouter admits kind 9735 only after provider and invoice checks.
                 }
             }
         }
@@ -243,6 +233,7 @@ class ArticleViewModel : ViewModel() {
     ) {
         // Seed reply counts from already-loaded comments (before engagement subscriptions)
         for (event in commentEvents.values) {
+            if (articleEventId != null) eventRepo.addReplyCount(articleEventId, event.id)
             val parentId = Nip10.getReplyTarget(event) ?: articleEventId ?: continue
             eventRepo.addReplyCount(parentId, event.id)
         }
@@ -258,7 +249,7 @@ class ArticleViewModel : ViewModel() {
 
         // Phase 1a: Article engagement via e-tag (high priority) — await EOSE
         if (articleEventId != null) {
-            val eTagSubId = "article-engage"
+            val eTagSubId = "article-engage-$subscriptionKey"
             activeSubIds.add(eTagSubId)
             val eTagFilter = Filter(kinds = listOf(7, 6, 9735), eTags = listOf(articleEventId))
             sendToEngagementRelays(relayPool, eTagSubId, eTagFilter, authorPubkey)
@@ -267,7 +258,7 @@ class ArticleViewModel : ViewModel() {
 
         // Phase 1b: Article engagement via a-tag coordinate — many clients reference
         // addressable events by coordinate ("30023:<pubkey>:<dtag>") instead of event ID
-        val aTagSubId = "article-engage-a"
+        val aTagSubId = "article-engage-$subscriptionKey-a"
         activeSubIds.add(aTagSubId)
         val aTagFilter = Filter(kinds = listOf(7, 6, 9735), aTags = listOf(coordinate))
         sendToEngagementRelays(relayPool, aTagSubId, aTagFilter, authorPubkey)
@@ -277,7 +268,7 @@ class ArticleViewModel : ViewModel() {
         val commentIds = commentEvents.keys.toList()
         if (commentIds.isNotEmpty()) {
             commentIds.chunked(50).forEachIndexed { index, batch ->
-                val subId = "article-engage-${index + 1}"
+                val subId = "article-engage-$subscriptionKey-${index + 1}"
                 activeSubIds.add(subId)
                 val filter = Filter(kinds = listOf(7, 6, 9735), eTags = batch)
                 sendToEngagementRelays(relayPool, subId, filter, authorPubkey)
@@ -303,7 +294,7 @@ class ArticleViewModel : ViewModel() {
                     }
                 } ?: continue
                 metadataBatchIndex++
-                val subId = "article-engage-b$metadataBatchIndex"
+                val subId = "article-engage-$subscriptionKey-b$metadataBatchIndex"
                 activeSubIds.add(subId)
                 val filter = Filter(kinds = listOf(7, 6, 9735), eTags = batch)
                 sendToEngagementRelays(relayPool, subId, filter, authorPubkey)

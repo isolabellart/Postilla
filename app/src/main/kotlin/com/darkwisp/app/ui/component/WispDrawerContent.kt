@@ -41,8 +41,6 @@ import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Storefront
@@ -66,7 +64,7 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.clickable
@@ -105,7 +103,6 @@ import com.darkwisp.app.ui.theme.WispThemeColors
 private val TorPurple = Color(0xFFF08A32)
 private val TorAmber = Color(0xFFF08A32)
 private val TorGreen = Color(0xFFB8AEA1)
-private val AnonGreen = Color(0xFFF08A32)
 
 /** Shared optical size for Postilla's restrained outline navigation icons. */
 @Composable
@@ -113,7 +110,7 @@ private fun PostillaDrawerIcon(imageVector: ImageVector) {
     Icon(
         imageVector = imageVector,
         contentDescription = null,
-        modifier = Modifier.size(22.dp)
+        modifier = Modifier.size(24.dp)
     )
 }
 
@@ -122,23 +119,18 @@ private fun PostillaDrawerIcon(imageVector: ImageVector) {
 fun WispDrawerContent(
     profile: ProfileData?,
     pubkey: String?,
-    isDarkTheme: Boolean = true,
+    appearance: com.darkwisp.app.ui.theme.FormaAppearance = com.darkwisp.app.ui.theme.FormaAppearance.DARK,
     onToggleTheme: () -> Unit = {},
     accounts: List<AccountInfo> = emptyList(),
     onSwitchAccount: (String) -> Unit = {},
     onAddAccount: () -> Unit = {},
     onMoveAccount: (pubkeyHex: String, offset: Int) -> Unit = { _, _ -> },
-    anonModeActive: Boolean = false,
-    anonName: String? = null,
-    onEnterAnonMode: () -> Unit = {},
-    onExitAnonMode: () -> Unit = {},
     onProfile: () -> Unit,
     onMyStorefront: () -> Unit = {},
     onFeed: () -> Unit,
     onSearch: () -> Unit,
     onMessages: () -> Unit,
     onMarketplaceWatchlist: () -> Unit = {},
-    onCommunities: () -> Unit = {},
     marketplaceWatchlistExists: Boolean = false,
     marketplaceWatchlistCount: Int = 0,
     marketplaceWatchlistAlertCount: Int = 0,
@@ -177,17 +169,21 @@ fun WispDrawerContent(
     isWatchOnly: Boolean = false,
     settingsExpanded: Boolean = false,
     onSettingsExpandedChange: (Boolean) -> Unit = {},
+    onMediaCenter: () -> Unit = {},
+    onLivingMark: () -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     val uriHandler = LocalUriHandler.current
-    ModalDrawerSheet(
-        drawerContainerColor = MaterialTheme.colorScheme.surface,
-        windowInsets = androidx.compose.foundation.layout.WindowInsets(0)
+    Surface(
+        modifier = modifier,
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(24.dp),
+        shadowElevation = 10.dp
     ) {
         val scrollState = rememberScrollState()
         val scope = rememberCoroutineScope()
         Column(modifier = Modifier
             .fillMaxHeight()
-            .statusBarsPadding()
             .verticalScroll(scrollState)
         ) {
         var showProfileQr by remember { mutableStateOf(false) }
@@ -208,12 +204,12 @@ fun WispDrawerContent(
                 }
                 Box(modifier = Modifier.clickable {
                     crashTapCount++
-                    if (crashTapCount >= 7) {
+                    if (com.darkwisp.app.BuildConfig.BUILD_TYPE == "staging" && crashTapCount >= 7) {
                         throw RuntimeException("Test crash")
                     }
                     onProfile()
                 }) {
-                    ProfilePicture(url = profile?.picture, size = 64)
+                    ProfilePicture(url = profile?.picture, size = 52)
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 // Icon-only affordance that opens the account switcher modal.
@@ -230,7 +226,7 @@ fun WispDrawerContent(
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Icon(
-                        Icons.Outlined.People,
+                        painterResource(R.drawable.studio01_i010),
                         contentDescription = stringResource(R.string.cd_switch_account),
                         modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -245,64 +241,14 @@ fun WispDrawerContent(
                         )
                     }
                 }
-                if (onlineCount > 0) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                    onClick = onOnlineClick,
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Outlined.Person,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = WispThemeColors.repostColor
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            onlineCount.toString(),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                }
-                Box {
-                    Surface(
-                        onClick = onConnectedRelaysClick,
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Outlined.Hub,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = if (connectedRelayCount > 0) WispThemeColors.repostColor
-                                    else Color(0xFFF08A32)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                connectedRelayCount.toString(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    connectedRelayMenu()
-                }
                 Spacer(modifier = Modifier.weight(1f))
                 IconButton(onClick = onToggleTheme) {
                     Icon(
-                        if (isDarkTheme) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
+                        painter = painterResource(when (appearance) {
+                            com.darkwisp.app.ui.theme.FormaAppearance.LIGHT -> R.drawable.studio01_i095
+                            com.darkwisp.app.ui.theme.FormaAppearance.SEMI_DARK -> R.drawable.studio01_i101
+                            com.darkwisp.app.ui.theme.FormaAppearance.DARK -> R.drawable.studio01_i096
+                        }),
                         contentDescription = stringResource(R.string.cd_toggle_theme),
                         modifier = Modifier.size(24.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -420,72 +366,6 @@ fun WispDrawerContent(
                 }
             }
 
-            // Anon mode row — always visible (not tied to the account switcher sheet)
-            HorizontalDivider(modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
-            if (anonModeActive) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier.size(36.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        androidx.compose.material3.Text("🕶️", fontSize = MaterialTheme.typography.titleMedium.fontSize)
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Anon Mode",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = AnonGreen
-                        )
-                        if (anonName != null) {
-                            Text(
-                                text = anonName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Icon(
-                        Icons.Filled.Check,
-                        contentDescription = stringResource(R.string.cd_active),
-                        modifier = Modifier.size(18.dp),
-                        tint = AnonGreen
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onEnterAnonMode() }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier.size(36.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        androidx.compose.material3.Text("🕶️", fontSize = MaterialTheme.typography.titleMedium.fontSize)
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "Anon Mode",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
-                    Icon(
-                        Icons.Outlined.KeyboardArrowRight,
-                        contentDescription = stringResource(R.string.cd_switch_account),
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
         }
 
         if (showAccountSwitcher) {
@@ -498,42 +378,6 @@ fun WispDrawerContent(
                 onMoveAccount = onMoveAccount,
                 onDismiss = { showAccountSwitcher = false }
             )
-        }
-
-        // Anon mode persistent banner
-        if (anonModeActive) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(AnonGreen.copy(alpha = 0.15f))
-                    .clickable { onExitAnonMode() }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                androidx.compose.material3.Text("🕶️", fontSize = MaterialTheme.typography.bodyLarge.fontSize)
-                Spacer(modifier = Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Anon Mode",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = AnonGreen
-                    )
-                    if (anonName != null) {
-                        Text(
-                            text = "Posting as $anonName — tap to exit",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Icon(
-                    Icons.AutoMirrored.Filled.ExitToApp,
-                    contentDescription = "Exit anon mode",
-                    modifier = Modifier.size(16.dp),
-                    tint = AnonGreen
-                )
-            }
-            HorizontalDivider()
         }
 
         if (showProfileQr && pubkey != null) {
@@ -565,16 +409,16 @@ fun WispDrawerContent(
         }
 
         NavigationDrawerItem(
-            icon = { PostillaDrawerIcon(Icons.Outlined.Person) },
+            icon = { Icon(painterResource(R.drawable.studio01_i005), contentDescription = null, modifier = Modifier.size(24.dp)) },
             label = { Text(stringResource(R.string.drawer_my_profile)) },
             selected = false,
             onClick = onProfile,
             modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)
         )
-        if (pubkey != null && !anonModeActive) {
+        if (pubkey != null) {
             NavigationDrawerItem(
-                icon = { PostillaDrawerIcon(Icons.Outlined.Storefront) },
-                label = { Text(stringResource(R.string.drawer_my_storefront)) },
+                icon = { Icon(painterResource(R.drawable.studio01_i035), contentDescription = null, modifier = Modifier.size(24.dp)) },
+                label = { Text(if (profile?.takeIf { it.pubkey == pubkey }?.bancarella != null) "Bancarella" else stringResource(R.string.marketplace_storefront)) },
                 selected = false,
                 onClick = onMyStorefront,
                 modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)
@@ -584,11 +428,11 @@ fun WispDrawerContent(
         // drawer now.
         if (marketplaceWatchlistExists) {
             NavigationDrawerItem(
-                icon = { PostillaDrawerIcon(Icons.Outlined.BookmarkBorder) },
+                icon = { Icon(painterResource(R.drawable.studio01_i070), contentDescription = null, modifier = Modifier.size(24.dp)) },
                 label = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            stringResource(R.string.marketplace_watchlist_title),
+                            stringResource(R.string.drawer_wishlist_short),
                             modifier = Modifier.weight(1f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -615,13 +459,6 @@ fun WispDrawerContent(
             )
         }
         NavigationDrawerItem(
-            icon = { PostillaDrawerIcon(Icons.Outlined.People) },
-            label = { Text("Communities") },
-            selected = false,
-            onClick = onCommunities,
-            modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)
-        )
-        NavigationDrawerItem(
             icon = { PostillaDrawerIcon(Icons.Outlined.FormatListBulleted) },
             label = { Text(stringResource(R.string.drawer_lists)) },
             selected = false,
@@ -629,10 +466,24 @@ fun WispDrawerContent(
             modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)
         )
         NavigationDrawerItem(
-            icon = { PostillaDrawerIcon(Icons.Outlined.Edit) },
+            icon = { Icon(painterResource(R.drawable.studio01_i032), contentDescription = null, modifier = Modifier.size(24.dp)) },
             label = { Text(stringResource(R.string.drawer_drafts)) },
             selected = false,
             onClick = onDrafts,
+            modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)
+        )
+        NavigationDrawerItem(
+            icon = { Icon(painterResource(R.drawable.studio01_i028), contentDescription = null, modifier = Modifier.size(24.dp)) },
+            label = { Text(stringResource(R.string.blossom_media_center_title)) },
+            selected = false,
+            onClick = onMediaCenter,
+            modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)
+        )
+        NavigationDrawerItem(
+            icon = { Icon(painterResource(R.drawable.studio01_i034), contentDescription = null, modifier = Modifier.size(24.dp)) },
+            label = { Text(stringResource(R.string.living_mark_title)) },
+            selected = false,
+            onClick = onLivingMark,
             modifier = Modifier.height(48.dp).padding(horizontal = 12.dp)
         )
         NavigationDrawerItem(
@@ -640,7 +491,7 @@ fun WispDrawerContent(
                 Icon(
                     painter = painterResource(R.drawable.ic_onion),
                     contentDescription = stringResource(R.string.cd_tor_toggle),
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(24.dp),
                     tint = when (torState) {
                         is TorManager.State.On -> TorPurple
                         is TorManager.State.Starting, TorManager.State.Stopping -> TorAmber
@@ -725,7 +576,7 @@ fun WispDrawerContent(
                     modifier = Modifier.height(48.dp).padding(start = 36.dp, end = 12.dp)
                 )
                 NavigationDrawerItem(
-                    icon = { PostillaDrawerIcon(Icons.Outlined.Shield) },
+                    icon = { Icon(painterResource(R.drawable.studio01_i068), contentDescription = null) },
                     label = { Text(stringResource(R.string.drawer_proof_of_work)) },
                     selected = false,
                     onClick = onPowSettings,
@@ -771,7 +622,7 @@ fun WispDrawerContent(
                     label = { Text(stringResource(R.string.drawer_privacy_security)) },
                     selected = false,
                     onClick = {
-                        uriHandler.openUri("https://github.com/isolabellart/postilla-android/blob/staging/postilla-indexer-migration-20261121/docs/PRIVACY.md")
+                        uriHandler.openUri("https://github.com/isolabellart/Postilla/blob/staging/postilla-v2.0.29-security-20261212/docs/PRIVACY.md")
                     },
                     modifier = Modifier.height(48.dp).padding(start = 36.dp, end = 12.dp)
                 )
@@ -822,7 +673,7 @@ fun WispDrawerContent(
                             Spacer(Modifier.height(14.dp))
                             Row(verticalAlignment = Alignment.Top) {
                                 Icon(
-                                    painter = painterResource(R.drawable.ic_wallet_outlined),
+                                    painter = painterResource(R.drawable.studio01_i029),
                                     contentDescription = null,
                                     modifier = Modifier.size(20.dp),
                                     tint = MaterialTheme.colorScheme.error
@@ -973,7 +824,7 @@ private fun DrawerMiniWalletRow(
             .padding(start = 28.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
     ) {
         Icon(
-            painter = painterResource(R.drawable.ic_wallet_outlined),
+            painter = painterResource(R.drawable.studio01_i029),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(24.dp)

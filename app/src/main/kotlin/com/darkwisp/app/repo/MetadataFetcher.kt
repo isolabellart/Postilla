@@ -1,21 +1,22 @@
 package com.darkwisp.app.repo
 
 import com.darkwisp.app.nostr.ClientMessage
+import com.darkwisp.app.nostr.SearchTarget
+import com.darkwisp.app.relay.DiscoveryPolicy
 import com.darkwisp.app.nostr.Filter
 import com.darkwisp.app.nostr.Nip19
 import com.darkwisp.app.nostr.MarketplaceRelays
 import com.darkwisp.app.nostr.Nip22
 import com.darkwisp.app.nostr.Nip99
 import com.darkwisp.app.nostr.NostrEvent
-import com.darkwisp.app.relay.RelayConfig
 import com.darkwisp.app.nostr.NostrUriData
 import com.darkwisp.app.relay.OutboxRouter
 import com.darkwisp.app.relay.RelayPool
 import com.darkwisp.app.relay.SubscriptionManager
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -73,8 +74,6 @@ class MetadataFetcher(
     companion object {
         private const val MAX_PROFILE_ATTEMPTS = 2
         private const val QUOTE_RETRY_MS = 30_000L // retry failed quotes after 30s
-        private const val ADDRESSABLE_EOSE_TIMEOUT_MS = 15_000L
-        private const val ADDRESSABLE_EOSE_DRAIN_GRACE_MS = 3_000L
         private const val ADDRESSABLE_HISTORY_PAGE_EOSE_TIMEOUT_MS = 5_000L
         private const val ADDRESSABLE_HISTORY_TOTAL_TIMEOUT_MS = 25_000L
     }
@@ -88,7 +87,6 @@ class MetadataFetcher(
 
     // Addressable event fetching
     private val inFlightAddressables = mutableSetOf<String>()
-    private val addressableBatchCounter = AtomicLong()
 
     // Poll vote fetching for quoted polls
     private val fetchedPollVotes = mutableSetOf<String>()
@@ -209,7 +207,7 @@ class MetadataFetcher(
             if (eventRepo.getEvent(eventId) != null) return
             if (eventId in inFlightQuotes) return
             val failedAt = failedQuoteFetches[eventId]
-            if (failedAt != null && System.currentTimeMillis() - failedAt < QUOTE_RETRY_MS) return
+            if (relayHints.isEmpty() && failedAt != null && System.currentTimeMillis() - failedAt < QUOTE_RETRY_MS) return
             if (eventId in pendingOnDemandQuotes) return
             // Clear old failure so this attempt is fresh
             if (failedAt != null) failedQuoteFetches.remove(eventId)
@@ -299,258 +297,49 @@ class MetadataFetcher(
     }
 
     fun requestAddressableEvent(kind: Int, author: String, dTag: String, relayHints: List<String> = emptyList()) {
-        val coordKey = "$kind:$author:$dTag"
+        if (isOrdinaryReplaceableKind(kind) && dTag.isNotEmpty()) return
+        val key = "$kind:$author:$dTag"
         synchronized(pendingOnDemandQuotes) {
-            if (coordKey in inFlightAddressables) return
-            inFlightAddressables.add(coordKey)
+            if (!inFlightAddressables.add(key)) return
         }
-
         scope.launch(processingContext) {
-            var relayListDiscoveryJob: Job? = null
             try {
-                val isMarketplaceListing = Nip99.isMarketplaceKind(kind)
-                val safeHints = relayHints
-                    .map { it.trim() }
-                    .filter { RelayConfig.isValidUrl(it) }
-                    .distinct()
-
-                var sellerWriteRelays = if (isMarketplaceListing) {
-                    relayListRepo.getWriteRelays(author).orEmpty()
-                        .filter { RelayConfig.isValidUrl(it) }
-                        .distinct()
-                } else {
-                    emptyList()
-                }
-
-                // NIP-65 discovery runs alongside the direct coordinate read. The
-                // naddr relay hints are immediately queried; we do not make the user
-                // wait for relay-list discovery before attempting the event itself.
-                if (isMarketplaceListing && sellerWriteRelays.isEmpty()) {
-                    relayListDiscoveryJob = launch(processingContext) {
-                        try {
-                            PeerRelayListLookup.fetch(author, relayPool, relayListRepo, safeHints)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            android.util.Log.w(
-                                "MetadataFetcher",
-                                "NIP-65 lookup failed for NIP-99 author ${author.take(12)}",
-                                error
-                            )
-                        }
-                    }
-                }
-
-                val topRelays = quoteRelayProvider?.invoke().orEmpty()
-                val marketplaceRelays = if (isMarketplaceListing) {
-                    (MarketplaceRelays.READ + MarketplaceRelays.WRITE).distinct()
-                } else {
-                    emptyList()
-                }
-                val accountReadRelays = if (isMarketplaceListing) {
-                    (relayPool.getReadRelayUrls() + RelayConfig.DEFAULT_INDEXER_RELAYS).distinct()
-                } else {
-                    emptyList()
-                }
-
-                val directRelayPlan = buildAddressableRelayPlan(
-                    priorityRelays = safeHints + sellerWriteRelays,
-                    topRelays = topRelays,
-                    accountReadRelays = accountReadRelays,
-                    marketplaceRelays = marketplaceRelays
-                )
-                val directTargets = directRelayPlan.targetUrls.filter { RelayConfig.isValidUrl(it) }
-                val directPriority = directRelayPlan.priorityRelayUrls.filter { it in directTargets }
-
-                // Local memory is observed by the detail route. Hydrate a previously
-                // persisted listing first so a known coordinate is visible without waiting
-                // for network discovery; keep the relay refresh running for newer revisions.
-                if (isMarketplaceListing && eventRepo.findAddressableEvent(kind, author, dTag) == null) {
-                    val persisted = eventRepo.findPersistedMarketplaceListing(kind, author, dTag)
-                    if (persisted != null) {
-                        eventRepo.cacheEvent(persisted)
-                        android.util.Log.i(
-                            "MetadataFetcher",
-                            "NIP-99 coordinate restored from local persistence author=${author.take(12)} dTag=$dTag"
-                        )
-                    }
-                }
-
-                val queryStages = buildAddressableEventQueryStages(kind, author, dTag)
-                val directResult = fetchAddressableEventStage(
-                    kind = kind,
-                    author = author,
-                    dTag = dTag,
-                    stage = queryStages.first(),
-                    targetUrls = directTargets,
-                    priorityRelayUrls = directPriority
-                )
-
-                if (directResult.matched) {
-                    android.util.Log.i(
-                        "MetadataFetcher",
-                        "Addressable resolved by exact coordinate kind=$kind author=${author.take(12)} " +
-                            "dTag=$dTag relays=${directResult.respondingRelays}"
-                    )
-                    relayListDiscoveryJob?.cancelAndJoin()
-                } else if (isMarketplaceListing && queryStages.size > 1) {
-                    // Some relays/indexers do not reliably honor #d. Query the
-                    // seller storefront in bounded, per-relay pages, moving the
-                    // created_at cursor independently for each relay. This avoids
-                    // stopping at one 250-item window and missing older listings.
-                    relayListDiscoveryJob?.join()
-                    sellerWriteRelays = relayListRepo.getWriteRelays(author)
-                        .orEmpty()
-                        .filter { RelayConfig.isValidUrl(it) }
-                        .distinct()
-
-                    val storefrontRelayPlan = buildAddressableRelayPlan(
-                        priorityRelays = safeHints + sellerWriteRelays,
-                        topRelays = topRelays,
-                        accountReadRelays = accountReadRelays,
-                        marketplaceRelays = marketplaceRelays
-                    )
-                    val storefrontTargets = storefrontRelayPlan.targetUrls
-                        .filter { RelayConfig.isValidUrl(it) }
-                    val storefrontPriority = storefrontRelayPlan.priorityRelayUrls
-                        .filter { it in storefrontTargets }
-                    val historyTargets = (storefrontPriority + MarketplaceRelays.READ)
-                        .filter { it in storefrontTargets }
-                        .distinct()
-
-                    android.util.Log.w(
-                        "MetadataFetcher",
-                        "Exact Marketplace coordinate not returned; paged seller history fallback " +
-                            "author=${author.take(12)} dTag=$dTag relays=${historyTargets.size}"
-                    )
-                    val fallbackResult = fetchAddressableEventHistoryPages(
-                        author = author,
-                        dTag = dTag,
-                        targetUrls = historyTargets,
-                        kind = kind
-                    )
-                    android.util.Log.i(
-                        "MetadataFetcher",
-                        "Marketplace paged storefront fallback finished author=${author.take(12)} dTag=$dTag " +
-                            "matched=${fallbackResult.matched} pages=${fallbackResult.pagesFetched} " +
-                            "respondingRelays=${fallbackResult.respondingRelays}/${fallbackResult.targetRelayCount} " +
-                            "timeout=${fallbackResult.timedOut}"
-                    )
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                android.util.Log.w(
-                    "MetadataFetcher",
-                    "Addressable fetch failed kind=$kind author=${author.take(12)} dTag=$dTag",
-                    error
-                )
+                resolveAddress(kind, author, dTag, relayHints)
             } finally {
-                relayListDiscoveryJob?.cancelAndJoin()
-                synchronized(pendingOnDemandQuotes) {
-                    inFlightAddressables.remove(coordKey)
-                }
+                synchronized(pendingOnDemandQuotes) { inFlightAddressables.remove(key) }
             }
         }
     }
 
-    private suspend fun fetchAddressableEventStage(
-        kind: Int,
-        author: String,
-        dTag: String,
-        stage: AddressableEventQueryStage,
-        targetUrls: List<String>,
-        priorityRelayUrls: List<String>
-    ): AddressableFetchOutcome = kotlinx.coroutines.coroutineScope {
-        val subId = "addr-${addressableBatchCounter.incrementAndGet()}"
-        val request = ClientMessage.req(subId, stage.filter)
-        val tracker = AddressableRelayEoseTracker(targetUrls)
-        val matchedEventsById = java.util.concurrent.ConcurrentHashMap<String, String>()
-
-        // Start both collectors before sending REQ. A response arriving immediately
-        // after WebSocket open must reach the repository and the EOSE tracker.
-        val eventCollector = launch(processingContext, start = CoroutineStart.UNDISPATCHED) {
-            relayPool.relayEvents.collect { relayEvent ->
-                if (relayEvent.subscriptionId != subId) return@collect
-                val event = relayEvent.event
-                if (!matchesAddressableEventCoordinate(event, kind, author, dTag)) return@collect
-                if (!eventRepo.isEventVisibleToUser(event)) return@collect
-
-                // Populate the same reactive address index used by the detail route.
-                eventRepo.cacheEvent(event)
-                matchedEventsById.putIfAbsent(event.id, relayEvent.relayUrl)
+    // Called directly by search/detail so cancellation releases the request with the screen.
+    internal suspend fun resolveAddress(kind: Int, author: String, dTag: String, hints: List<String>): Boolean =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            if (!validHexId.matches(author) || (if (isOrdinaryReplaceableKind(kind)) dTag.isNotEmpty()
+                else kind !in 30000..39999)) return@withContext false
+            val public = relayPool.discovery
+            val market = Nip99.isMarketplaceKind(kind)
+            val writers = relayListRepo.getWriteRelays(author).orEmpty()
+            val extra = (writers + if (market) DiscoveryPolicy.markets else quoteRelayProvider?.invoke().orEmpty())
+                .mapNotNull(DiscoveryPolicy::url).distinct()
+            if (market && eventRepo.findAddressableEvent(kind, author, dTag) == null) {
+                eventRepo.findPersistedMarketplaceListing(kind, author, dTag)?.let(eventRepo::cacheEvent)
             }
-        }
-        val eoseCollector = if (targetUrls.isNotEmpty()) {
-            launch(processingContext, start = CoroutineStart.UNDISPATCHED) {
-                relayPool.relayEoseSignals.collect { signal ->
-                    if (signal.subscriptionId == subId) tracker.markCompleted(signal.relayUrl)
+            val found = java.util.concurrent.atomic.AtomicBoolean()
+            val complete = public.resolve(SearchTarget.Address(kind, author, dTag, hints), extra) { event, url ->
+                if (eventRepo.isEventVisibleToUser(event)) {
+                    eventRepo.cacheEvent(event)
+                    eventRepo.addEventRelay(event.id, url)
+                    found.set(true)
                 }
             }
-        } else {
-            null
-        }
-
-        try {
-            if (targetUrls.isNotEmpty()) {
-                for (url in targetUrls) {
-                    val isPriority = url in priorityRelayUrls
-                    if (isPriority) relayPool.clearCooldown(url)
-                    relayPool.sendToRelayOrEphemeral(
-                        url,
-                        request,
-                        skipBadCheck = isPriority,
-                        autoReconnect = true
-                    )
-                }
-            } else {
-                relayPool.sendToTopRelays(request, maxRelays = 10)
+            if (market && !found.get() && public === relayPool.discovery) {
+                val targets = (hints + extra + MarketplaceRelays.READ).mapNotNull(DiscoveryPolicy::url)
+                    .distinct().take(6)
+                val history = fetchAddressableEventHistoryPages(author, dTag, targets, kind)
+                return@withContext complete && !history.timedOut && history.respondingRelays == targets.size
             }
-
-            var completedWithinWindow = false
-            if (targetUrls.isEmpty()) {
-                subManager.awaitEoseWithTimeout(subId, timeoutMs = ADDRESSABLE_EOSE_TIMEOUT_MS)
-            } else {
-                var drainStartedAt = 0L
-                completedWithinWindow = withTimeoutOrNull(ADDRESSABLE_EOSE_TIMEOUT_MS) {
-                    while (true) {
-                        val responseRequirementMet = if (priorityRelayUrls.isEmpty()) {
-                            tracker.completedCount() >= tracker.minimumResponseCount()
-                        } else {
-                            tracker.hasSatisfiedRequiredResponses(priorityRelayUrls)
-                        }
-                        if (responseRequirementMet) {
-                            if (drainStartedAt == 0L) drainStartedAt = System.currentTimeMillis()
-                            val graceElapsed =
-                                System.currentTimeMillis() - drainStartedAt >= ADDRESSABLE_EOSE_DRAIN_GRACE_MS
-                            if (tracker.allTargetsCompleted() || graceElapsed) break
-                        }
-                        delay(100)
-                    }
-                    true
-                } == true
-            }
-
-            android.util.Log.i(
-                "MetadataFetcher",
-                "Addressable stage=${stage.mode} sub=$subId kind=$kind author=${author.take(12)} " +
-                    "matches=${matchedEventsById.size} relays=${tracker.completedCount()}/${tracker.targetCount()} " +
-                    "priority=${priorityRelayUrls.size} timeout=${!completedWithinWindow}"
-            )
-            AddressableFetchOutcome(
-                matched = matchedEventsById.isNotEmpty(),
-                matchingEventCount = matchedEventsById.size,
-                respondingRelays = tracker.completedCount(),
-                targetRelayCount = tracker.targetCount(),
-                timedOut = !completedWithinWindow
-            )
-        } finally {
-            eoseCollector?.cancelAndJoin()
-            eventCollector.cancelAndJoin()
-            subManager.closeSubscription(subId)
+            complete
         }
-    }
-
 
     private data class AddressableSellerPage(
         val events: List<NostrEvent>,
@@ -585,7 +374,7 @@ class MetadataFetcher(
         val pagesFetched = AtomicLong(0L)
 
         val workers = targets.map { relayUrl ->
-            launch(processingContext) {
+            launch(Dispatchers.IO) {
                 try {
                     var until: Long? = null
                     repeat(NIP99_STOREFRONT_MAX_PAGES) {
@@ -597,7 +386,7 @@ class MetadataFetcher(
                         val match = page.events
                             .asSequence()
                             .filter { matchesAddressableEventCoordinate(it, kind, author, dTag) }
-                            .maxWithOrNull(compareBy<NostrEvent> { it.created_at }.thenBy { it.id })
+                            .maxWithOrNull(compareBy<NostrEvent> { it.created_at }.thenByDescending { it.id })
                         if (match != null) {
                             found.complete(match)
                             return@launch
@@ -647,54 +436,12 @@ class MetadataFetcher(
         until: Long?,
         kind: Int
     ): AddressableSellerPage = kotlinx.coroutines.coroutineScope {
-        val subId = "addr-history-${addressableBatchCounter.incrementAndGet()}"
-        val request = ClientMessage.req(subId, buildAddressableStorefrontPageFilter(author, until, kind))
-        val pageEvents = ConcurrentHashMap<String, NostrEvent>()
-
-        // Subscribe before sending the REQ: immediate EVENT/EOSE frames must not be lost.
-        val eventCollector = launch(processingContext, start = CoroutineStart.UNDISPATCHED) {
-            relayPool.relayEvents.collect { relayEvent ->
-                if (relayEvent.subscriptionId != subId || relayEvent.relayUrl != relayUrl) return@collect
-                val event = relayEvent.event
-                if (event.kind != kind || event.pubkey != author) return@collect
-                if (Nip99.dTag(event).isBlank()) return@collect
-                if (!eventRepo.isEventVisibleToUser(event)) return@collect
-
-                eventRepo.cacheEvent(event)
-                pageEvents.putIfAbsent(event.id, event)
-            }
+        val page = linkedMapOf<String, NostrEvent>()
+        val complete = relayPool.discovery.read(relayUrl, buildAddressableStorefrontPageFilter(author, until, kind),
+            ADDRESSABLE_HISTORY_PAGE_EOSE_TIMEOUT_MS) { event ->
+            if (eventRepo.isEventVisibleToUser(event)) page[event.id] = event
         }
-        val eoseWaiter = async(processingContext, start = CoroutineStart.UNDISPATCHED) {
-            relayPool.relayEoseSignals.first {
-                it.subscriptionId == subId && it.relayUrl == relayUrl
-            }
-        }
-
-        try {
-            relayPool.sendToRelayOrEphemeral(
-                relayUrl,
-                request,
-                skipBadCheck = true,
-                autoReconnect = true
-            )
-            val completed = withTimeoutOrNull(ADDRESSABLE_HISTORY_PAGE_EOSE_TIMEOUT_MS) {
-                eoseWaiter.await()
-                true
-            } == true
-            AddressableSellerPage(
-                events = pageEvents.values.sortedByDescending { it.created_at },
-                completed = completed
-            )
-        } finally {
-            eoseWaiter.cancelAndJoin()
-            eventCollector.cancelAndJoin()
-            relayPool.sendToRelayOrEphemeral(
-                relayUrl,
-                ClientMessage.close(subId),
-                skipBadCheck = true,
-                autoReconnect = true
-            )
-        }
+        AddressableSellerPage(page.values.sortedByDescending { it.created_at }, complete)
     }
 
     fun fetchQuotedEvents(event: com.darkwisp.app.nostr.NostrEvent) {
@@ -762,16 +509,8 @@ class MetadataFetcher(
             relayPool.sendToTopRelays(ClientMessage.req(subId, filter), maxRelays = 10)
         }
 
-        // Also send to any relay hints from nprofile references
-        val hintUrls = relayHints.values.flatten().distinct()
-        if (hintUrls.isNotEmpty()) {
-            val hintPubkeys = relayHints.keys.toList()
-            val filter = Filter(kinds = listOf(0, 30315), authors = hintPubkeys, limit = hintPubkeys.size * 2)
-            val msg = ClientMessage.req(subId, filter)
-            for (url in hintUrls) {
-                relayPool.sendToRelayOrEphemeral(url, msg)
-            }
-        }
+        // Never send unrelated authors to a hint supplied for one profile.
+        scopedHints(relayHints, true)
 
         scope.launch(processingContext) {
             subManager.awaitEoseWithTimeout(subId)
@@ -810,8 +549,8 @@ class MetadataFetcher(
         // Send to top relays by coverage (most likely to have the quoted events)
         // plus any relay hints. Falls back to sendToAll if no scored relays available.
         val topRelays = quoteRelayProvider?.invoke() ?: emptyList()
-        val hintUrls = hints.values.flatten().toSet()
-        val targetUrls = (topRelays + hintUrls).distinct()
+        scopedHints(hints, false)
+        val targetUrls = topRelays.distinct()
 
         if (targetUrls.isNotEmpty()) {
             for (url in targetUrls) {
@@ -838,6 +577,29 @@ class MetadataFetcher(
             if (failedQuoteFetches.size > 2000) {
                 val cutoff = now - QUOTE_RETRY_MS * 2
                 failedQuoteFetches.entries.removeAll { it.value < cutoff }
+            }
+        }
+    }
+
+    private fun scopedHints(hints: Map<String, List<String>>, profiles: Boolean) {
+        val public = relayPool.discovery
+        val grouped = linkedMapOf<String, MutableSet<String>>()
+        for ((key, urls) in hints) {
+            urls.mapNotNull(DiscoveryPolicy::url).distinct().take(3).forEach { url ->
+                if (url in grouped || grouped.size < 6) grouped.getOrPut(url) { linkedSetOf() }.add(key)
+            }
+        }
+        grouped.forEach { (url, keys) ->
+            scope.launch(Dispatchers.IO) {
+                val filter = if (profiles) Filter(kinds = listOf(0), authors = keys.toList(), limit = keys.size)
+                    else Filter(ids = keys.toList(), limit = keys.size)
+                public.read(url, filter) { event ->
+                    if (eventRepo.isEventVisibleToUser(event)) {
+                        eventRepo.cacheEvent(event)
+                        public.cache.remember(event, url)
+                    }
+                }
+                public.cache.flush()
             }
         }
     }

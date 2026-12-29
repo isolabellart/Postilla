@@ -1,5 +1,11 @@
 package com.darkwisp.app.ui.screen
 
+import com.darkwisp.app.ui.component.StartupPigment
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+
 import com.darkwisp.app.ui.component.PostillaBrandMark
 import com.darkwisp.app.ui.component.PostillaWordmark
 
@@ -28,7 +34,7 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -140,6 +146,7 @@ fun AuthScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        StartupPigment()
         if (onCancel != null) {
             IconButton(
                 onClick = onCancel,
@@ -154,11 +161,15 @@ fun AuthScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(32.dp),
+                .statusBarsPadding().navigationBarsPadding().imePadding()
+                .padding(top = 56.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 28.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            PostillaBrandMark(size = 84.dp)
+            PostillaBrandMark(size = 76.dp)
+            Spacer(Modifier.height(12.dp))
             PostillaWordmark(fontSize = 36.sp)
             Spacer(Modifier.height(4.dp))
             Text(
@@ -259,6 +270,8 @@ fun AuthScreen(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    Icon(painterResource(R.drawable.studio01_i084), contentDescription = null, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.auth_login_with_signer))
                 }
             }

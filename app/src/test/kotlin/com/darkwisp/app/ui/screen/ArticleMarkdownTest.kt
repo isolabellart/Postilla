@@ -146,4 +146,21 @@ class ArticleMarkdownTest {
             parseArticleMarkdown(url, mapOf(url to MediaMeta(url, mime = "video/webm")))
         )
     }
+
+    @Test
+    fun quotesPreserveParagraphsNestedMarkersAndHardBreaks() {
+        val outer = parseArticleMarkdown("> first  \n> second\n>\n> > nested\n\nOutside")
+        assertEquals(ArticleMarkdownBlock.Quote("first  \nsecond\n\n> nested"), outer[0])
+        val inner = parseArticleMarkdown((outer[0] as ArticleMarkdownBlock.Quote).text)
+        assertEquals(ArticleMarkdownBlock.Paragraph("first\nsecond"), inner[0])
+        assertEquals(ArticleMarkdownBlock.Quote("nested"), inner[1])
+        assertEquals(ArticleMarkdownBlock.Paragraph("Outside"), outer[1])
+    }
+
+    @Test
+    fun quoteAcceptsLazyParagraphButStopsAtNewBlock() {
+        val blocks = parseArticleMarkdown("> first\ncontinued\n## Heading")
+        assertEquals(ArticleMarkdownBlock.Quote("first\ncontinued"), blocks[0])
+        assertEquals(ArticleMarkdownBlock.Heading(2, "Heading"), blocks[1])
+    }
 }

@@ -100,6 +100,7 @@ class ThreadViewModel : ViewModel() {
 
     // Jobs for cleanup
     private var collectorJob: Job? = null
+    private var engagementJob: Job? = null
     private var loadJob: Job? = null
     private var rebuildJob: Job? = null
     private var metadataBatchJob: Job? = null
@@ -158,7 +159,9 @@ class ThreadViewModel : ViewModel() {
         spamAuthorCache: SpamAuthorCache? = null,
         safetyPrefs: SafetyPreferences? = null,
         contactRepo: ContactRepository? = null,
-        focusEventId: String? = null
+        focusEventId: String? = null,
+        explicitHints: List<String> = emptyList(),
+        hintedAuthor: String? = null
     ) {
         seedEventId = eventId
         scrollTargetId = null
@@ -262,7 +265,8 @@ class ThreadViewModel : ViewModel() {
             }
         }
 
-        // Direct RelayPool collection — no dependency on FeedViewModel
+        // Reopening the thread replaces both observers.
+        collectorJob?.cancel()
         collectorJob = viewModelScope.launch {
             relayPool.relayEvents.collect { (event, relayUrl, subscriptionId) ->
                 if (subscriptionId != "thread-root" && subscriptionId != "thread-replies") return@collect
@@ -325,19 +329,13 @@ class ThreadViewModel : ViewModel() {
             }
         }
 
-        // Also collect thread reactions/engagement + deletions for replies
-        viewModelScope.launch {
+        engagementJob?.cancel()
+        engagementJob = viewModelScope.launch {
             relayPool.relayEvents.collect { (event, _, subscriptionId) ->
                 if (!subscriptionId.startsWith("thread-reactions")) return@collect
                 when (event.kind) {
                     5, 7, 6, 1018 -> eventRepo.addEvent(event)
-                    9735 -> {
-                        eventRepo.addEvent(event)
-                        val zapperPubkey = eventRepo.resolveZapSender(event).first
-                        if (zapperPubkey != null && eventRepo.getProfileData(zapperPubkey) == null) {
-                            metadataFetcher.addToPendingProfiles(zapperPubkey)
-                        }
-                    }
+                    // EventRouter admits kind 9735 only after provider and invoice checks.
                 }
             }
         }
@@ -347,12 +345,31 @@ class ThreadViewModel : ViewModel() {
             // Phase 1: Fetch root if not cached
             val needsFetchRoot = _rootEvent.value == null || _rootEvent.value?.id != rootId
             if (needsFetchRoot) {
-                val rootRequest = ClientMessage.req("thread-root", Filter(ids = listOf(rootId)))
-                relayPool.sendToAll(rootRequest)
-                for (url in topRelayUrls.distinct().take(8)) {
-                    relayPool.sendToRelayOrEphemeral(url, rootRequest)
+                val wanted = rootId
+                val hints = if (wanted == eventId) explicitHints else emptyList()
+                val target = com.darkwisp.app.nostr.SearchTarget.Event(wanted, hintedAuthor.takeIf { wanted == eventId }, hints)
+                val match = kotlinx.coroutines.CompletableDeferred<NostrEvent?>()
+                val lookup = launch {
+                    try {
+                        relayPool.discovery.resolve(target, topRelayUrls) { event, url ->
+                            if ((event.kind == 1 || event.kind == Nip22.KIND_COMMENT || Nip71.isAddressableVideoKind(event.kind)) &&
+                                eventRepo.isEventVisibleToUser(event)) {
+                                eventRepo.cacheEvent(event)
+                                eventRepo.addEventRelay(event.id, url)
+                                match.complete(event)
+                            }
+                        }
+                    } finally {
+                        match.complete(null)
+                    }
                 }
-                subManager.awaitEoseWithTimeout("thread-root", 5_000)
+                val result = match.await()
+                lookup.cancel()
+                if (result != null && rootId == wanted) {
+                    _rootEvent.value = result
+                    threadEvents[result.id] = result
+                    scheduleRebuild()
+                }
             }
 
             // Phase 2: Now we (hopefully) have the root — use outbox routing for replies
@@ -533,6 +550,7 @@ class ThreadViewModel : ViewModel() {
     override fun onCleared() {
         super.onCleared()
         collectorJob?.cancel()
+        engagementJob?.cancel()
         loadJob?.cancel()
         rebuildJob?.cancel()
         metadataBatchJob?.cancel()

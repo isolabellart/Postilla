@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,14 +33,20 @@ import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.semantics.Role
+import com.darkwisp.app.ui.theme.FormaTextSize
+import com.darkwisp.app.ui.theme.FormaAppearance
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
@@ -89,12 +96,11 @@ fun InterfaceScreen(
     interfacePrefs: InterfacePreferences,
     onBack: () -> Unit,
     onChanged: () -> Unit,
-    isDarkTheme: Boolean,
-    onToggleTheme: () -> Unit,
-    onLegacyDmChanged: (Boolean) -> Unit = {},
-    onReplaySwipeTutorial: () -> Unit = {}
+    appearance: FormaAppearance,
+    onSelectAppearance: (FormaAppearance) -> Unit,
+    onLegacyDmChanged: (Boolean) -> Unit = {}
 ) {
-    var isLargeText by remember { mutableStateOf(interfacePrefs.isLargeText()) }
+    var textSize by remember { mutableStateOf(interfacePrefs.getTextSize()) }
     var newNotesHidden by remember { mutableStateOf(interfacePrefs.isNewNotesButtonHidden()) }
     var clientTagEnabled by remember { mutableStateOf(interfacePrefs.isClientTagEnabled()) }
     var autoLoadMedia by remember { mutableStateOf(interfacePrefs.isAutoLoadMedia()) }
@@ -142,7 +148,7 @@ fun InterfaceScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
                 // Keep the final update controls and version link clear of the floating bottom bar.
-                .padding(bottom = 120.dp)
+                .padding(bottom = 16.dp)
         ) {
             // Postilla identity and direct light/dark theme controls.
             Card(
@@ -167,30 +173,40 @@ fun InterfaceScreen(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = stringResource(R.string.postilla_appearance_body),
+                            text = stringResource(R.string.forma_appearance_body),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(
-                        onClick = { if (!isDarkTheme) onToggleTheme() }
-                    ) {
-                        Icon(
-                            Icons.Outlined.LightMode,
-                            contentDescription = stringResource(R.string.postilla_theme_light),
-                            tint = if (!isDarkTheme) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(
-                        onClick = { if (isDarkTheme) onToggleTheme() }
-                    ) {
-                        Icon(
-                            Icons.Outlined.DarkMode,
-                            contentDescription = stringResource(R.string.postilla_theme_dark),
-                            tint = if (isDarkTheme) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                }
+                Column(Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    FormaAppearance.entries.forEach { option ->
+                        val label = when (option) {
+                            FormaAppearance.LIGHT -> R.string.postilla_theme_light
+                            FormaAppearance.SEMI_DARK -> R.string.forma_theme_semi_dark
+                            FormaAppearance.DARK -> R.string.postilla_theme_dark
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .selectable(selected = appearance == option, role = Role.RadioButton,
+                                    onClick = { onSelectAppearance(option) }),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = appearance == option, onClick = null)
+                            Spacer(Modifier.width(10.dp))
+                            Icon(
+                                painterResource(when (option) {
+                                    FormaAppearance.LIGHT -> R.drawable.studio01_i095
+                                    FormaAppearance.SEMI_DARK -> R.drawable.studio01_i101
+                                    FormaAppearance.DARK -> R.drawable.studio01_i096
+                                }),
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(stringResource(label), style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
             }
@@ -336,27 +352,6 @@ fun InterfaceScreen(
 
             Spacer(Modifier.height(24.dp))
 
-            Text(
-                stringResource(R.string.settings_swipe_tutorial),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                stringResource(R.string.settings_swipe_tutorial_description),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = onReplaySwipeTutorial,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(stringResource(R.string.settings_replay_tutorial))
-            }
-
-            Spacer(Modifier.height(24.dp))
-
             // Text Size section
             Text(
                 text = stringResource(R.string.settings_text_size),
@@ -364,27 +359,28 @@ fun InterfaceScreen(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.settings_large_text), style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        stringResource(R.string.settings_increase_text_size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            Column(Modifier.fillMaxWidth().selectableGroup()) {
+                FormaTextSize.entries.forEach { size ->
+                    val label = when (size) {
+                        FormaTextSize.SMALL -> R.string.forma_text_small
+                        FormaTextSize.MEDIUM -> R.string.forma_text_medium
+                        FormaTextSize.LARGE -> R.string.forma_text_large
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .selectable(selected = textSize == size, role = Role.RadioButton) {
+                                textSize = size
+                                interfacePrefs.setTextSize(size)
+                                onChanged()
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = textSize == size, onClick = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(label), style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
-                Switch(
-                    checked = isLargeText,
-                    onCheckedChange = {
-                        isLargeText = it
-                        interfacePrefs.setLargeText(it)
-                        onChanged()
-                    },
-                    colors = wispSwitchColors()
-                )
             }
 
             Spacer(Modifier.height(24.dp))
@@ -546,7 +542,6 @@ fun InterfaceScreen(
                     onCheckedChange = {
                         storiesHidden = it
                         interfacePrefs.setStoriesHidden(it)
-                        if (!it) liveStreamsHidden = true
                         onChanged()
                     },
                     colors = wispSwitchColors()
@@ -570,7 +565,6 @@ fun InterfaceScreen(
                     onCheckedChange = {
                         liveStreamsHidden = it
                         interfacePrefs.setLiveStreamsHidden(it)
-                        if (!it) storiesHidden = true
                         onChanged()
                     },
                     colors = wispSwitchColors()

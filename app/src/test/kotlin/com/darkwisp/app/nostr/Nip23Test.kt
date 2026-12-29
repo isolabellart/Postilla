@@ -6,6 +6,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class Nip23Test {
+    @Test fun replaceCoverPreservesOriginalCoordinateAndReferences() {
+        for (d in listOf("", " raw:id ")) {
+            val tags = Nip23.buildArticleTags(d, "Art", image = "https://x/new", publishedAt = 1, existing = true)
+            assertEquals(listOf("d", d), tags.first())
+            assertEquals(1, tags.count { it.first() == "image" })
+            val article = NostrEvent("post", "author", 10, 30023, tags, "body", "")
+            val refs = Nip25.buildReactionTags(article)
+            assertTrue(listOf("a", "30023:author:$d") in refs)
+            assertTrue(listOf("e", "post") in refs)
+        }
+    }
+
+    @Test fun inlineReplacementPreservesCaptionAndText() {
+        val body = "Intro\n![alt](https://x/1.jpg)\nEnd"
+        assertEquals(body.replace("1.jpg", "2.jpg"),
+            com.darkwisp.app.viewmodel.replaceArticleImage(body, "https://x/1.jpg", "https://x/2.jpg"))
+        assertEquals(null, com.darkwisp.app.viewmodel.replaceArticleImage(body + body, "https://x/1.jpg", "z"))
+    }
+
     @Test
     fun articleTagsContainRequiredAddressAndMetadata() {
         val tags = Nip23.buildArticleTags(

@@ -1,5 +1,6 @@
 package com.darkwisp.app.viewmodel
 
+import kotlinx.coroutines.sync.withLock
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -78,22 +79,25 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun processGiftWrap(event: NostrEvent, relayUrl: String = "") {
-        if (event.kind != 1059) return
+        val owner = keyRepo.getPubkeyHex() ?: return
+        if (!Nip17.addressedTo(event, owner)) return
         val repo = dmRepo ?: return
 
         // Remote signer mode: store raw gift wraps, decrypt later when user views DMs
         if (keyRepo.getSigningMode() == SigningMode.REMOTE) {
-            repo.addPendingGiftWrap(event, relayUrl)
+            repo.addPendingGiftWrap(event, relayUrl, repo.inboxGeneration(owner) ?: return)
             return
         }
 
         val keypair = keyRepo.getKeypair() ?: return
         val myPubkey = keypair.pubkey.toHex()
 
+        if (myPubkey != owner) return
+        val generation = repo.inboxGeneration(myPubkey) ?: return
         viewModelScope.launch(Dispatchers.Default) {
             val rumor = Nip17.unwrapGiftWrap(keypair.privkey, event) ?: return@launch
 
-            // NIP-17 private reply (kind 1 rumor) or a reaction on one (k=1) — belongs in threads, not DMs
+            if (repo.inboxGeneration(myPubkey) != generation) return@launch
             if (routePrivateRumor(rumor, myPubkey)) return@launch
 
             // Private DM reaction — associate with the target message
@@ -102,7 +106,7 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
                     ?: return@launch
                 val participants = Nip17.getConversationParticipants(rumor, myPubkey)
                 val convKey = DmRepository.conversationKey(participants + myPubkey)
-                repo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, rumor.content.trim(), rumor.createdAt))
+                repo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, rumor.content.trim(), rumor.createdAt), generation)
                 return@launch
             }
 
@@ -129,7 +133,7 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
                 debugGiftWrapJson = event.toJson(),
                 debugRumorJson = Nip17.rumorToJson(rumor)
             )
-            repo.addMessage(msg, convKey)
+            repo.addMessage(msg, convKey, generation)
         }
     }
 
@@ -182,19 +186,39 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
      * Decrypt pending gift wraps using the remote signer, one at a time.
      * Called when user navigates to the DM list screen in remote signer mode.
      */
-    fun decryptPending(signer: NostrSigner) {
+    fun decryptPending(signer: NostrSigner, retry: Boolean = false) {
         val repo = dmRepo ?: return
         val myPubkey = signer.pubkeyHex
 
         viewModelScope.launch(Dispatchers.Default) {
+            repo.inboxMutex.withLock {
+            val generation = repo.inboxGeneration(myPubkey) ?: return@launch
+            if (retry) repo.retryDeferred(generation)
             if (repo.pendingDecryptCount.value == 0) return@launch
 
             repo.markDecryptingStart()
             try {
                 while (true) {
-                    val wrap = repo.takeNextPendingGiftWrap() ?: break
+                    if (repo.inboxGeneration(myPubkey) != generation) break
+                    val wrap = repo.takeNextPendingGiftWrap(generation) ?: break
+                    var retire = false
                     try {
-                        val rumor = Nip17.unwrapGiftWrapRemote(signer, wrap.event) ?: continue
+                        if (!Nip17.addressedTo(wrap.event, myPubkey)) continue
+                        val result = Nip17.unwrapGiftWrapWithDecrypt(wrap.event) { cipher, peer ->
+                            if (repo.inboxGeneration(myPubkey) == generation) signer.nip44Decrypt(cipher, peer) else null
+                        }
+                        if (repo.inboxGeneration(myPubkey) != generation) break
+                        val rumor = when (result) {
+                            is Nip17.GiftWrapUnwrapResult.Success -> result.rumor.also { retire = true }
+                            Nip17.GiftWrapUnwrapResult.Invalid -> {
+                                repo.finishNonMessage(wrap.event.id, generation)
+                                continue
+                            }
+                            Nip17.GiftWrapUnwrapResult.DecryptionUnavailable -> {
+                                repo.deferWrap(wrap, generation)
+                                continue
+                            }
+                        }
 
                         // NIP-17 private reply (kind 1 rumor) or a reaction on one (k=1) — belongs in threads, not DMs
                         if (routePrivateRumor(rumor, myPubkey)) continue
@@ -204,7 +228,7 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
                                 ?: continue
                             val participants = Nip17.getConversationParticipants(rumor, myPubkey)
                             val convKey = DmRepository.conversationKey(participants + myPubkey)
-                            repo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, rumor.content.trim(), rumor.createdAt))
+                            repo.addReaction(convKey, targetId, DmReaction(rumor.pubkey, rumor.content.trim(), rumor.createdAt), generation)
                             continue
                         }
 
@@ -231,16 +255,22 @@ class DmListViewModel(app: Application) : AndroidViewModel(app) {
                             debugGiftWrapJson = wrap.event.toJson(),
                             debugRumorJson = Nip17.rumorToJson(rumor)
                         )
-                        repo.addMessage(msg, convKey)
-                    } catch (_: Exception) {
-                        // Individual wrap failed, continue with the rest
+                        retire = false
+                        repo.addMessage(msg, convKey, generation)
+                    } catch (error: Exception) {
+                        retire = false
+                        repo.deferWrap(wrap, generation)
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                    } finally {
+                        if (retire) repo.finishNonMessage(wrap.event.id, generation)
                     }
                 }
-                while (InterfacePreferences(getApplication()).isLegacyDmEnabled() && repo.decryptNextPendingLegacyDm(signer, muteRepo)) {
+                while (repo.inboxGeneration(myPubkey) == generation && InterfacePreferences(getApplication()).isLegacyDmEnabled() && repo.decryptNextPendingLegacyDm(signer, muteRepo)) {
                     // NIP-04 events are decrypted into the same account-scoped conversation repository.
                 }
             } finally {
                 repo.markDecryptingEnd()
+            }
             }
         }
     }

@@ -55,4 +55,40 @@ class StoryQuoteCardContentTest {
 
         assertEquals(event.content, stripStoryMediaLinksForQuoteCard(event))
     }
+    @Test
+    fun findsTaggedVideoAndRejectsLocalAddress() {
+        val event = NostrEvent(
+            id = "a".repeat(64), pubkey = "b".repeat(64), created_at = 1L,
+            kind = 1, tags = listOf(listOf("imeta", "url https://cdn.example/video", "m video/mp4")),
+            content = "video", sig = ""
+        )
+        assertEquals("https://cdn.example/video", storyQuoteVideoUrl(event))
+        assertEquals(null, storyQuoteVideoUrl(event.copy(tags = emptyList(), content = "https://127.0.0.1/movie.mp4")))
+        assertEquals("https://cdn.example/movie.mp4?x=1", storyQuoteVideoUrl(event.copy(tags = emptyList(), content = "https://cdn.example/movie.mp4?x=1")))
+    }
+    @Test
+    fun groupsMultiplePicturesAndMirrors() {
+        val event = NostrEvent(
+            id = "a".repeat(64), pubkey = "b".repeat(64), created_at = 1L,
+            kind = 20, tags = listOf(
+                listOf("imeta", "url https://cdn.example/one", "fallback https://mirror.example/one"),
+                listOf("imeta", "url https://cdn.example/two", "m image/jpeg")
+            ), content = "https://cdn.example/three.webp", sig = ""
+        )
+        assertEquals(listOf(
+            listOf("https://cdn.example/one", "https://mirror.example/one"),
+            listOf("https://cdn.example/two"),
+            listOf("https://cdn.example/three.webp")
+        ), storyQuotePhotoGroups(event))
+    }
+
+    @Test
+    fun videoPosterIsNotMistakenForVideoFile() {
+        val event = NostrEvent(
+            id = "a".repeat(64), pubkey = "b".repeat(64), created_at = 1L,
+            kind = 21, tags = listOf(listOf("imeta", "url https://cdn.example/clip.mp4",
+                "m video/mp4", "image https://cdn.example/cover.jpg")), content = "", sig = ""
+        )
+        assertEquals(listOf(listOf("https://cdn.example/cover.jpg")), storyQuotePhotoGroups(event))
+    }
 }

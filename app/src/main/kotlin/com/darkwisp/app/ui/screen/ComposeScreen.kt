@@ -1,5 +1,7 @@
 package com.darkwisp.app.ui.screen
 
+import android.net.Uri
+import com.darkwisp.app.ui.component.ImageOptimizationDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -81,7 +83,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -92,7 +94,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
@@ -172,6 +174,9 @@ fun ComposeScreen(
     initialContent: String? = null,
     onWriteArticle: () -> Unit = {}
 ) {
+    androidx.compose.runtime.DisposableEffect(viewModel, userPubkey) {
+        onDispose { viewModel.endDraftTranslation() }
+    }
     val content by viewModel.content.collectAsState()
     var composerMinHeight by remember { mutableStateOf(160.dp) }
     val resizeFieldDescription = stringResource(R.string.compose_resize_text_area)
@@ -234,10 +239,20 @@ fun ComposeScreen(
 
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
+    var pendingImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
-        if (uris.isNotEmpty()) viewModel.uploadMedia(uris, context.contentResolver, signer)
+        if (uris.any { context.contentResolver.getType(it)?.let { mime -> mime.startsWith("image/") && mime != "image/gif" } == true }) {
+            pendingImages = uris
+        } else if (uris.isNotEmpty()) viewModel.uploadMedia(uris, context.contentResolver, signer)
+    }
+    if (pendingImages.isNotEmpty()) {
+        ImageOptimizationDialog(pendingImages, { pendingImages = emptyList() }) { mode, prepared ->
+            val selected = pendingImages
+            pendingImages = emptyList()
+            viewModel.uploadMedia(selected, context.contentResolver, signer, mode, prepared)
+        }
     }
     val replaceVideoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -332,10 +347,9 @@ fun ComposeScreen(
         Column(
             modifier = Modifier
                 .padding(padding)
-                .consumeWindowInsets(WindowInsets.navigationBars)
                 .imePadding()
                 // Leave a clear gap above the IME so the Publish action is never clipped.
-                .padding(bottom = if (imeVisible) 16.dp else 96.dp)
+                .padding(bottom = 16.dp)
         ) {
             if (galleryMode) {
                 // ---- Gallery mode: completely separate layout ----
@@ -516,7 +530,7 @@ fun ComposeScreen(
                             }
                         }) {
                             Icon(
-                                Icons.Outlined.Schedule,
+                                androidx.compose.ui.res.painterResource(R.drawable.studio01_i067),
                                 contentDescription = stringResource(R.string.postilla_compose_schedule),
                                 tint = if (scheduleEnabled) MaterialTheme.colorScheme.primary
                                        else MaterialTheme.colorScheme.onSurfaceVariant
@@ -578,7 +592,7 @@ fun ComposeScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Icon(
-                                    Icons.Outlined.Schedule,
+                                    androidx.compose.ui.res.painterResource(R.drawable.studio01_i067),
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(18.dp)
@@ -619,7 +633,7 @@ fun ComposeScreen(
                                 .padding(vertical = 4.dp, horizontal = 4.dp)
                         ) {
                             Icon(
-                                Icons.Outlined.Tag,
+                                androidx.compose.ui.res.painterResource(R.drawable.studio01_i064),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
                                 modifier = Modifier
@@ -912,7 +926,7 @@ fun ComposeScreen(
                             },
                             enabled = uploadProgress == null && countdownSeconds == null
                         ) {
-                            Icon(Icons.Outlined.Image, contentDescription = stringResource(R.string.postilla_compose_add_media))
+                            Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i058), contentDescription = stringResource(R.string.postilla_compose_add_media))
                         }
 
                         IconButton(onClick = {
@@ -983,7 +997,7 @@ fun ComposeScreen(
                             }
                         }) {
                             Icon(
-                                Icons.Outlined.Schedule,
+                                androidx.compose.ui.res.painterResource(R.drawable.studio01_i067),
                                 contentDescription = stringResource(R.string.postilla_compose_schedule),
                                 tint = if (scheduleEnabled) MaterialTheme.colorScheme.primary
                                        else MaterialTheme.colorScheme.onSurfaceVariant
@@ -1105,7 +1119,7 @@ fun ComposeScreen(
                                 .padding(vertical = 4.dp, horizontal = 4.dp)
                         ) {
                             Icon(
-                                Icons.Outlined.Tag,
+                                androidx.compose.ui.res.painterResource(R.drawable.studio01_i064),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
                                 modifier = Modifier
@@ -1304,7 +1318,7 @@ fun ComposeScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Icon(
-                                    Icons.Outlined.Schedule,
+                                    androidx.compose.ui.res.painterResource(R.drawable.studio01_i067),
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(18.dp)

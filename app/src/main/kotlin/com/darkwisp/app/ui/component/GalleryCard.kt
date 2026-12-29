@@ -122,7 +122,7 @@ fun GalleryCard(
     event: NostrEvent,
     profile: ProfileData?,
     onReply: () -> Unit = {},
-    onProfileClick: () -> Unit = {},
+    onProfileClick: (() -> Unit)? = null,
     onNavigateToProfile: ((String) -> Unit)? = null,
     onNoteClick: () -> Unit = {},
     onReact: (String) -> Unit = {},
@@ -170,8 +170,20 @@ fun GalleryCard(
     allowVideoAutoplay: Boolean = true,
     quoteDepth: Int = 0,
     modifier: Modifier = Modifier,
-    showDivider: Boolean = true
+    showDivider: Boolean = true,
+    onHashtagClick: ((String) -> Unit)? = null
 ) {
+    val openAuthor: () -> Unit = onProfileClick ?: { onNavigateToProfile?.invoke(event.pubkey) }
+    val privateHashtags = eventRepo?.isPrivate(event.id) == true
+    val sharePublicStory = onShareAsStory?.takeIf {
+        !privateHashtags && eventRepo?.canOfferStory(event) == true
+    }
+    val contentActions = remember(noteActions, privateHashtags, onNavigateToProfile, onHashtagClick) {
+        noteActions?.copy(
+            onProfileClick = onNavigateToProfile ?: noteActions.onProfileClick,
+            onHashtagClick = (onHashtagClick ?: noteActions.onHashtagClick).takeUnless { privateHashtags }
+        )
+    }
     val title = remember(event.id) {
         Nip68.getTitle(event) ?: Nip71.getTitle(event)
     }
@@ -202,14 +214,14 @@ fun GalleryCard(
             event = event,
             profile = profile,
             onReply = onReply,
-            onProfileClick = onProfileClick,
+            onProfileClick = openAuthor,
             onNavigateToProfile = onNavigateToProfile,
             onNoteClick = onNoteClick,
             onReact = onReact,
             userReactionEmojis = userReactionEmojis,
             onRepost = onRepost,
             onQuote = onQuote,
-            onShareAsStory = onShareAsStory,
+            onShareAsStory = sharePublicStory,
             hasUserReposted = hasUserReposted,
             repostCount = repostCount,
             onZap = onZap,
@@ -237,7 +249,8 @@ fun GalleryCard(
             isOwnEvent = isOwnEvent,
             nip05Repo = nip05Repo,
             onQuotedNoteClick = onQuotedNoteClick,
-            noteActions = noteActions,
+            noteActions = contentActions,
+                    onHashtagClick = (onHashtagClick ?: contentActions?.onHashtagClick).takeUnless { privateHashtags },
             onAddToList = onAddToList,
             isInList = isInList,
             onPin = onPin,
@@ -343,7 +356,7 @@ fun GalleryCard(
             ProfilePicture(
                 url = profile?.picture,
                 showFollowBadge = isFollowingAuthor && !isOwnEvent,
-                onClick = onProfileClick,
+                onClick = openAuthor,
                 onLongPress = if (!isOwnEvent) onFollowAuthor else null
             )
             Spacer(Modifier.width(10.dp))
@@ -357,7 +370,7 @@ fun GalleryCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .clickable(onClick = onProfileClick)
+                            .clickable(onClick = openAuthor)
                     )
                     profile?.nip05?.let { nip05 ->
                         Spacer(Modifier.width(4.dp))
@@ -365,7 +378,7 @@ fun GalleryCard(
                             nip05 = nip05,
                             pubkey = event.pubkey,
                             nip05Repo = nip05Repo,
-                            onClick = onProfileClick,
+                            onClick = openAuthor,
                             showHandle = false
                         )
                     }
@@ -524,30 +537,42 @@ fun GalleryCard(
                             } catch (_: Exception) {}
                         }
                     )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.btn_copy_note_id)) },
-                        leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            try {
-                                val relays = eventRepo?.getEventRelays(event.id)?.take(3)?.toList() ?: emptyList()
-                                val neventId = Nip19.neventEncode(
-                                    eventId = event.id.hexToByteArray(),
-                                    relays = relays,
-                                    author = event.pubkey.hexToByteArray()
-                                )
-                                clipboardManager.setText(AnnotatedString(neventId))
-                            } catch (_: Exception) {}
+                    NoteCopyMenu(event.id, menuExpanded) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.btn_copy_note_id)) },
+                            leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                try {
+                                    val relays = eventRepo?.getEventRelays(event.id)?.take(3)?.toList() ?: emptyList()
+                                    val neventId = Nip19.neventEncode(
+                                        eventId = event.id.hexToByteArray(),
+                                        relays = relays,
+                                        author = event.pubkey.hexToByteArray()
+                                    )
+                                    clipboardManager.setText(AnnotatedString(neventId))
+                                } catch (_: Exception) {}
+                            }
+                        )
+                        if (event.content.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.btn_copy_note_text)) },
+                                leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    clipboardManager.setText(AnnotatedString(event.content))
+                                }
+                            )
                         }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.btn_copy_note_json)) },
-                        leadingIcon = { Icon(Icons.Outlined.DataObject, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            clipboardManager.setText(AnnotatedString(event.toJson()))
-                        }
-                    )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.btn_copy_note_json)) },
+                            leadingIcon = { Icon(Icons.Outlined.DataObject, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                clipboardManager.setText(AnnotatedString(event.toJson()))
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -593,7 +618,7 @@ fun GalleryCard(
         } else if (event.kind == 20 && imageEntries.isNotEmpty()) {
             // Picture event — always use pager for swipe support
             val firstDim = imageEntries.firstOrNull()?.dim
-            val aspectRatio = (parseAspectRatio(firstDim) ?: (4f / 3f)).coerceIn(0.5f, 2.5f)
+            val aspectRatio = (parseSafeMediaAspectRatio(firstDim) ?: (4f / 3f)).coerceIn(0.5f, 2.5f)
             val pagerState = rememberPagerState(pageCount = { imageEntries.size })
             Column {
                 HorizontalPager(
@@ -612,7 +637,7 @@ fun GalleryCard(
                             .clickable { fullScreenInitialPage = page }
                     ) {
                         AsyncImage(
-                            model = entry.url,
+                            model = com.darkwisp.app.images.displayModel(entry.url),
                             contentDescription = entry.alt ?: title,
                             contentScale = ContentScale.Crop,
                             placeholder = blurPainter,
@@ -701,7 +726,8 @@ fun GalleryCard(
                 emojiMap = emojiMap,
                 onProfileClick = onNavigateToProfile,
                 onNoteClick = onQuotedNoteClick,
-                noteActions = noteActions,
+                noteActions = contentActions,
+                    onHashtagClick = (onHashtagClick ?: contentActions?.onHashtagClick).takeUnless { privateHashtags },
                 quoteDepth = quoteDepth,
                 authorPubkey = event.pubkey,
                 modifier = Modifier,
@@ -751,7 +777,7 @@ fun GalleryCard(
                 userReactionEmojis = userReactionEmojis,
                 onRepost = onRepost,
                 onQuote = onQuote,
-                onShareAsStory = onShareAsStory,
+                onShareAsStory = sharePublicStory,
                 hasUserReposted = hasUserReposted,
                 repostCount = repostCount,
                 onZap = onZap,
@@ -884,7 +910,7 @@ fun FullScreenGalleryViewer(
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
-                    model = entry.url,
+                    model = com.darkwisp.app.images.displayModel(entry.url, full = true),
                     contentDescription = entry.alt ?: "Image ${currentPage + 1} of ${imageEntries.size}",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
@@ -1060,15 +1086,6 @@ fun FullScreenGalleryViewer(
     }
 }
 
-private fun parseAspectRatio(dim: String?): Float? {
-    if (dim == null) return null
-    val parts = dim.split("x")
-    if (parts.size != 2) return null
-    val w = parts[0].toFloatOrNull() ?: return null
-    val h = parts[1].toFloatOrNull() ?: return null
-    if (h == 0f) return null
-    return w / h
-}
 
 private fun formatGalleryTimestamp(epoch: Long): String {
     val now = System.currentTimeMillis()

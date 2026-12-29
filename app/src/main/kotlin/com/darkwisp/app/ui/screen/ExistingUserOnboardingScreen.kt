@@ -1,8 +1,16 @@
 package com.darkwisp.app.ui.screen
 
+import android.animation.ValueAnimator
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.graphicsLayer
+import com.darkwisp.app.ui.component.StartupPigment
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,7 +31,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,7 +44,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -45,35 +51,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.darkwisp.app.R
 import com.darkwisp.app.viewmodel.FeedViewModel
+import com.darkwisp.app.viewmodel.QuickFollow
+import com.darkwisp.app.viewmodel.QuickProfile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material3.Icon
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+
+internal fun welcomeFade(time: Float, start: Int, end: Int): Float =
+    FastOutSlowInEasing.transform(((time - start) / (end - start)).coerceIn(0f, 1f))
 
 private enum class OnboardingStep {
-    WELCOME, DECENTRALIZATION, LONG_PRESS_DEMO, NWC_SETUP, WAITING
+    WELCOME, DECENTRALIZATION, QUICK_FOLLOW, NWC_SETUP, WAITING
 }
-
-private val UTXO_PICTURE: String? = null  // Generic avatar — avoids stale relay images
 
 @Composable
 fun ExistingUserOnboardingScreen(
@@ -93,11 +82,43 @@ fun ExistingUserOnboardingScreen(
     var stepIndex by rememberSaveable { mutableIntStateOf(0) }
     val currentStep = OnboardingStep.entries[stepIndex]
 
+    val generation by feedViewModel.accountGeneration.collectAsState()
+    val switching by feedViewModel.accountSwitching.collectAsState()
+    val owner = remember(feedViewModel, generation, switching) {
+        if (switching) null else feedViewModel.getUserPubkey()
+    }
+    var suggestions by remember(owner) { mutableStateOf<List<QuickProfile>?>(QuickFollow.roster(owner)) }
+    val discover = currentStep.ordinal <= OnboardingStep.QUICK_FOLLOW.ordinal
+    LaunchedEffect(owner, discover) {
+        if (discover) {
+            suggestions = try {
+                if (owner == null) emptyList() else QuickFollow.suggestions(feedViewModel, owner)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                QuickFollow.roster(owner)
+            }
+        }
+    }
+
+    val intro = remember {
+        Animatable(if (currentStep == OnboardingStep.WELCOME && ValueAnimator.areAnimatorsEnabled()) 0f else 1500f)
+    }
+    LaunchedEffect(currentStep) {
+        if (currentStep == OnboardingStep.WELCOME && intro.value == 0f) {
+            intro.animateTo(1500f, tween(1500, easing = LinearEasing))
+        } else {
+            intro.snapTo(1500f)
+        }
+    }
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
+        StartupPigment { (intro.value / 700f).coerceIn(0f, 1f) }
         AnimatedContent(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding(),
             targetState = currentStep,
             transitionSpec = {
                 (fadeIn(
@@ -116,14 +137,20 @@ fun ExistingUserOnboardingScreen(
         ) { step ->
             when (step) {
                 OnboardingStep.WELCOME -> WelcomeStep(
+                    elapsed = { intro.value },
                     onContinue = { stepIndex = OnboardingStep.DECENTRALIZATION.ordinal }
                 )
                 OnboardingStep.DECENTRALIZATION -> DecentralizationStep(
-                    onContinue = { stepIndex = OnboardingStep.LONG_PRESS_DEMO.ordinal }
+                    onContinue = { stepIndex = OnboardingStep.QUICK_FOLLOW.ordinal }
                 )
-                OnboardingStep.LONG_PRESS_DEMO -> LongPressDemoStep(
-                    onContinue = { stepIndex = OnboardingStep.NWC_SETUP.ordinal }
-                )
+                OnboardingStep.QUICK_FOLLOW -> androidx.compose.runtime.key(owner) {
+                    QuickFollowStep(
+                        feedViewModel = feedViewModel,
+                        owner = owner,
+                        suggestions = suggestions,
+                        onContinue = { stepIndex = OnboardingStep.NWC_SETUP.ordinal }
+                    )
+                }
                 OnboardingStep.NWC_SETUP -> NwcInfoStep(
                     onContinue = { stepIndex = OnboardingStep.WAITING.ordinal }
                 )
@@ -140,8 +167,8 @@ fun ExistingUserOnboardingScreen(
 }
 
 @Composable
-private fun WelcomeStep(onContinue: () -> Unit) {
-    // Auto-advance after 3s
+private fun WelcomeStep(elapsed: () -> Float, onContinue: () -> Unit) {
+    // Preserve the original dwell and immediate tap. Loading runs independently.
     LaunchedEffect(Unit) {
         delay(3000)
         onContinue()
@@ -150,7 +177,8 @@ private fun WelcomeStep(onContinue: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(32.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 32.dp, vertical = 82.dp)
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() }
@@ -162,20 +190,26 @@ private fun WelcomeStep(onContinue: () -> Unit) {
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.fillMaxWidth()
         ) {
-            // The app's own mark, matching iOS's WelcomeStep. This used to be
-            // an AsyncImage with a null model, so it only ever rendered the
-            // generic profile placeholder.
-            Icon(
-                painter = painterResource(R.drawable.ic_wisp_logo),
-                contentDescription = stringResource(R.string.onboarding_wisp_logo),
-                tint = Color.Unspecified,
-                modifier = Modifier.size(96.dp)
-            )
-
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.graphicsLayer {
+                    val ms = elapsed()
+                    alpha = welcomeFade(ms, 800, 1500)
+                    val scale = if (ms < 1276f) 0.94f + 0.078f * welcomeFade(ms, 800, 1276)
+                        else 1f + 0.018f * (1f - welcomeFade(ms, 1276, 1500))
+                    scaleX = scale
+                    scaleY = scale
+                }
+            ) {
+                com.darkwisp.app.ui.component.PostillaBrandMark(size = 88.dp)
+                Spacer(Modifier.height(12.dp))
+                com.darkwisp.app.ui.component.PostillaWordmark(fontSize = 36.sp)
+            }
             Spacer(Modifier.height(24.dp))
 
             Text(
                 text = stringResource(R.string.onboarding_welcome_back),
+                modifier = Modifier.graphicsLayer { alpha = welcomeFade(elapsed(), 500, 1000) },
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
@@ -186,6 +220,7 @@ private fun WelcomeStep(onContinue: () -> Unit) {
 
             Text(
                 text = stringResource(R.string.onboarding_lets_get_set_up),
+                modifier = Modifier.graphicsLayer { alpha = welcomeFade(elapsed(), 1300, 1500) },
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -199,7 +234,8 @@ private fun DecentralizationStep(onContinue: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(32.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 32.dp, vertical = 82.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -235,173 +271,12 @@ private fun DecentralizationStep(onContinue: () -> Unit) {
 }
 
 @Composable
-@OptIn(ExperimentalFoundationApi::class)
-private fun LongPressDemoStep(onContinue: () -> Unit) {
-    var didLongPress by remember { mutableStateOf(false) }
-    var showFollowed by remember { mutableStateOf(false) }
-
-    // Breathing glow, 0.4 -> 0.8 over 1.5s, autoreversing — matches iOS's
-    // FollowStep, which animates the symbol's shadow opacity the same way.
-    val glow by rememberInfiniteTransition(label = "glow").animateFloat(
-        initialValue = 0.4f,
-        targetValue = 0.8f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glowAmount"
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (showFollowed) 1.1f else 1f,
-        animationSpec = spring(dampingRatio = 0.7f),
-        label = "followScale"
-    )
-
-    // "Followed!" is transient on iOS — it reverts after a second while
-    // didLongPress stays set, so Continue remains enabled.
-    LaunchedEffect(showFollowed) {
-        if (showFollowed) {
-            delay(1000)
-            showFollowed = false
-        }
-    }
-
-    val primary = MaterialTheme.colorScheme.primary
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            // Generic figure rather than a real account: the press is a
-            // simulation and must not read as following someone specific.
-            Box(contentAlignment = Alignment.Center) {
-                // Halo is a sibling behind the avatar, not a modifier on it:
-                // drawn on the avatar it lands inside clip(CircleShape) and
-                // gets sheared off at the rim into a hard edge. On its own
-                // larger box it can fade out past the avatar, which is what
-                // iOS's shadow(radius: 20) does.
-                Box(
-                    modifier = Modifier
-                        .size(168.dp)
-                        .drawBehind {
-                            val r = size.minDimension / 2f
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(primary.copy(alpha = glow), Color.Transparent),
-                                    center = center,
-                                    radius = r
-                                ),
-                                radius = r
-                            )
-                        }
-                )
-
-                // No clip and no background: the vector draws its own circle
-                // with a soft antialiased edge, and nothing renders a tap
-                // target. The press area is bounded in code instead —
-                // AccountCircle fills 20 of its 24-unit viewport, so the
-                // drawn circle's radius is 20/24 of the box's half-width, and
-                // long-presses outside that are ignored.
-                Icon(
-                    imageVector = Icons.Filled.AccountCircle,
-                    contentDescription = null,
-                    tint = primary,
-                    modifier = Modifier
-                        .size(88.dp)
-                        .scale(scale)
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onLongPress = { offset ->
-                                    val centre = Offset(size.width / 2f, size.height / 2f)
-                                    val drawnRadius = size.width / 2f * (20f / 24f)
-                                    if ((offset - centre).getDistance() <= drawnRadius) {
-                                        showFollowed = true
-                                        didLongPress = true
-                                    }
-                                }
-                            )
-                        }
-                )
-            }
-
-            Spacer(Modifier.height(24.dp))
-
-            AnimatedVisibility(visible = showFollowed) {
-                Text(
-                    text = stringResource(R.string.onboarding_followed),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = primary
-                )
-            }
-
-            Text(
-                text = stringResource(R.string.onboarding_quick_follow),
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(Modifier.height(24.dp))
-
-            Text(
-                text = stringResource(R.string.onboarding_long_press_hint),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-
-            AnimatedVisibility(visible = !didLongPress) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Spacer(Modifier.height(24.dp))
-                    Text(
-                        text = stringResource(R.string.onboarding_try_it),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = primary
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(40.dp))
-
-            // Matches iOS: always on screen, dimmed and inert until the
-            // gesture has been tried.
-            Button(
-                onClick = onContinue,
-                enabled = didLongPress,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (didLongPress) 1f else 0.4f)
-            ) {
-                Text(stringResource(R.string.btn_continue))
-            }
-
-            // Not in iOS. Without it, a disabled Continue plus the screen's
-            // BackHandler leaves anyone who can't perform a long-press with
-            // no way off this step. Once the gesture has landed Continue is
-            // live, so the escape hatch has nothing left to do.
-            AnimatedVisibility(visible = !didLongPress) {
-                TextButton(onClick = onContinue) {
-                    Text(stringResource(R.string.btn_skip))
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun NwcInfoStep(onContinue: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(32.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 32.dp, vertical = 82.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -491,7 +366,8 @@ private fun WaitingStep(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(32.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 32.dp, vertical = 82.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(

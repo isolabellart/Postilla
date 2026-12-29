@@ -1,0 +1,9 @@
+<resources>
+    <string name="profile_web_label">ウェブサイトまたはストア</string>
+    <string name="profile_web_help">ウェブサイトまたは Bancarella のアドレスを入力してください。空欄にすると Nostr のストアを使用します。</string>
+    <string name="profile_website">ウェブサイト</string>
+    <string name="profile_no_articles">公開された記事はありません</string>
+    <string name="rail_unseen">未閲覧のストーリー</string>
+    <string name="rail_seen">閲覧済みのストーリー</string>
+    <string name="profile_save_error">プロフィールを保存できませんでした。再読み込みしてからもう一度お試しください。</string>
+</resources>

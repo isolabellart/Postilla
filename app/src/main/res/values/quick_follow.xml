@@ -1,0 +1,6 @@
+<resources>
+    <string name="quick_follow_hint">Long-press a profile picture, then confirm to follow.</string>
+    <string name="quick_follow_empty">No suggestions right now. You can continue.</string>
+    <string name="quick_follow_public">Following this profile will update your public list on Nostr.</string>
+    <string name="quick_follow_unconfirmed">Follow not confirmed. Check your list before trying again.</string>
+</resources>

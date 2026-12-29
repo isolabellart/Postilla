@@ -122,6 +122,12 @@ class RemoteSigner(
         return signEventViaIntent(eventJson, unsigned)
     }
 
+    /** No intent fallback: background work must never interrupt the user. */
+    internal suspend fun signEventSilently(kind: Int, content: String, tags: List<List<String>>): NostrEvent? {
+        val unsigned = NostrEvent.createUnsigned(pubkeyHex, kind, content, tags, System.currentTimeMillis() / 1000)
+        return tryContentResolverSign(unsigned.toJson(), unsigned)
+    }
+
     override suspend fun nip44Encrypt(plaintext: String, peerPubkeyHex: String): String {
         return tryContentResolver("NIP44_ENCRYPT", plaintext, peerPubkeyHex)
             ?: nip44ViaIntent("nip44_encrypt", plaintext, peerPubkeyHex)
@@ -161,7 +167,6 @@ class RemoteSigner(
     ): NostrEvent? = withContext(Dispatchers.IO) {
         val uri = Uri.parse("content://${signerPackage}.SIGN_EVENT")
         val projection = arrayOf(eventJson, "", npub)
-        android.util.Log.d("RemoteSigner", "tryContentResolverSign: uri=$uri, npub=$npub, kind=${unsigned.kind}")
         val cursor = contentResolver.query(uri, projection, null, null, null)
             ?: return@withContext null // no cursor → need intent fallback
 
@@ -191,7 +196,6 @@ class RemoteSigner(
     ): String? = withContext(Dispatchers.IO) {
         val uri = Uri.parse("content://${signerPackage}.$method")
         val projection = arrayOf(data, peerPubkey, npub)
-        android.util.Log.d("RemoteSigner", "tryContentResolver: uri=$uri, method=$method")
         val cursor = contentResolver.query(uri, projection, null, null, null)
             ?: return@withContext null
 
@@ -218,7 +222,6 @@ class RemoteSigner(
         val intent = buildSignerIntent("nostrsigner:$eventJson", "sign_event") {
             putExtra("id", unsigned.id)
         }
-        android.util.Log.d("RemoteSigner", "signEventViaIntent: kind=${unsigned.kind}")
         return when (val result = SignerIntentBridge.requestSign(intent)) {
             is SignResult.Success -> {
                 if (!result.event.isNullOrBlank()) {
@@ -246,7 +249,6 @@ class RemoteSigner(
         val intent = buildSignerIntent("nostrsigner:$data", type) {
             putExtra("pubkey", peerPubkeyHex)
         }
-        android.util.Log.d("RemoteSigner", "nip44ViaIntent: type=$type")
         // Retry ContentResolver under the mutex — a prior intent may have granted permission
         // since our initial CR attempt, avoiding a redundant Amber popup.
         val result = SignerIntentBridge.requestSignWithRetry(intent) {

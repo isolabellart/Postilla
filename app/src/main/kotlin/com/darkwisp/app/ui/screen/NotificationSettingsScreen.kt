@@ -25,13 +25,13 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +58,7 @@ fun NotificationSettingsScreen(
     readRelays: List<String>,
     dmRelays: List<String>,
     notifiedNip29Groups: List<Pair<String, String>>,
+    inlineControls: Boolean = false,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -94,10 +95,10 @@ fun NotificationSettingsScreen(
                 notifiedNip29Groups = notifiedNip29Groups
             )
             config = next
-            if (next.enabled) NotificationServiceController.apply(context, next)
+            if (!inlineControls && next.enabled) NotificationServiceController.apply(context, next)
         } else {
             config = NotificationServiceController.load(context).copy(enabled = false, userPubkey = "")
-            NotificationServiceController.apply(context, config)
+            if (!inlineControls) NotificationServiceController.apply(context, config)
         }
     }
 
@@ -131,6 +132,32 @@ fun NotificationSettingsScreen(
         stringResource(R.string.notifications_battery_restricted)
     }
 
+    if (inlineControls) {
+        // Opening a category is read-only. Refresh OS grants when returning from Settings.
+        androidx.lifecycle.compose.LifecycleResumeEffect(userPubkey) {
+            permissionGranted = hasNotificationPermission(context)
+            notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+            onPauseOrDispose {}
+        }
+        R1Check(R.string.notifications_background_title, config.enabled, userPubkey.isNotBlank(), ::onBackgroundToggle)
+        if (!permissionGranted || !notificationsEnabled) {
+            Text(stringResource(R.string.notifications_permission_required), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error)
+        }
+        R1Check(R.string.notifications_mentions, config.mentions, config.enabled) { save(config.copy(mentions = it)) }
+        R1Check(R.string.notifications_replies, config.replies, config.enabled) { save(config.copy(replies = it)) }
+        R1Check(R.string.notifications_reactions, config.reactions, config.enabled) { save(config.copy(reactions = it)) }
+        R1Check(R.string.notifications_direct_messages, config.directMessages, config.enabled) { save(config.copy(directMessages = it)) }
+        if (config.directMessages && dmRelays.isEmpty()) {
+            Text(stringResource(R.string.notifications_nip17_relays_missing), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error)
+        }
+        R1Check(R.string.notifications_zaps, config.zaps, config.enabled) { save(config.copy(zaps = it)) }
+        R1Check(R.string.notifications_reposts, config.reposts, config.enabled) { save(config.copy(reposts = it)) }
+        R1Link(R.string.notifications_open_system_settings) { openAppNotificationSettings(context) }
+        return
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -150,7 +177,7 @@ fun NotificationSettingsScreen(
         }
     ) { padding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp).padding(bottom = 112.dp),
+            modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp).padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             PreferenceSwitch(

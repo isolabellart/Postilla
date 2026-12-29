@@ -37,14 +37,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -180,7 +180,7 @@ fun MarketplaceEditorScreen(
         }
     ) { padding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(bottom = 88.dp),
+            modifier = Modifier.fillMaxSize().padding(padding).padding(bottom = 0.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(
@@ -189,7 +189,7 @@ fun MarketplaceEditorScreen(
             ) {
                 androidx.compose.foundation.lazy.LazyColumn(
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 112.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     item {
@@ -354,6 +354,10 @@ fun MarketplaceEditorScreen(
                                     signer?.pubkeyHex == existingEvent.pubkey,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
+                                com.darkwisp.app.ui.component.FormaIcon(
+                                    androidx.compose.ui.res.painterResource(R.drawable.studio01_i076),
+                                    null, tint = MaterialTheme.colorScheme.error
+                                )
                                 Text(
                                     stringResource(R.string.marketplace_withdraw_listing),
                                     color = MaterialTheme.colorScheme.error
@@ -489,11 +493,12 @@ fun MarketplaceEditorScreen(
                                 )
                                 // All newly saved Marketplace listings use the canonical NIP-99 kind.
                                 val eventKind = Nip99.KIND_LISTING
-                                val latestKnownCreatedAt = eventRepository.findAddressableEvent(
-                                    kind = eventKind,
-                                    author = signer.pubkeyHex,
-                                    dTag = dTag
-                                )?.created_at
+                                val latestKnownCreatedAt = withContext(Dispatchers.IO) {
+                                    Nip01EventOrder.newest(listOfNotNull(
+                                        eventRepository.findAddressableEvent(eventKind, signer.pubkeyHex, dTag),
+                                        eventRepository.findPersistedMarketplaceListing(eventKind, signer.pubkeyHex, dTag)
+                                    ))?.created_at
+                                }
                                 val previousCreatedAt = listOfNotNull(
                                     existingEvent?.takeIf { Nip99.isOwnedListing(it, signer.pubkeyHex) }?.created_at,
                                     latestKnownCreatedAt
@@ -523,19 +528,24 @@ fun MarketplaceEditorScreen(
                                     )
                                 }
 
-                                publishMarketplaceEvent(relayPool, event, context)
+                                val publication = publishMarketplaceListingWithCoverage(relayPool, event, context)
                                 newListingConfirmed = true
+                                // Cache the accepted signed revision before any legacy cleanup.
+                                // The shared database must have it before switching accounts.
+                                eventRepository.addEvent(event)
+                                withContext(Dispatchers.IO) { eventRepository.eventPersistence?.flush() }
                                 if (legacyDeletionEvent != null) {
                                     // NIP-09 is best-effort across the relay network. We require
                                     // confirmation before hiding the old item locally.
                                     publishMarketplaceEvent(relayPool, legacyDeletionEvent, context)
                                     eventRepository.addEvent(legacyDeletionEvent)
+                                    withContext(Dispatchers.IO) { eventRepository.eventPersistence?.flush() }
                                 }
-                                eventRepository.addEvent(event)
                                 Toast.makeText(
                                     context,
                                     context.getString(
-                                        if (isEditing) R.string.marketplace_update_confirmed
+                                        if (!publication.sharedConfirmed) R.string.marketplace_publish_partial
+                                        else if (isEditing) R.string.marketplace_update_confirmed
                                         else R.string.marketplace_publish_confirmed
                                     ),
                                     Toast.LENGTH_LONG

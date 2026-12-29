@@ -1,5 +1,7 @@
 package com.darkwisp.app.relay
 
+import com.darkwisp.app.performance.PerformanceStats
+
 import android.content.SharedPreferences
 import android.util.Log
 import android.util.LruCache
@@ -36,6 +38,8 @@ internal fun <T : Any> removeIfExpectedInstance(
     expected: T
 ): Boolean = relays.remove(url, expected)
 data class RelayEoseSignal(val subscriptionId: String, val relayUrl: String)
+
+data class RelayDisplay(val url: String, val connected: Boolean, val connecting: Boolean, val eoseMillis: Long?, val canBrowse: Boolean)
 data class PublishResult(val relayUrl: String, val eventId: String, val accepted: Boolean, val message: String)
 data class PublishOutcome(val sentCount: Int, val confirmed: Boolean)
 data class BroadcastState(val accepted: Int, val sent: Int)
@@ -92,7 +96,9 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     fun rekeyAuthPrefs(newPrefs: SharedPreferences?) {
         synchronized(authLock) {
             clearAccountAuthState()
+            discovery.shutdown()
             prefs = newPrefs
+            discovery = publicDiscovery()
             newPrefs?.getStringSet(PREF_APPROVED_AUTH_RELAYS, emptySet())?.let { userApprovedAuthRelays.addAll(it) }
         }
     }
@@ -113,7 +119,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     private val ephemeralLastUsed = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val relayCooldowns = java.util.concurrent.ConcurrentHashMap<String, Long>()
     @Volatile private var pinnedRelayUrls = emptySet<String>()
-    private var blockedUrls = emptySet<String>()
+    @Volatile private var blockedUrls = emptySet<String>()
     fun getBlockedUrls(): Set<String> = blockedUrls
 
     // --- Local relay ---
@@ -216,6 +222,13 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
         cacheWeightOf = ::estimateNostrEventCacheWeightBytes,
         verify = NostrEvent::verifySignature
     )
+    private fun publicDiscovery() = RelayDiscovery(this, prefs, { url ->
+        relays.firstOrNull { it.config.read && it.isConnected && it.config.url == url }
+    }, signatureVerifier::verify)
+
+    @Volatile internal var discovery = publicDiscovery()
+        private set
+
     val subscriptionTracker = SubscriptionTracker()
     private val seenEvents = LruCache<String, Boolean>(10000)
     private val seenLock = Any()
@@ -242,6 +255,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     /** Signing lambda for NIP-42 AUTH, guarded by [authLock]. */
     private var authSigner: (suspend (relayUrl: String, challenge: String) -> NostrEvent)? = null
     private val authSessions = mutableMapOf<String, PendingAuthRequest>()
+    private val pendingAuthIds = mutableMapOf<String, String>()
     private val authenticatedRelays = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /**
@@ -272,6 +286,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
 
     private fun clearAuthSessions() {
         synchronized(authLock) {
+            pendingAuthIds.clear()
             authSessions.clear()
             authenticatedRelays.clear()
             _pendingAuthRequest.value = null
@@ -280,6 +295,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
 
     private fun clearRelayAuthSession(url: String) {
         synchronized(authLock) {
+            pendingAuthIds.remove(url)
             authSessions.remove(url)
             authenticatedRelays.remove(url)
             if (_pendingAuthRequest.value?.relayUrl == url) _pendingAuthRequest.value = null
@@ -297,10 +313,9 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
                 // A suspended external signer may return after account switch or disconnect.
                 if (authSigner !== signer || authSessions[request.relayUrl] !== request ||
                     relayIndex[request.relayUrl] !== relay || !relay.isConnected) return
-                if (relay.send(ClientMessage.auth(event))) {
-                    authenticatedRelays.add(request.relayUrl)
-                    _authCompleted.tryEmit(request.relayUrl)
-                }
+                // A successful WebSocket enqueue does not mean NIP-42 accepted.
+                pendingAuthIds[request.relayUrl] = event.id
+                if (!relay.send(ClientMessage.auth(event))) pendingAuthIds.remove(request.relayUrl)
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -340,6 +355,8 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
 
     private val _connectedCount = MutableStateFlow(0)
     val connectedCount: StateFlow<Int> = _connectedCount
+    private val _relayDisplay = MutableStateFlow<List<RelayDisplay>>(emptyList())
+    val relayDisplay: StateFlow<List<RelayDisplay>> = _relayDisplay
 
     private val _authCompleted = MutableSharedFlow<String>(extraBufferCapacity = 16)
     /** Emits the relay URL after successful NIP-42 AUTH. */
@@ -348,8 +365,8 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     private val _publishResults = MutableSharedFlow<PublishResult>(extraBufferCapacity = 64)
     val publishResults: SharedFlow<PublishResult> = _publishResults
 
-    private val _broadcastState = MutableStateFlow<BroadcastState?>(null)
-    val broadcastState: StateFlow<BroadcastState?> = _broadcastState
+    private val progress = PublishProgress()
+    val broadcastState: StateFlow<BroadcastState?> = progress.state
 
     private val _consoleLog = MutableStateFlow<List<ConsoleLogEntry>>(emptyList())
     val consoleLog: StateFlow<List<ConsoleLogEntry>> = _consoleLog
@@ -482,14 +499,14 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     fun sendToDmRelays(message: String) {
         val subId = extractSubId(message)
         for (relay in dmRelays) {
-            if (subId != null) trackSubscription(relay.config.url, subId, message)
-            relay.send(message)
+            sendOrTrack(relay, subId, message)
         }
     }
 
     fun hasDmRelays(): Boolean = dmRelays.isNotEmpty()
 
     private fun wireByteTracking(relay: Relay) {
+        relay.onConnectionAttemptChanged = { updateRelayDisplay() }
         relay.onBytesReceived = { url, size ->
             if (appIsActive) healthTracker?.onBytesReceived(url, size)
         }
@@ -521,9 +538,13 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
             relay.messages.collect { msg ->
                 when (msg) {
                     is RelayMessage.EventMsg -> {
+                        // Scoped discovery validates and consumes its own ordered frames.
+                        if (msg.subscriptionId.startsWith("srd-")) return@collect
                         // Validate independently of delivery dedup, including bypass subscriptions.
                         // Awaiting admission/results also preserves EVENT-before-EOSE ordering.
+                        if (!com.darkwisp.app.performance.RuntimePolicy.current(msg.event, System.currentTimeMillis() / 1000)) return@collect
                         if (!signatureVerifier.verify(msg.event)) {
+                            PerformanceStats.invalid()
                             Log.w("RelayPool", "Invalid signature: id=${msg.event.id.take(12)} kind=${msg.event.kind} relay=${relay.config.url}")
                             return@collect
                         }
@@ -543,6 +564,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
                                 }
                             }
                         }
+                        PerformanceStats.event(shouldEmit)
                         if (shouldEmit) {
                             if (msg.event.kind == 1018) {
                                 Log.d("POLL", "[Pool] emit kind 1018 id=${msg.event.id.take(12)} sub=${msg.subscriptionId} relay=${relay.config.url}")
@@ -554,7 +576,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
                             if (localRelay != null && relay !== localRelay && shouldForwardToLocalRelay(msg.event)) {
                                 localRelay?.send(ClientMessage.event(msg.event))
                             }
-                            subEventCounts.getOrPut(msg.subscriptionId) { java.util.concurrent.atomic.AtomicInteger(0) }.incrementAndGet()
+                            if (subStartTimes.containsKey(msg.subscriptionId)) subEventCounts.getOrPut(msg.subscriptionId) { java.util.concurrent.atomic.AtomicInteger(0) }.incrementAndGet()
                             if (msg.subscriptionId.startsWith("feed")) {
                                 val count = ++feedEventCounter
                                 if (count == 1 || count % 50 == 0) {
@@ -572,13 +594,25 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
                     }
                     is RelayMessage.Eose -> {
                         val count   = subEventCounts[msg.subscriptionId]?.get() ?: 0
-                        val elapsed = subStartTimes[msg.subscriptionId]?.let { System.currentTimeMillis() - it } ?: -1L
+                        val elapsed = subStartTimes[msg.subscriptionId]?.let { android.os.SystemClock.elapsedRealtime() - it } ?: -1L
+                        PerformanceStats.eose(elapsed)
+                        if (relay.publicFeedTiming.completed(msg.subscriptionId, android.os.SystemClock.elapsedRealtime())) updateRelayDisplay()
                         Log.d("SUBLOG", "EOSE sub=${msg.subscriptionId} relay=${relay.config.url}: $count events in ${elapsed}ms")
                         _eoseSignals.tryEmit(msg.subscriptionId)
                         _relayEoseSignals.tryEmit(RelayEoseSignal(msg.subscriptionId, relay.config.url))
                         unsupportedCounts.remove(relay.config.url) // Relay works, clear counter
                     }
                     is RelayMessage.Ok -> {
+                        val url = relay.config.url
+                        synchronized(authLock) {
+                            if (relayIndex[url] === relay && pendingAuthIds[url] == msg.eventId) {
+                                pendingAuthIds.remove(url)
+                                if (msg.accepted) {
+                                    authenticatedRelays.add(url)
+                                    _authCompleted.tryEmit(url)
+                                }
+                            }
+                        }
                         _publishResults.tryEmit(PublishResult(
                             relayUrl = relay.config.url,
                             eventId = msg.eventId,
@@ -734,9 +768,23 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
         val total = permanent + dm + group + ephemeral
         val prev = _connectedCount.value
         _connectedCount.value = total
+        updateRelayDisplay()
+        if (PerformanceStats.preview) PerformanceStats.connections = total
         if (total != prev) {
             Log.d("RLC", "[Pool] connectedCount $prev → $total (persistent=$permanent/${relays.size} dm=$dm/${dmRelays.size} group=$group/${groupRelays.size} ephemeral=$ephemeral/${ephemeralRelays.size}) appIsActive=$appIsActive")
         }
+    }
+
+    // Header and panel derive from one immutable URL-deduplicated snapshot. Do not
+    // change the historical socket count used by reconnect policy or other callers.
+    private fun updateRelayDisplay() {
+        val all = relays + dmRelays + groupRelays.values + ephemeralRelays.values
+        // Never start public feed subscriptions on a private-only DM or group relay.
+        val browsable = relays.filter { it.config.read }.mapTo(HashSet()) { it.config.url }
+        _relayDisplay.value = all.groupBy { it.config.url }.map { (url, sockets) ->
+            val connected = sockets.filter { it.isConnected }
+            RelayDisplay(url, connected.isNotEmpty(), connected.isEmpty() && sockets.any { it.isConnecting }, connected.firstNotNullOfOrNull { it.publicFeedTiming.millis }, url in browsable)
+        }.sortedBy { it.url }
     }
 
     fun getAllConnectedUrls(): List<String> {
@@ -985,8 +1033,24 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
 
             cleanupEphemeralRelays()
             if (ephemeralRelays.size >= MAX_EPHEMERAL) {
-                Log.w("RLC", "[Pool] Marketplace write relay skipped: ephemeral capacity reached ($url)")
-                continue
+                // Reclaim only an idle, non-target temporary socket; never evict a
+                // live subscription or a requested Marketplace writer to publish.
+                val idle = ephemeralLastUsed.entries
+                    .filter { it.key !in requested && activeSubscriptions[it.key].isNullOrEmpty() }
+                    .minByOrNull { it.value }?.key
+                if (idle != null) {
+                    ephemeralRelays.remove(idle)?.disconnect()
+                    ephemeralLastUsed.remove(idle)
+                    relayIndex.remove(idle)
+                    cancelRelayJobs(idle)
+                    activeSubscriptions.remove(idle)
+                    subscriptionTracker.untrackRelay(idle)
+                    authenticatedRelays.remove(idle)
+                }
+                if (ephemeralRelays.size >= MAX_EPHEMERAL) {
+                    Log.w("RLC", "[Pool] Marketplace write relay skipped: ephemeral capacity reached ($url)")
+                    continue
+                }
             }
 
             val relay = Relay(RelayConfig(url, read = true, write = true), clientProvider, scope)
@@ -1047,77 +1111,69 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
      * Updates [broadcastState] as relays respond, then auto-clears after all respond or timeout.
      */
     fun trackPublish(eventId: String, sentCount: Int) {
-        _broadcastState.value = BroadcastState(accepted = 0, sent = sentCount)
-        scope.launch {
-            var accepted = 0
-            var received = 0
-            withTimeoutOrNull(5000L) {
-                _publishResults
-                    .filter { it.eventId == eventId }
-                    .collect {
-                        if (it.accepted) accepted++
-                        received++
-                        _broadcastState.value = BroadcastState(accepted = accepted, sent = sentCount)
-                        if (received >= sentCount) return@collect
+        if (sentCount <= 0) return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val ticket = progress.begin()
+            try {
+                progress.update(ticket, 0, sentCount)
+                val seen = mutableSetOf<String>()
+                val accepted = mutableSetOf<String>()
+                withTimeoutOrNull(5_000L) {
+                    publishResults.first { result ->
+                        if (result.eventId != eventId) return@first false
+                        seen.add(result.relayUrl)
+                        if (result.accepted) accepted.add(result.relayUrl)
+                        progress.update(ticket, accepted.size, sentCount)
+                        seen.size >= sentCount
                     }
+                }
+                delay(1_500L)
+            } finally {
+                progress.finish(ticket)
             }
-            delay(1500)
-            _broadcastState.value = null
         }
     }
 
-    /**
-     * Runs [send] and waits for the first accepted NIP-20 OK for [eventId].
-     *
-     * The OK collector is started BEFORE [send] runs so a fast acknowledgment
-     * cannot be missed. While waiting it also drives [broadcastState] for the
-     * broadcast pill, replacing [trackPublish] for callers of this method.
-     *
-     * Returns the sent count from [send] plus whether any relay accepted the
-     * event within [timeoutMs]. An unconfirmed outcome means no relay
-     * acknowledged the event; with a half-open socket (e.g. after device
-     * sleep) OkHttp still reports the enqueue as successful, so this is the
-     * only reliable delivery signal.
-     */
+    // Retry only the same encrypted event after a matching AUTH OK, and only
+    // while the sender and the recipient's kind-10050 directory are unchanged.
+    suspend fun publishToInboxWithAuth(
+        eventId: String,
+        inbox: List<String>,
+        timeoutMs: Long,
+        permitted: () -> Boolean,
+        send: (String) -> Boolean
+    ): PublishOutcome = kotlinx.coroutines.coroutineScope {
+        val targets = inbox.toSet()
+        if (targets.isEmpty() || !permitted()) return@coroutineScope PublishOutcome(0, false)
+        val retried = mutableSetOf<String>()
+        val auth = launch(start = CoroutineStart.UNDISPATCHED) {
+            authCompleted.collect { url ->
+                if (url in targets && permitted() && retried.add(url)) send(url)
+            }
+        }
+        try {
+            publishWithConfirmation(eventId, timeoutMs, showProgress = false, targets = targets) {
+                targets.count { url ->
+                    if (!permitted()) false else {
+                        markDmDeliveryTarget(url)
+                        send(url)
+                    }
+                }
+            }
+        } finally {
+            auth.cancel()
+        }
+    }
+
     suspend fun publishWithConfirmation(
         eventId: String,
         timeoutMs: Long = PUBLISH_OK_TIMEOUT_MS,
+        showProgress: Boolean = true,
+        targets: Set<String>? = null,
         send: suspend () -> Int
-    ): PublishOutcome {
-        val firstAccepted = CompletableDeferred<Unit>()
-        var accepted = 0
-        var sent = 0
-        val collector = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            publishResults
-                .filter { it.eventId == eventId }
-                .collect { result ->
-                    if (result.accepted) {
-                        accepted++
-                        if (!firstAccepted.isCompleted) firstAccepted.complete(Unit)
-                    }
-                    _broadcastState.value = BroadcastState(accepted = accepted, sent = sent)
-                }
-        }
-        sent = send()
-        if (sent == 0) {
-            collector.cancel()
-            return PublishOutcome(0, false)
-        }
-        _broadcastState.value = BroadcastState(accepted = accepted, sent = sent)
-        val confirmed = withTimeoutOrNull(timeoutMs) {
-            firstAccepted.await()
-            true
-        } ?: false
-        // Keep counting straggler OKs for the pill briefly, then clear it
-        // (mirrors trackPublish's lifecycle).
-        scope.launch {
-            delay(4000)
-            collector.cancel()
-            delay(1500)
-            _broadcastState.value = null
-        }
-        return PublishOutcome(sent, confirmed)
-    }
+    ): PublishOutcome = progress.awaitConfirmation(
+        publishResults, eventId, timeoutMs, showProgress, targets, send
+    )
 
     /**
      * Force-reconnects all write relays by tearing down their sockets and
@@ -1153,14 +1209,13 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
                 if (subId != null) {
                     if (!subscriptionTracker.hasCapacity(relay.config.url, subId)) continue
                     subscriptionTracker.track(relay.config.url, subId)
-                    trackSubscription(relay.config.url, subId, message)
                 }
-                relay.send(message)
+                sendOrTrack(relay, subId, message)
                 sentCount++
             }
         }
         if (subId != null) {
-            logSubStart(subId, message)
+            logSubStart(subId)
             Log.d("RLC", "[Pool] sendToReadRelays sub=$subId → $sentCount relays")
         }
     }
@@ -1172,13 +1227,12 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
             if (subId != null) {
                 if (!subscriptionTracker.hasCapacity(relay.config.url, subId)) continue
                 subscriptionTracker.track(relay.config.url, subId)
-                trackSubscription(relay.config.url, subId, message)
             }
-            relay.send(message)
+            sendOrTrack(relay, subId, message)
             sentCount++
         }
         if (subId != null) {
-            logSubStart(subId, message)
+            logSubStart(subId)
             Log.d("RLC", "[Pool] sendToAll sub=$subId → $sentCount relays")
         }
     }
@@ -1204,9 +1258,8 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
                 if (subId != null) {
                     if (!subscriptionTracker.hasCapacity(relay.config.url, subId)) continue
                     subscriptionTracker.track(relay.config.url, subId)
-                    trackSubscription(relay.config.url, subId, message)
                 }
-                relay.send(message)
+                sendOrTrack(relay, subId, message)
                 sentCount++
             }
         }
@@ -1217,14 +1270,13 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
                 if (subId != null) {
                     if (!subscriptionTracker.hasCapacity(relay.config.url, subId)) continue
                     subscriptionTracker.track(relay.config.url, subId)
-                    trackSubscription(relay.config.url, subId, message)
                 }
-                relay.send(message)
+                sendOrTrack(relay, subId, message)
                 sentCount++
             }
         }
         if (subId != null) {
-            logSubStart(subId, message)
+            logSubStart(subId)
             Log.d("RLC", "[Pool] sendToTopRelays sub=$subId → $sentCount/$maxRelays relays")
         }
         return sentCount
@@ -1238,15 +1290,15 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
                 return
             }
             subscriptionTracker.track(url, subId)
-            trackSubscription(url, subId, message)
         }
         val relay = relayIndex[url]
         if (relay == null) {
+            if (subId != null) trackSubscription(url, subId, message)
             Log.d("RLC", "[Pool] sendToRelay($url) SKIPPED — not in relayIndex")
         } else {
-            val sent = relay.send(message)
+            val sent = sendOrTrack(relay, subId, message)
             if (subId != null) {
-                logSubStart(subId, message)
+                logSubStart(subId)
                 Log.d("RLC", "[Pool] sendToRelay($url) sub=$subId sent=$sent connected=${relay.isConnected}")
             }
         }
@@ -1260,12 +1312,20 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
         return if (end > start) message.substring(start, end) else null
     }
 
-    private fun logSubStart(subId: String, message: String) {
-        if (subStartTimes.putIfAbsent(subId, System.currentTimeMillis()) != null) return // already logged
-        // message format: ["REQ","subId",{filter...}]
-        val filterStart = 8 + subId.length + 2  // skip past ["REQ","<subId>",
-        val filterSummary = if (filterStart < message.length) message.substring(filterStart).take(300) else "(none)"
-        Log.d("SUBLOG", "NEW sub=$subId | $filterSummary")
+    private fun logSubStart(subId: String) {
+        subStartTimes.putIfAbsent(subId, android.os.SystemClock.elapsedRealtime())
+    }
+
+    private fun sendOrTrack(relay: Relay, id: String?, frame: String): Boolean {
+        val url = relay.config.url
+        if (id == null) return relay.send(frame)
+        if (relayIndex[url] !== relay) {
+            trackSubscription(url, id, frame)
+            return relay.send(frame)
+        }
+        // The pool already owns disconnected REQs. A second socket queue would
+        // replay obsolete filters and could revive a subscription after CLOSE.
+        return relay.sendTracked(id, frame) { trackSubscription(url, id, frame) }
     }
 
     /** Track a REQ message for a relay so it can be re-sent on reconnect. */
@@ -1327,9 +1387,8 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
                         return false
                     }
                     subscriptionTracker.track(url, subId)
-                    trackSubscription(url, subId, message)
                 }
-                existing.send(message)
+                sendOrTrack(existing, subId, message)
                 return true
             }
         }
@@ -1376,11 +1435,10 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
         if (subId != null) {
             if (!subscriptionTracker.hasCapacity(url, subId)) return false
             subscriptionTracker.track(url, subId)
-            trackSubscription(url, subId, message)
-            logSubStart(subId, message)
+            logSubStart(subId)
         }
         ephemeralLastUsed[url] = System.currentTimeMillis()
-        val sent = ephemeral.send(message)
+        val sent = sendOrTrack(ephemeral, subId, message)
         return sent || isNew
     }
 
@@ -1445,27 +1503,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
      * This ensures data flows immediately instead of the relay sitting idle.
      */
     private fun resyncSubscriptions(relay: Relay) {
-        val subs = activeSubscriptions[relay.config.url] ?: run {
-            Log.d("RLC", "[Pool] resync ${relay.config.url}: no tracked subscriptions")
-            return
-        }
-        // Snapshot to avoid ConcurrentModificationException — reconnectAll can clear
-        // activeSubscriptions on a different thread while we iterate here.
-        val snapshot = try { subs.entries.toList() } catch (e: Exception) {
-            Log.w("RLC", "[Pool] resync ${relay.config.url}: snapshot failed (concurrent modification)")
-            return
-        }
-        if (snapshot.isEmpty()) {
-            Log.d("RLC", "[Pool] resync ${relay.config.url}: 0 subscriptions (empty map)")
-            return
-        }
-        Log.d("RLC", "[Pool] resync ${relay.config.url}: sending ${snapshot.size} subs: ${snapshot.map { it.key }}")
-        if (DiagnosticLogger.isEnabled) {
-            DiagnosticLogger.log("RESYNC", "relay=${relay.config.url} subs=${snapshot.map { it.key }}")
-        }
-        for ((_, message) in snapshot) {
-            relay.send(message)
-        }
+        relay.replayTracked(activeSubscriptions[relay.config.url] ?: emptyMap())
     }
 
     private fun isRateLimitMessage(message: String): Boolean {
@@ -1600,6 +1638,8 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
         // Server-side subscriptions are dead — clear tracker so fresh REQs are sent
         subscriptionTracker.clear()
         activeSubscriptions.clear()
+        subStartTimes.clear()
+        subEventCounts.clear()
         // Clear all cooldowns — background failures shouldn't block reconnection
         relayCooldowns.clear()
         // Tear down and reconnect persistent relays
@@ -1849,6 +1889,9 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     }
 
     fun disconnectAll() {
+        discovery.shutdown()
+        discovery = publicDiscovery()
+        progress.reset()
         clearAuthSessions()
         relays.forEach { it.forceDisconnect() }
         relays.clear()
@@ -1868,7 +1911,10 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
         relayJobs.clear()
         subscriptionTracker.clear()
         activeSubscriptions.clear()
+        subStartTimes.clear()
+        subEventCounts.clear()
         unsupportedCounts.clear()
+        if (PerformanceStats.preview) PerformanceStats.connections = 0
         _connectedCount.value = 0
     }
 }

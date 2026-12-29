@@ -189,7 +189,7 @@ private fun ZapBoltIcon(tint: Color, size: Int) {
     val useZapBolt = com.darkwisp.app.ui.util.useBoltIcon()
     if (useZapBolt) {
         Icon(
-            painter = painterResource(R.drawable.ic_bolt),
+            painter = painterResource(R.drawable.studio01_i078),
             contentDescription = null,
             tint = tint,
             modifier = Modifier.size(size.dp)

@@ -65,7 +65,6 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         private const val PREF_NOTIFICATION_FILTER = "notification_filter"
         private const val PREF_ENABLED_NOTIF_TYPES = "enabled_notif_types"
-        private const val PREF_CHAT_ROOMS_NOTIF_ENABLED = "chat_rooms_notif_enabled"
         private val ALL_TYPES = NotificationFilter.entries.toSet()
     }
 
@@ -105,8 +104,6 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
     private val _enabledTypes = MutableStateFlow(loadEnabledTypes())
     val enabledTypes: StateFlow<Set<NotificationFilter>> = _enabledTypes
 
-    private val _chatRoomsEnabled = MutableStateFlow(settingsPrefs.getBoolean(PREF_CHAT_ROOMS_NOTIF_ENABLED, true))
-    val chatRoomsEnabled: StateFlow<Boolean> = _chatRoomsEnabled
 
     private val _filteredNotifications = MutableStateFlow<List<NotificationGroup>>(emptyList())
     val filteredNotifications: StateFlow<List<NotificationGroup>> = _filteredNotifications
@@ -290,10 +287,10 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
         NotificationType.MARKETPLACE_BOOKMARK -> null
     }
 
-    private fun isItemEnabled(item: FlatNotificationItem, enabled: Set<NotificationFilter>, chatEnabled: Boolean): Boolean {
+    private fun isItemEnabled(item: FlatNotificationItem, enabled: Set<NotificationFilter>): Boolean {
+        if (item.groupChatId != null) return false
         val filter = notifTypeToFilter(item.type) ?: return true
         if (filter !in enabled) return false
-        if (item.groupChatId != null && !chatEnabled) return false
         return true
     }
 
@@ -327,24 +324,12 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
                 dmNotifications,
                 _enabledTypes
             ) { items: List<FlatNotificationItem>, dmItems: List<FlatNotificationItem>, enabled: Set<NotificationFilter> ->
-                val chatEnabled = _chatRoomsEnabled.value
                 collapseSameActorZapSpam(
                     (items + dmItems)
-                        .filter { isItemEnabled(it, enabled, chatEnabled) }
+                        .filter { isItemEnabled(it, enabled) }
                         .sortedByDescending { it.timestamp }
                 )
             }.collect { filtered -> _filteredFlatNotifications.value = filtered }
-        }
-        // Re-filter when chat rooms toggle changes
-        viewModelScope.launch {
-            _chatRoomsEnabled.collect { chatEnabled ->
-                val enabled = _enabledTypes.value
-                _filteredFlatNotifications.value = collapseSameActorZapSpam(
-                    (flatNotifications.value + dmNotifications.value)
-                        .filter { isItemEnabled(it, enabled, chatEnabled) }
-                        .sortedByDescending { it.timestamp }
-                )
-            }
         }
     }
 
@@ -399,12 +384,6 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
         saveEnabledTypes(current)
     }
 
-    fun toggleChatRooms() {
-        val newValue = !_chatRoomsEnabled.value
-        _chatRoomsEnabled.value = newValue
-        settingsPrefs.edit().putBoolean(PREF_CHAT_ROOMS_NOTIF_ENABLED, newValue).apply()
-    }
-
     /** Show only this notification type (single atomic update, no intermediate empty state). */
     fun isolateType(type: NotificationFilter) {
         _enabledTypes.value = setOf(type)
@@ -413,16 +392,12 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun enableAll() {
         _enabledTypes.value = ALL_TYPES
-        _chatRoomsEnabled.value = true
         saveEnabledTypes(ALL_TYPES)
-        settingsPrefs.edit().putBoolean(PREF_CHAT_ROOMS_NOTIF_ENABLED, true).apply()
     }
 
     fun disableAll() {
         _enabledTypes.value = emptySet()
-        _chatRoomsEnabled.value = false
         saveEnabledTypes(emptySet())
-        settingsPrefs.edit().putBoolean(PREF_CHAT_ROOMS_NOTIF_ENABLED, false).apply()
     }
 
     private fun saveEnabledTypes(types: Set<NotificationFilter>) {
@@ -541,22 +516,22 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
 
         viewModelScope.launch(Dispatchers.Default) {
             try {
-                val recipientDmRelays = fetchRecipientDmRelays(peerPubkey, pool, repo)
-                val deliveryRelays = resolveDeliveryRelays(peerPubkey, recipientDmRelays, pool)
+                val deliveryRelays = com.darkwisp.app.repo.DmRelayLookup.fetch(
+                    peerPubkey, pool, repo, forceRefresh = true, relayListRepo = relayListRepo
+                )
+                if (deliveryRelays.isEmpty()) return@launch
 
                 if (signer != null) {
                     val wrap = Nip17.createDmReactionRemote(signer, peerPubkey, rumorId, senderPubkey, emoji)
-                    sendToDeliveryRelays(pool, deliveryRelays, ClientMessage.event(wrap))
+                    if (confirmedDelivery(pool, deliveryRelays, wrap).isEmpty()) return@launch
                     val selfWrap = Nip17.createDmReactionRemote(signer, signer.pubkeyHex, rumorId, senderPubkey, emoji)
                     if (pool.hasDmRelays()) pool.sendToDmRelays(ClientMessage.event(selfWrap))
-                    else pool.sendToWriteRelays(ClientMessage.event(selfWrap))
                 } else {
                     val keypair = keyRepo.getKeypair() ?: return@launch
                     val wrap = Nip17.createDmReaction(keypair.privkey, keypair.pubkey, peerPubkey.hexToByteArray(), rumorId, senderPubkey, emoji)
-                    sendToDeliveryRelays(pool, deliveryRelays, ClientMessage.event(wrap))
+                    if (confirmedDelivery(pool, deliveryRelays, wrap).isEmpty()) return@launch
                     val selfWrap = Nip17.createDmReaction(keypair.privkey, keypair.pubkey, keypair.pubkey, rumorId, senderPubkey, emoji)
                     if (pool.hasDmRelays()) pool.sendToDmRelays(ClientMessage.event(selfWrap))
-                    else pool.sendToWriteRelays(ClientMessage.event(selfWrap))
                 }
             } catch (e: SignerCancelledException) {
                 Log.w("NotifVM", "DM reaction signing cancelled", e)
@@ -576,8 +551,10 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
 
         viewModelScope.launch(Dispatchers.Default) {
             try {
-                val recipientDmRelays = fetchRecipientDmRelays(peerPubkey, pool, repo)
-                val deliveryRelays = resolveDeliveryRelays(peerPubkey, recipientDmRelays, pool)
+                val deliveryRelays = com.darkwisp.app.repo.DmRelayLookup.fetch(
+                    peerPubkey, pool, repo, forceRefresh = true, relayListRepo = relayListRepo
+                )
+                if (deliveryRelays.isEmpty()) return@launch
 
                 val dmPowEnabled = powPrefs?.isDmPowEnabled() == true
                 val dmDifficulty = if (dmPowEnabled) powPrefs?.getDmDifficulty() ?: 0 else 0
@@ -590,8 +567,8 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
                         message = text,
                         targetDifficulty = dmDifficulty
                     )
-                    val recipientMsg = ClientMessage.event(recipientWrap)
-                    val sentRelayUrls = sendToDeliveryRelays(pool, deliveryRelays, recipientMsg)
+                    val sentRelayUrls = confirmedDelivery(pool, deliveryRelays, recipientWrap)
+                    if (sentRelayUrls.isEmpty()) return@launch
 
                     val selfWrap = Nip17.createGiftWrapRemote(
                         signer = signer,
@@ -602,7 +579,6 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
                     )
                     val selfMsg = ClientMessage.event(selfWrap)
                     if (pool.hasDmRelays()) pool.sendToDmRelays(selfMsg)
-                    else pool.sendToWriteRelays(selfMsg)
 
                     val convKey = DmRepository.conversationKey(listOf(peerPubkey, signer.pubkeyHex))
                     val dmMsg = DmMessage(
@@ -628,8 +604,8 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
                         message = text,
                         targetDifficulty = dmDifficulty
                     )
-                    val recipientMsg = ClientMessage.event(recipientWrap)
-                    val sentRelayUrls = sendToDeliveryRelays(pool, deliveryRelays, recipientMsg)
+                    val sentRelayUrls = confirmedDelivery(pool, deliveryRelays, recipientWrap)
+                    if (sentRelayUrls.isEmpty()) return@launch
 
                     val selfWrap = Nip17.createGiftWrap(
                         senderPrivkey = keypair.privkey,
@@ -641,7 +617,6 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
                     )
                     val selfMsg = ClientMessage.event(selfWrap)
                     if (pool.hasDmRelays()) pool.sendToDmRelays(selfMsg)
-                    else pool.sendToWriteRelays(selfMsg)
 
                     val convKey = DmRepository.conversationKey(listOf(peerPubkey, senderPubkeyHex))
                     val dmMsg = DmMessage(
@@ -666,81 +641,16 @@ class NotificationsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun fetchRecipientDmRelays(
-        peerPubkey: String,
-        pool: RelayPool,
-        repo: DmRepository
-    ): List<String> {
-        repo.getCachedDmRelays(peerPubkey)?.let { return it }
-
-        val subId = "dm_relay_${peerPubkey.take(8)}"
-        val filter = Filter(
-            kinds = listOf(Nip51.KIND_DM_RELAYS),
-            authors = listOf(peerPubkey),
-            limit = 1
-        )
-        val reqMsg = ClientMessage.req(subId, filter)
-        for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
-            pool.sendToRelayOrEphemeral(url, reqMsg, skipBadCheck = true)
+    private suspend fun confirmedDelivery(
+        pool: RelayPool, targets: List<String>, event: com.darkwisp.app.nostr.NostrEvent
+    ): Set<String> {
+        if (targets.isEmpty()) return emptySet()
+        var sent = emptySet<String>()
+        val outcome = pool.publishWithConfirmation(event.id, timeoutMs = 12_000L) {
+            sent = sendToDeliveryRelays(pool, targets, ClientMessage.event(event))
+            sent.size
         }
-        pool.sendToAll(reqMsg)
-
-        val result = withTimeoutOrNull(4000L) {
-            pool.relayEvents.first { it.subscriptionId == subId }
-        }
-
-        val closeMsg = ClientMessage.close(subId)
-        for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
-            pool.sendToRelay(url, closeMsg)
-        }
-        pool.sendToAll(closeMsg)
-
-        if (result != null) {
-            val urls = Nip51.parseRelaySet(result.event)
-            if (urls.isNotEmpty()) {
-                repo.cacheDmRelays(peerPubkey, urls)
-                return urls
-            }
-        }
-        return emptyList()
-    }
-
-    private suspend fun resolveDeliveryRelays(
-        peerPubkey: String,
-        recipientDmRelays: List<String>,
-        pool: RelayPool
-    ): List<String> {
-        if (recipientDmRelays.isNotEmpty()) return recipientDmRelays
-
-        if (relayListRepo?.hasRelayList(peerPubkey) != true) {
-            fetchPeerRelayList(peerPubkey, pool)
-        }
-        relayListRepo?.getReadRelays(peerPubkey)?.takeIf { it.isNotEmpty() }?.let { return it }
-        relayListRepo?.getWriteRelays(peerPubkey)?.takeIf { it.isNotEmpty() }?.let { return it }
-        return pool.getWriteRelayUrls()
-    }
-
-    private suspend fun fetchPeerRelayList(peerPubkey: String, pool: RelayPool) {
-        val repo = relayListRepo ?: return
-        val subId = "rl_${peerPubkey.take(8)}"
-        val filter = Filter(kinds = listOf(10002), authors = listOf(peerPubkey), limit = 1)
-        val reqMsg = ClientMessage.req(subId, filter)
-        for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
-            pool.sendToRelayOrEphemeral(url, reqMsg, skipBadCheck = true)
-        }
-        pool.sendToAll(reqMsg)
-
-        val result = withTimeoutOrNull(4000L) {
-            pool.relayEvents.first { it.subscriptionId == subId }
-        }
-
-        val closeMsg = ClientMessage.close(subId)
-        for (url in RelayConfig.DEFAULT_INDEXER_RELAYS) {
-            pool.sendToRelay(url, closeMsg)
-        }
-        pool.sendToAll(closeMsg)
-
-        if (result != null) repo.updateFromEvent(result.event)
+        return if (outcome.confirmed) sent else emptySet()
     }
 
     private suspend fun sendToDeliveryRelays(

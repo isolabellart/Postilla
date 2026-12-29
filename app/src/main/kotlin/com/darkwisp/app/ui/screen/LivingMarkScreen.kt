@@ -29,14 +29,14 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
+import com.darkwisp.app.ui.component.FormaIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.darkwisp.app.ui.component.FormaTopAppBar as TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,7 +52,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -99,12 +98,16 @@ private const val LIVING_MARK_ID_TAG = "postilla_living_mark_id"
 private const val LIVING_MARK_VERSION = "v1"
 private const val LIVING_MARK_PREFS = "postilla_living_mark_cache"
 private const val LIVING_MARK_CACHE_KEY = "verified_receipts"
-private const val MAX_CACHED_LIVING_MARK_RECEIPTS = 1000
+private const val ARCHIVE = "living_mark_proofs_v2"
 
 private data class LivingMark(
     val receipt: NostrEvent,
-    val requestId: String?
+    val requestId: String?,
+    val paymentHash: String,
+    val address: String
 ) {
+    val month = java.time.Instant.ofEpochSecond(receipt.created_at)
+        .atOffset(java.time.ZoneOffset.UTC).let { java.time.YearMonth.from(it).toString() }
     val receiptId: String get() = receipt.id
     val createdAt: Long get() = receipt.created_at
 }
@@ -171,6 +174,7 @@ fun LivingMarkScreen(
         // Pin the creator's verified public identity; always read lud16 from fresh Nostr metadata.
         val resolvedPubkey = LIVING_MARK_CREATOR_PUBKEY
         recipientPubkey = resolvedPubkey
+        marks.addAll(withContext(Dispatchers.IO) { readArchive(context) })
         feedViewModel.forceProfileFetch(resolvedPubkey)
 
         withTimeoutOrNull(8_000L) {
@@ -206,18 +210,14 @@ fun LivingMarkScreen(
         recipientProfile = profile
         receiptSigningPubkey = providerKey
 
-        // Restore full signed receipts, not just cached IDs, and run the same
-        // cryptographic checks used for live relay events before displaying them.
-        val restored = loadLivingMarkReceipts(context)
-            .mapNotNull { receipt ->
-                withContext(Dispatchers.Default) {
-                    verifyLivingMarkReceipt(receipt, resolvedPubkey, lud16, providerKey)
-                }
-            }
-            .distinctBy { it.receiptId }
-            .sortedBy { it.createdAt }
+        val restored = withContext(Dispatchers.IO) {
+            loadLivingMarkReceipts(context).mapNotNull { receipt ->
+                verifyLivingMarkReceipt(receipt, resolvedPubkey, lud16, providerKey)
+            }.distinctBy { it.paymentHash }.also { saveProofs(context, it) }
+        }
+        val union = (marks + restored).distinctBy { it.paymentHash }.sortedBy { it.createdAt }
         marks.clear()
-        marks.addAll(restored)
+        marks.addAll(union)
         isLoading = false
     }
 
@@ -234,14 +234,14 @@ fun LivingMarkScreen(
                     verifyLivingMarkReceipt(event, targetPubkey, expectedLud16, serverPubkey)
                 } ?: return@collect
 
-                val isNewReceipt = marks.none { it.receiptId == mark.receiptId }
+                val isNewReceipt = marks.none { it.paymentHash == mark.paymentHash }
                 if (isNewReceipt) {
                     marks.add(mark)
                     marks.sortBy { it.createdAt }
-                    saveLivingMarkReceipts(context, marks.map { it.receipt })
+                    withContext(Dispatchers.IO) { saveProofs(context, listOf(mark)) }
                     animatedMarkId = mark.receiptId
                 }
-                if (mark.requestId != null && mark.requestId == pendingRequestId) {
+                if (isNewReceipt && mark.requestId != null && mark.requestId == pendingRequestId) {
                     statusRes = R.string.living_mark_verified
                     isZapInProgress = false
                     if (isNewReceipt) {
@@ -278,6 +278,13 @@ fun LivingMarkScreen(
         }
     }
 
+    var selectedMonth by remember { mutableStateOf<String?>(null) }
+    val months = marks.map { it.month }.distinct().sortedDescending()
+    val shown = if (selectedMonth == null) marks.toList() else marks.filter { it.month == selectedMonth }
+    val sheets = ((shown.size + 499) / 500).coerceAtLeast(1)
+    var pageBack by remember(selectedMonth) { mutableStateOf(0) }
+    val sheet = (sheets - 1 - pageBack).coerceIn(0, sheets - 1)
+    val canvasMarks = shown.drop(sheet * 500).take(500)
     val wallet = feedViewModel.activeWalletProvider
     val walletConnected = wallet.hasConnection() && wallet.isConnected.value
     val canZap = !isLoading &&
@@ -328,8 +335,21 @@ fun LivingMarkScreen(
                 fontWeight = FontWeight.SemiBold
             )
 
+            if (months.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = {
+                        val index = months.indexOf(selectedMonth.orEmpty())
+                        selectedMonth = months.getOrNull(index + 1)
+                    }) { Text(selectedMonth ?: stringResource(R.string.secure_month)) }
+                    if (sheets > 1) {
+                        OutlinedButton(onClick = { pageBack = (pageBack + 1) % sheets }) {
+                            Text("${sheet + 1} / $sheets")
+                        }
+                    }
+                }
+            }
             LivingMarkArtwork(
-                marks = marks,
+                marks = canvasMarks,
                 latestMarkProgress = latestMarkAnimation.value,
                 animatedMarkId = animatedMarkId,
                 graphicsLayer = artworkGraphicsLayer
@@ -340,7 +360,7 @@ fun LivingMarkScreen(
                 horizontalArrangement = Arrangement.Center
             ) {
                 Text(
-                    marks.size.toString(),
+                    shown.size.toString(),
                     color = MaterialTheme.colorScheme.primary,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold
@@ -354,7 +374,7 @@ fun LivingMarkScreen(
             }
 
             OutlinedButton(
-                onClick = { saveArtworkLauncher.launch("The-Living-Mark.png") },
+                onClick = { saveArtworkLauncher.launch("The-Living-Mark-" + (selectedMonth ?: "All") + "-" + (sheet + 1) + ".png") },
                 enabled = marks.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp)
@@ -473,6 +493,8 @@ fun LivingMarkScreen(
                 val target = recipientPubkey
                 if (target != null) {
                     val requestId = UUID.randomUUID().toString()
+                    selectedMonth = null
+                    pageBack = 0
                     pendingRequestId = requestId
                     isZapInProgress = true
                     statusRes = R.string.living_mark_waiting_receipt
@@ -567,7 +589,7 @@ private fun LivingMarkArtwork(
             }
 
             // Rendering stays bounded for older devices; the full verified count is retained.
-            val visibleMarks = marks.takeLast(500)
+            val visibleMarks = marks
             val vortex = Offset(size.width * 0.53f, size.height * 0.51f)
             val minSide = size.minDimension
 
@@ -582,61 +604,31 @@ private fun LivingMarkArtwork(
                 }
                 if (progress <= 0.015f) return@forEachIndexed
 
-                // Each gesture follows a loose vortex/diagonal flow, with enough variation
-                // to avoid a repetitive ring or a field of unrelated straight strokes.
-                val start = Offset(
-                    size.width * (0.025f + random.nextFloat() * 0.95f),
-                    size.height * (0.035f + random.nextFloat() * 0.93f)
+                // Two counter-turning arcs share a diagonal. Their ends sweep through
+                // the centre, with a smaller curl nested inside each broad stroke.
+                val right = random.nextBoolean()
+                val side = if (right) 1f else -1f
+                val radius = minSide * (0.16f + 0.29f * random.nextFloat())
+                val pivot = vortex + Offset(
+                    size.width * (0.18f * side + 0.07f * (random.nextFloat() - 0.5f)),
+                    size.height * (-0.085f * side + 0.10f * (random.nextFloat() - 0.5f))
                 )
-                val offsetX = start.x - vortex.x
-                val offsetY = start.y - vortex.y
-                val distance = kotlin.math.sqrt(offsetX * offsetX + offsetY * offsetY)
-                    .coerceAtLeast(1f)
-                val swirlX = -offsetY / distance
-                val swirlY = offsetX / distance
-                val flowX = swirlX * 0.74f + 0.62f * 0.26f
-                val flowY = swirlY * 0.74f + 0.24f * 0.26f
-                val flowLength = kotlin.math.sqrt(flowX * flowX + flowY * flowY)
-                    .coerceAtLeast(0.001f)
-                val baseX = flowX / flowLength
-                val baseY = flowY / flowLength
-                val jitter = (random.nextFloat() - 0.5f) * 1.18f
-                var directionX = baseX * cos(jitter) - baseY * sin(jitter)
-                var directionY = baseX * sin(jitter) + baseY * cos(jitter)
-                if (random.nextFloat() < 0.17f) {
-                    directionX = -directionX
-                    directionY = -directionY
-                }
-                val normalX = -directionY
-                val normalY = directionX
-
-                val length = minSide * (0.50f + random.nextFloat() * 0.42f)
-                val bend = length * (0.20f + random.nextFloat() * 0.36f) *
-                    if (random.nextBoolean()) 1f else -1f
-                val secondBend = bend * if (random.nextFloat() < 0.28f) {
-                    -(0.12f + random.nextFloat() * 0.34f)
-                } else {
-                    0.12f + random.nextFloat() * 0.58f
-                }
-                val control1 = Offset(
-                    start.x + directionX * length * 0.25f + normalX * bend,
-                    start.y + directionY * length * 0.25f + normalY * bend
-                )
-                val control2 = Offset(
-                    start.x + directionX * length * 0.72f + normalX * secondBend,
-                    start.y + directionY * length * 0.72f + normalY * secondBend
-                )
-                val end = Offset(
-                    start.x + directionX * length + normalX * bend * 0.12f,
-                    start.y + directionY * length + normalY * bend * 0.12f
-                )
+                val angle = (if (right) -0.25f else 2.89f) + (random.nextFloat() - 0.5f) * 2.15f
+                val turn = side * (1.75f + random.nextFloat() * 1.46f)
+                val finish = angle + turn
+                val inner = radius * (0.32f + random.nextFloat() * 0.58f)
+                val start = pivot + Offset(cos(angle), sin(angle)) * radius
+                val end = pivot + Offset(cos(finish), sin(finish)) * inner
+                val reach = radius * (0.8f + 0.57f * random.nextFloat())
+                val control1 = start + Offset(-sin(angle), cos(angle)) * (side * reach)
+                val control2 = end - Offset(-sin(finish), cos(finish)) * (side * reach * 0.82f)
 
                 // Orange and ivory lead; copper and gold act as occasional counterpoints.
                 val pigment = when (random.nextInt(100)) {
-                    in 0..43 -> orange
-                    in 44..66 -> charcoal
-                    in 67..88 -> ivory
-                    in 89..95 -> copper
+                    in 0..40 -> orange
+                    in 41..48 -> charcoal
+                    in 49..72 -> ivory
+                    in 73..94 -> copper
                     else -> gold
                 }
                 val highlight = when (pigment) {
@@ -646,7 +638,7 @@ private fun LivingMarkArtwork(
                 }
 
                 // One zap lays down a broad, pressure-varied gesture, not a thin path.
-                val strokeWidth = minSide * (0.060f + random.nextFloat() * 0.040f)
+                val strokeWidth = minSide * (0.052f + random.nextFloat() * 0.082f)
                 val sampleCount = 38
                 val leftEdge = ArrayList<Offset>(sampleCount + 1)
                 val rightEdge = ArrayList<Offset>(sampleCount + 1)
@@ -746,32 +738,8 @@ private fun LivingMarkArtwork(
                     close()
                 }
 
-                val endForGradient = centres.last()
-                val gradientEnd = if (
-                    (endForGradient - start).let { it.x * it.x + it.y * it.y } < 1f
-                ) {
-                    Offset(start.x + 1f, start.y + 1f)
-                } else {
-                    endForGradient
-                }
-
-                drawPath(
-                    path = shadowPath,
-                    color = Color(0xFF100C09).copy(alpha = 0.12f)
-                )
-                drawPath(
-                    path = bodyPath,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            pigment.copy(alpha = 0.88f),
-                            pigment,
-                            highlight.copy(alpha = 0.84f),
-                            pigment.copy(alpha = 0.94f)
-                        ),
-                        start = start,
-                        end = gradientEnd
-                    )
-                )
+                drawPath(path = shadowPath, color = Color(0xFF100C09).copy(alpha = 0.16f))
+                drawPath(path = bodyPath, color = pigment.copy(alpha = 0.93f))
 
                 // A broad, translucent pigment ridge gives the stroke a wet, layered centre.
                 val glazePath = Path()
@@ -889,14 +857,15 @@ private fun LivingMarkArtwork(
                 }
 
                 // Pollock-like fling: long enamel threads break away from the main gesture.
-                repeat(5 + random.nextInt(7)) {
+                repeat(2 + random.nextInt(3)) {
                     val sample = 3 + random.nextInt(sampleCount - 7)
                     val origin = centres[sample] +
                         normals[sample] * (
                             (random.nextFloat() - 0.5f) * halfWidths[sample] * 1.8f
                         )
-                    val angle = random.nextFloat() * 6.28318f
-                    val direction = Offset(cos(angle), sin(angle))
+                    val fibreAngle = angle + turn * progress * sample / sampleCount +
+                        side * 1.57f + (random.nextFloat() - 0.5f) * 0.55f
+                    val direction = Offset(cos(fibreAngle), sin(fibreAngle))
                     val normal = Offset(-direction.y, direction.x)
                     val flingLength = minSide * (0.035f + random.nextFloat() * 0.19f)
                     val flingEnd = origin + direction * flingLength
@@ -934,7 +903,7 @@ private fun LivingMarkArtwork(
                 }
 
                 // A dense field of thrown paint: varied droplets, splashes and elongated flicks.
-                repeat(34 + random.nextInt(35)) {
+                repeat(6 + random.nextInt(10)) {
                     val sample = 2 + random.nextInt(sampleCount - 3)
                     val origin = centres[sample] +
                         normals[sample] * (
@@ -1024,58 +993,14 @@ private fun verifyLivingMarkReceipt(
     recipientLud16: String,
     receiptSigningPubkey: String
 ): LivingMark? {
-    if (receipt.kind != 9735 || !receipt.verifySignature()) return null
-    if (!receipt.pubkey.equals(receiptSigningPubkey, ignoreCase = true)) return null
-
-    val receiptRecipient = receipt.tags.firstOrNull {
-        it.size >= 2 && it[0] == "p"
-    }?.get(1) ?: return null
-    if (!receiptRecipient.equals(recipientPubkey, ignoreCase = true)) return null
-
-    val zapRequest = Nip57.getZapRequest(receipt) ?: return null
-    if (zapRequest.kind != 9734 || !zapRequest.verifySignature()) return null
-    if (zapRequest.tags.none {
-            it.size >= 2 && it[0] == "p" &&
-                it[1].equals(recipientPubkey, ignoreCase = true)
-        }
-    ) return null
-    if (zapRequest.tags.none {
-            it.size >= 2 && it[0] == LIVING_MARK_TAG && it[1] == LIVING_MARK_VERSION
-        }
-    ) return null
-    val requestLud16 = zapRequest.tags.firstOrNull {
-        it.size >= 2 && it[0] == "lnurl"
-    }?.get(1) ?: return null
-    if (!requestLud16.equals(recipientLud16, ignoreCase = true)) return null
-
-    val invoice = receipt.tags.firstOrNull {
-        it.size >= 2 && it[0] == "bolt11"
-    }?.get(1) ?: return null
-    val decoded = Bolt11.decode(invoice) ?: return null
-    val paymentHash = decoded.paymentHash?.lowercase() ?: return null
-
-    val preimage = receipt.tags.firstOrNull {
-        it.size >= 2 && it[0] == "preimage"
-    }?.get(1) ?: return null
-    if (!preimage.matches(Regex("^[0-9a-fA-F]{64}$"))) return null
-
-    val preimageBytes = runCatching {
-        ByteArray(32) { index ->
-            preimage.substring(index * 2, index * 2 + 2).toInt(16).toByte()
-        }
-    }.getOrNull() ?: return null
-    val derivedHash = MessageDigest.getInstance("SHA-256")
-        .digest(preimageBytes)
-        .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
-    if (!derivedHash.equals(paymentHash, ignoreCase = true)) return null
-
-    val invoiceAmountSats = decoded.amountSats ?: return null
-    if (invoiceAmountSats <= 0L) return null
-
-    val requestAmountMsats = zapRequest.tags.firstOrNull {
-        it.size >= 2 && it[0] == "amount"
-    }?.get(1)?.toLongOrNull()?.takeIf { it > 0L } ?: return null
-    if (requestAmountMsats != invoiceAmountSats * 1000L) return null
+    if (receipt.created_at !in 0L..253402300799L) return null
+    val proof = com.darkwisp.app.nostr.ZapReceipts.checkReceipt(receipt, recipientPubkey, receiptSigningPubkey)
+        ?: return null
+    val zapRequest = proof.request
+    if (zapRequest.tags.none { it.getOrNull(0) == LIVING_MARK_TAG && it.getOrNull(1) == LIVING_MARK_VERSION }) return null
+    if (zapRequest.tags.none { it.getOrNull(0) == "lnurl" && it.getOrNull(1).equals(recipientLud16, true) }) return null
+    if (zapRequest.tags.none { it.getOrNull(0) == "amount" && it.getOrNull(1) == proof.msats.toString() }) return null
+    if (receipt.tags.none { it.firstOrNull() == "preimage" }) return null
 
     val requestId = zapRequest.tags.firstOrNull {
         it.size >= 2 && it[0] == LIVING_MARK_ID_TAG
@@ -1083,7 +1008,9 @@ private fun verifyLivingMarkReceipt(
 
     return LivingMark(
         receipt = receipt,
-        requestId = requestId
+        requestId = requestId,
+        paymentHash = proof.hash,
+        address = recipientLud16
     )
 }
 
@@ -1100,14 +1027,29 @@ private fun loadLivingMarkReceipts(context: Context): List<NostrEvent> {
     }.getOrDefault(emptyList())
 }
 
-private fun saveLivingMarkReceipts(context: Context, receipts: List<NostrEvent>) {
-    val json = JSONArray()
-    receipts.distinctBy { it.id }
-        .takeLast(MAX_CACHED_LIVING_MARK_RECEIPTS)
-        .forEach { receipt -> json.put(receipt.toJson()) }
-
-    context.getSharedPreferences(LIVING_MARK_PREFS, Context.MODE_PRIVATE)
-        .edit()
-        .putString(LIVING_MARK_CACHE_KEY, json.toString())
-        .apply()
+// Keep only proofs that passed validation against a resolved LNURL provider.
+// Stable per-payment entries survive provider rotation. Never import trust from a relay.
+private fun saveProofs(context: Context, marks: List<LivingMark>) {
+    if (marks.isEmpty()) return
+    val store = context.getSharedPreferences(ARCHIVE, Context.MODE_PRIVATE)
+    val edit = store.edit()
+    marks.forEach { mark ->
+        if (!store.contains(mark.paymentHash)) {
+            edit.putString(mark.paymentHash, JSONObject()
+                .put("address", mark.address)
+                .put("provider", mark.receipt.pubkey)
+                .put("verifiedAt", System.currentTimeMillis())
+                .put("receipt", mark.receipt.toJson()).toString())
+        }
+    }
+    edit.apply()
 }
+
+private fun readArchive(context: Context): List<LivingMark> =
+    context.getSharedPreferences(ARCHIVE, Context.MODE_PRIVATE).all.mapNotNull { (hash, value) ->
+        runCatching {
+            val obj = JSONObject(value as String)
+            verifyLivingMarkReceipt(NostrEvent.fromJson(obj.getString("receipt")), LIVING_MARK_CREATOR_PUBKEY,
+                obj.getString("address"), obj.getString("provider"))?.takeIf { it.paymentHash == hash }
+        }.getOrNull()
+    }.sortedBy { it.createdAt }
