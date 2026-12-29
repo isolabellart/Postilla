@@ -13,15 +13,15 @@ import com.darkwisp.app.nostr.Nip01EventOrder
 import com.darkwisp.app.nostr.MarketplaceRelays
 import com.darkwisp.app.nostr.NostrEvent
 import com.darkwisp.app.relay.RelayConfig
+import com.darkwisp.app.relay.DiscoveryPolicy
+import kotlinx.coroutines.isActive
 import com.darkwisp.app.relay.RelayPool
 import com.darkwisp.app.repo.EventRepository
-import com.darkwisp.app.repo.PeerRelayListLookup
 import com.darkwisp.app.repo.RelayListRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +45,7 @@ sealed class MarketplaceNaddrLookupState {
     data class Found(val event: NostrEvent) : MarketplaceNaddrLookupState()
     object Invalid : MarketplaceNaddrLookupState()
     object Unsupported : MarketplaceNaddrLookupState()
+    object Incomplete : MarketplaceNaddrLookupState()
     object NotFound : MarketplaceNaddrLookupState()
 }
 
@@ -106,6 +107,9 @@ class MarketplaceViewModel(app: Application) : AndroidViewModel(app) {
     // Signed public Marketplace address deletions, independent of the viewing account.
     private val marketplaceDeletedCoordinates = mutableMapOf<String, Long>()
     private var loadJob: Job? = null
+    private var globalPool: RelayPool? = null
+    private val _incomplete = MutableStateFlow(false)
+    val incomplete: StateFlow<Boolean> = _incomplete
     @Volatile private var activeSubscriptionId: String? = null
     private var currentAuthors: Set<String> = emptySet()
     private var currentUserPubkey: String? = null
@@ -122,10 +126,6 @@ class MarketplaceViewModel(app: Application) : AndroidViewModel(app) {
         private const val SELLER_HISTORY_MAX_EXTRA_PAGES = 8
         private const val SELLER_PAGE_EOSE_TIMEOUT_MS = 5_000L
         private const val NADDR_LOOKUP_DEBOUNCE_MS = 350L
-        // MetadataFetcher performs an exact coordinate lookup and, when necessary,
-        // a bounded paginated seller-history fallback (up to 25 seconds).
-        private const val NADDR_LOOKUP_TIMEOUT_MS = 42_000L
-        private const val NADDR_LOOKUP_SETTLE_MS = 1_200L
         private val HEX_PUBKEY_REGEX = Regex("^[0-9a-f]{64}$")
 
     }
@@ -199,8 +199,88 @@ class MarketplaceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setSearchQuery(query: String) {
+        if (query == _searchQuery.value) return
         _searchQuery.value = query
+        globalPool?.let { pool -> currentEventRepository?.let { startGlobal(pool, it, query) } }
         publishVisibleCache(_scope.value, currentAuthors, currentUserPubkey, currentSellerPubkey)
+    }
+
+    private fun startGlobal(pool: RelayPool, repo: EventRepository, input: String) {
+        loadJob?.cancel()
+        val token = "global-" + subscriptionSequence.incrementAndGet()
+        activeSubscriptionId = token
+        _incomplete.value = false
+        _loading.value = false
+        val query = DiscoveryPolicy.searchText(input)
+        if (input.isNotBlank() && query == null) return
+        val user = currentUserPubkey
+        val discovery = pool.discovery
+        _loading.value = true
+        loadJob = viewModelScope.launch(Dispatchers.IO) {
+            fun active() = activeSubscriptionId == token && pool.discovery === discovery && user == currentUserPubkey
+            val seen = ConcurrentHashMap.newKeySet<String>()
+            val cached = AtomicLong()
+            var publisher: Job? = null
+            try {
+                if (query != null) delay(450)
+                val targets = (DiscoveryPolicy.markets + discovery.cache.hints("market") +
+                    pool.getReadRelayUrls() + MarketplaceRelays.READ).mapNotNull(DiscoveryPolicy::url)
+                    .distinct().take(12)
+                publisher = launch {
+                    var revision = 0L
+                    while (isActive && active()) {
+                        if (cached.get() != revision) {
+                            revision = cached.get()
+                            publishVisibleCache(MarketplaceScope.ALL, emptySet(), user, null)
+                        }
+                        delay(200)
+                    }
+                }
+                val complete = withTimeoutOrNull(15_000) {
+                    targets.map { url -> async {
+                        val info = if (query != null) discovery.capabilities(url) else null
+                        val searchable = query != null && info?.supportedNips?.contains(50) == true &&
+                            !info.authRequired && !info.paymentRequired
+                        // Unknown or restricted search capability: only a bounded public REQ.
+                        val filter = Filter(kinds = Nip99.MARKETPLACE_KINDS, limit = 80)
+                        var matched = false
+                        fun receive(event: NostrEvent) {
+                            if (!active() || Nip99.dTag(event).isBlank()) return
+                            if (query == null || listOf(Nip99.title(event), Nip99.summary(event),
+                                Nip99.description(event)).any { it.contains(query, true) }) matched = true
+                            if (!seen.add(event.id)) return
+                            if (repo.isEventVisibleToUser(event)) {
+                                repo.cacheEvent(event)
+                                repo.addEventRelay(event.id, url)
+                                discovery.cache.remember(event, url)
+                            }
+                            if (synchronized(cacheLock) {
+                                    active() && mergeMarketplaceRevision(cachedByAddress, event, MAX_CACHED_LISTINGS)
+                                }) cached.incrementAndGet()
+                        }
+                        if (searchable) {
+                            val ok = discovery.read(url, filter.copy(search = query), 6000, ::receive)
+                            if (matched) return@async ok
+                        }
+                        discovery.read(url, filter, 9000, ::receive)
+                    } }.awaitAll().all { it }
+                }
+                if (active()) _incomplete.value = complete != true
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (active()) _incomplete.value = true
+            } finally {
+                publisher?.cancel()
+                discovery.cache.flush()
+                if (active()) {
+                    publishVisibleCache(MarketplaceScope.ALL, emptySet(), user, null)
+                    _listings.value.take(16).map { it.pubkey }.distinct().forEach { repo.requestProfileIfMissing(it) }
+                    _loading.value = false
+                    activeSubscriptionId = null
+                }
+            }
+        }
     }
 
     fun setSelectedCategory(category: String?) {
@@ -248,6 +328,11 @@ class MarketplaceViewModel(app: Application) : AndroidViewModel(app) {
             delay(NADDR_LOOKUP_DEBOUNCE_MS)
             if (naddrLookupGeneration.get() != generation) return@launch
 
+            if (com.darkwisp.app.nostr.SearchTarget.parse(query.trim().replaceFirst(
+                    Regex("(?i)^nostr:\\s*"), "nostr:"), false) !is com.darkwisp.app.nostr.SearchTarget.Address) {
+                publishNaddrLookupState(generation, MarketplaceNaddrLookupState.Invalid)
+                return@launch
+            }
             val address = try {
                 Nip19.naddrDecode(naddr)
             } catch (_: Exception) {
@@ -260,8 +345,7 @@ class MarketplaceViewModel(app: Application) : AndroidViewModel(app) {
             if (
                 author == null ||
                 !HEX_PUBKEY_REGEX.matches(author) ||
-                kind == null ||
-                address.dTag.isBlank()
+                kind == null
             ) {
                 publishNaddrLookupState(generation, MarketplaceNaddrLookupState.Invalid)
                 return@launch
@@ -272,76 +356,37 @@ class MarketplaceViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
 
-            val updates = Channel<NostrEvent>(Channel.CONFLATED)
-            val observer = launch(start = CoroutineStart.UNDISPATCHED) {
-                eventRepository.observeAddressableEvent(kind, author, address.dTag).collect { event ->
-                    if (
-                        event != null &&
-                        isUsableMarketplaceAddressEvent(event, kind, author, address.dTag, eventRepository)
-                    ) {
-                        updates.trySend(event)
-                    }
-                }
-            }
-
             try {
-                // Select the newest coordinate revision from BOTH caches before
-                // testing viewer visibility. A newer Hidden event must suppress an
-                // older public revision in either memory or persistent storage.
-                val memory = eventRepository.findAddressableEvent(kind, author, address.dTag)
-                val persisted = eventRepository.findPersistedMarketplaceListing(kind, author, address.dTag)
-                var best = Nip01EventOrder.newest(listOfNotNull(memory, persisted).filter {
-                    isUsableMarketplaceAddressEvent(it, kind, author, address.dTag, eventRepository)
-                })
+                fun newest() = Nip01EventOrder.newest(listOfNotNull(
+                    eventRepository.findAddressableEvent(kind, author, address.dTag),
+                    eventRepository.findPersistedMarketplaceListing(kind, author, address.dTag)
+                ).filter { isUsableMarketplaceAddressEvent(it, kind, author, address.dTag, eventRepository) })
+                newest()?.let {
+                    eventRepository.cacheEvent(it)
+                    publishMarketplaceAddressRevision(generation, it)
+                }
+                val observer = launch(start = CoroutineStart.UNDISPATCHED) {
+                    eventRepository.observeAddressableEvent(kind, author, address.dTag).collect { event ->
+                        if (event != null && isUsableMarketplaceAddressEvent(event, kind, author, address.dTag, eventRepository))
+                            publishMarketplaceAddressRevision(generation, event)
+                    }
+                }
+                val complete = try {
+                    eventRepository.metadataFetcher?.resolveAddress(kind, author, address.dTag, address.relays) == true
+                } finally {
+                    observer.cancelAndJoin()
+                }
+                val best = newest()
                 if (best != null) {
-                    eventRepository.cacheEvent(best)
+                    eventRepository.requestProfileIfMissing(author)
                     publishMarketplaceAddressRevision(generation, best)
-                }
-
-                // Start network resolution even when a cached revision is available:
-                // the relay lookup may reveal a newer version of the same listing.
-                eventRepository.requestAddressableEvent(kind, author, address.dTag, address.relays)
-                eventRepository.requestProfileIfMissing(author)
-
-                val lookupDeadline = System.currentTimeMillis() + NADDR_LOOKUP_TIMEOUT_MS
-                var quietDeadline = if (best == null) {
-                    lookupDeadline
-                } else {
-                    minOf(lookupDeadline, System.currentTimeMillis() + NADDR_LOOKUP_SETTLE_MS)
-                }
-
-                while (System.currentTimeMillis() < quietDeadline) {
-                    val remaining = (quietDeadline - System.currentTimeMillis()).coerceAtLeast(1L)
-                    val candidate = withTimeoutOrNull(remaining) { updates.receive() } ?: break
-                    if (!isUsableMarketplaceAddressEvent(candidate, kind, author, address.dTag, eventRepository)) {
-                        continue
-                    }
-
-                    val previous = best
-                    if (previous == null || Nip01EventOrder.isNewer(candidate, previous)) {
-                        best = candidate
-                        publishMarketplaceAddressRevision(generation, candidate)
-                        // Give additional relay responses a short window to provide a newer revision.
-                        quietDeadline = minOf(
-                            lookupDeadline,
-                            System.currentTimeMillis() + NADDR_LOOKUP_SETTLE_MS
-                        )
-                    }
-                }
-
-                if (best == null) {
-                    publishNaddrLookupState(generation, MarketplaceNaddrLookupState.NotFound)
-                } else {
-                    publishMarketplaceAddressRevision(generation, best)
-                }
+                } else publishNaddrLookupState(generation, if (complete) MarketplaceNaddrLookupState.NotFound
+                    else MarketplaceNaddrLookupState.Incomplete)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 Log.w("MarketplaceVM", "Could not resolve Marketplace naddr", error)
-                publishNaddrLookupState(generation, MarketplaceNaddrLookupState.NotFound)
-            } finally {
-                observer.cancelAndJoin()
-                updates.close()
+                publishNaddrLookupState(generation, MarketplaceNaddrLookupState.Incomplete)
             }
         }
     }
@@ -385,10 +430,17 @@ class MarketplaceViewModel(app: Application) : AndroidViewModel(app) {
         sellerPubkey: String? = null
     ) {
         _scope.value = selectedScope
+        globalPool = null
+        _incomplete.value = false
         val previousUserPubkey = currentUserPubkey
         currentUserPubkey = userPubkey
         _hideHidden.value = userPubkey?.let { hiddenPreferences.getBoolean("hide_hidden_$it", false) } ?: false
         if (userPubkey != previousUserPubkey) {
+            if (previousUserPubkey != null) _searchQuery.value = ""
+            synchronized(cacheLock) {
+                cachedByAddress.clear()
+                marketplaceDeletedCoordinates.clear()
+            }
             naddrLookupGeneration.incrementAndGet()
             naddrLookupJob?.cancel()
             _naddrLookupState.value = MarketplaceNaddrLookupState.Idle
@@ -418,7 +470,7 @@ class MarketplaceViewModel(app: Application) : AndroidViewModel(app) {
         val oldSubId = activeSubscriptionId
         activeSubscriptionId = null
         loadJob?.cancel()
-        oldSubId?.let { relayPool.closeOnAllRelays(it) }
+        oldSubId?.takeUnless { it.startsWith("global-") }?.let { relayPool.closeOnAllRelays(it) }
 
         if (selectedScope != MarketplaceScope.ALL && authors.isEmpty()) {
             _listings.value = emptyList()
@@ -435,6 +487,11 @@ class MarketplaceViewModel(app: Application) : AndroidViewModel(app) {
         _loading.value = true
         _error.value = null
 
+        if (sellerPubkey == null && selectedScope == MarketplaceScope.ALL) {
+            globalPool = relayPool
+            startGlobal(relayPool, eventRepository, _searchQuery.value)
+            return
+        }
         val subId = "marketplace-${subscriptionSequence.incrementAndGet()}"
         activeSubscriptionId = subId
 
@@ -465,15 +522,35 @@ class MarketplaceViewModel(app: Application) : AndroidViewModel(app) {
 
                     // Refresh seller NIP-65 on every catalogue load. A stale non-empty
                     // outbox cache must not prevent discovery of newly added write relays.
-                    val cachedSellerRelays = relayListRepository.getWriteRelays(sellerPubkey).orEmpty()
-                    PeerRelayListLookup.fetch(
-                        sellerPubkey,
-                        relayPool,
-                        relayListRepository,
-                        extraRelayUrls = cachedSellerRelays,
-                        requireMarketplaceRelayEose = true
-                    )
-                    sellerRelayTargets = relayListRepository.getWriteRelays(sellerPubkey).orEmpty().distinct()
+                    val public = relayPool.discovery
+                    val signedLists = java.util.concurrent.ConcurrentLinkedQueue<NostrEvent>()
+                    public.resolve(com.darkwisp.app.nostr.SearchTarget.Address(10002, sellerPubkey, "",
+                        public.cache.hints("a$sellerPubkey")), RelayConfig.DEFAULT_INDEXER_RELAYS) { event, _ ->
+                        signedLists.add(event)
+                    }
+                    if (activeSubscriptionId != subId || public !== relayPool.discovery) return@launch
+                    Nip01EventOrder.newest(signedLists)?.let(relayListRepository::updateFromEvent)
+                    val sources = (public.cache.hints("a$sellerPubkey") +
+                        relayListRepository.getWriteRelays(sellerPubkey).orEmpty() +
+                        eventRepository.relayHintStore?.getHints(sellerPubkey).orEmpty() + DiscoveryPolicy.SCRUPLE)
+                        .mapNotNull(DiscoveryPolicy::url).distinct()
+                    val shared = MarketplaceRelays.READ + MarketplaceRelays.WRITE + relayPool.getReadRelayUrls()
+                    sellerRelayTargets = sources.filter { it in shared }
+                    // Private hints never go through the publishing/auto-reconnect path.
+                    sources.filterNot { it in shared }.take(4).forEach { url ->
+                        launch {
+                            val page = Filter(kinds = Nip99.MARKETPLACE_KINDS, authors = listOf(sellerPubkey), limit = 80)
+                            public.read(url, page) { event ->
+                                if (activeSubscriptionId == subId && eventRepository.isEventVisibleToUser(event)) {
+                                    eventRepository.cacheEvent(event)
+                                    public.cache.remember(event, url)
+                                    synchronized(cacheLock) { mergeMarketplaceRevision(cachedByAddress, event, MAX_CACHED_LISTINGS) }
+                                }
+                            }
+                            public.cache.flush()
+                            if (activeSubscriptionId == subId) publishVisibleCache(selectedScope, authors, userPubkey, sellerPubkey)
+                        }
+                    }
                 }
 
                 val filter = Filter(
@@ -825,6 +902,7 @@ class MarketplaceViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The navigation graph owns this VM, so leaving Marketplace must stop its queries. */
     fun stopLoading() {
+        globalPool = null
         activeSubscriptionId = null
         loadJob?.cancel()
         loadJob = null

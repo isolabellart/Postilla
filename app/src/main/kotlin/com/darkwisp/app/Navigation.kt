@@ -190,8 +190,8 @@ object Routes {
     const val ARTICLE_COMPOSER = "article_compose"
     const val RELAYS = "relays"
     const val PROFILE_EDIT = "profile/edit"
-    const val USER_PROFILE = "profile/{pubkey}"
-    const val THREAD = "thread/{eventId}?relays={relays}&focusId={focusId}"
+    const val USER_PROFILE = "profile/{pubkey}?hints={hints}"
+    const val THREAD = "thread/{eventId}?relays={relays}&focusId={focusId}&hintAuthor={hintAuthor}"
     const val STORY_VIEW = "story_view/{eventId}"
     const val DM_LIST = "dms"
     const val DM_CONVERSATION = "dm/{pubkey}?prefill={prefill}&strictDm={strictDm}&protocol={protocol}"
@@ -232,7 +232,7 @@ object Routes {
     const val TRANSLATION_SETTINGS = "translation_settings"
     const val NOTIFICATION_SETTINGS = "notification_settings"
     const val RELAY_HEALTH = "relay_health"
-    const val ARTICLE = "article/{kind}/{author}/{dTag}"
+    const val ARTICLE = "article/{kind}/{author}/{dTag}?hints={hints}&empty={empty}"
     const val CURATION_SET = "curation/{author}/{dTag}?relayHints={relayHints}"
     const val LIVE_STREAM = "live_stream/{hostPubkey}/{dTag}?relayHint={relayHint}"
 }
@@ -281,11 +281,21 @@ private fun zapRecipientHasLud16(
  * Map a decoded NIP-19 entity to a navigation route, or null if there is no
  * route for it (e.g. an addressable event whose kind we don't render).
  */
+private fun routeHints(urls: List<String>, empty: Boolean = false): String {
+    val hints = urls.mapNotNull(com.darkwisp.app.relay.DiscoveryPolicy::url).distinct().take(4)
+    val values = buildList {
+        if (hints.isNotEmpty()) add("hints=" + android.net.Uri.encode(hints.joinToString(",")))
+        if (empty) add("empty=true")
+    }
+    return if (values.isEmpty()) "" else "?" + values.joinToString("&")
+}
+
 fun NostrUriData.toRoute(focusEventId: String? = null): String? = when (this) {
-    is NostrUriData.ProfileRef -> "profile/$pubkey"
+    is NostrUriData.ProfileRef -> "profile/$pubkey" + routeHints(relays)
     is NostrUriData.NoteRef -> {
         val query = buildList {
-            val safeRelays = relays.map { it.trim() }
+            author?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }?.let { add("hintAuthor=$it") }
+            val safeRelays = relays.mapNotNull(com.darkwisp.app.relay.DiscoveryPolicy::url)
                 .filter { it.startsWith("wss://") || it.startsWith("ws://") }
                 .distinct()
                 .take(3)
@@ -308,7 +318,7 @@ fun NostrUriData.toRoute(focusEventId: String? = null): String? = when (this) {
                 "marketplace/address/$author/${android.net.Uri.encode(dTag)}${if (query.isNotEmpty()) "?$query" else ""}"
             }
             (kind == Nip23.KIND_LONG_FORM || kind == com.darkwisp.app.nostr.CustomNip.KIND) && author != null ->
-                "article/$kind/$author/${android.net.Uri.encode(dTag)}"
+                "article/$kind/$author/" + android.net.Uri.encode(dTag.ifEmpty { "_" }) + routeHints(relays, dTag.isEmpty())
             else -> null
         }
 }
@@ -638,7 +648,9 @@ fun WispNavHost(
             deepLinkRoute = null
             return@LaunchedEffect
         }
-        val target = Nip19.decodeNostrUri(uri)
+        val validated = com.darkwisp.app.nostr.SearchTarget.parse(uri, false)
+        val target = if (validated is com.darkwisp.app.nostr.SearchTarget.Invalid) null
+            else Nip19.decodeNostrUri(uri.lowercase())
         if (target == null) {
             deepLinkRoute = null
             return@LaunchedEffect
@@ -1541,7 +1553,7 @@ fun WispNavHost(
                 if (event != null || hiddenFromViewer) return@LaunchedEffect
                 val resolved = withTimeoutOrNull(15_000L) {
                     val addressRequest = launch {
-                        feedViewModel.eventRepo.requestAddressableEvent(
+                        feedViewModel.metadataFetcher.resolveAddress(
                             listingKind, author, dTag, relayHints
                         )
                     }
@@ -2036,9 +2048,19 @@ fun WispNavHost(
 
         composable(
             Routes.USER_PROFILE,
-            arguments = listOf(navArgument("pubkey") { type = NavType.StringType })
+            arguments = listOf(navArgument("pubkey") { type = NavType.StringType },
+                navArgument("hints") { type = NavType.StringType; defaultValue = "" })
         ) { backStackEntry ->
             val pubkey = backStackEntry.arguments?.getString("pubkey") ?: return@composable
+            val profileHints = backStackEntry.arguments?.getString("hints").orEmpty().split(",").filter(String::isNotBlank)
+            LaunchedEffect(pubkey, profileHints) {
+                if (profileHints.isNotEmpty() || feedViewModel.profileRepo.get(pubkey) == null) {
+                    val repo = feedViewModel.eventRepo
+                    feedViewModel.relayPool.discovery.resolve(com.darkwisp.app.nostr.SearchTarget.Profile(pubkey, profileHints)) { event, _ ->
+                        if (repo.isEventVisibleToUser(event)) repo.cacheEvent(event)
+                    }
+                }
+            }
             val isOwnProfile = pubkey == feedViewModel.getUserPubkey()
             val userProfileViewModel: UserProfileViewModel = viewModel()
             val profileStoryDmViewModel: DmConversationViewModel = viewModel()
@@ -2845,6 +2867,7 @@ fun WispNavHost(
             arguments = listOf(
                 navArgument("eventId") { type = NavType.StringType },
                 navArgument("relays") { type = NavType.StringType; defaultValue = "" },
+                navArgument("hintAuthor") { type = NavType.StringType; defaultValue = "" },
                 navArgument("focusId") { type = NavType.StringType; defaultValue = "" }
             )
         ) { backStackEntry ->
@@ -2868,8 +2891,9 @@ fun WispNavHost(
                     subManager = feedViewModel.subManager,
                     metadataFetcher = feedViewModel.metadataFetcher,
                     muteRepo = feedViewModel.muteRepo,
-                    topRelayUrls = (notificationRelayHints + feedViewModel.getScoredRelays().take(5).map { it.url })
-                        .distinct().take(8),
+                    topRelayUrls = feedViewModel.getScoredRelays().take(5).map { it.url },
+                    explicitHints = notificationRelayHints,
+                    hintedAuthor = backStackEntry.arguments?.getString("hintAuthor")?.takeIf { it.matches(Regex("[0-9a-f]{64}")) },
                     relayListRepo = feedViewModel.relayListRepo,
                     relayHintStore = feedViewModel.relayHintStore,
                     spamClassifier = feedViewModel.nspamClassifier,
@@ -3399,6 +3423,8 @@ fun WispNavHost(
         composable(
             Routes.ARTICLE,
             arguments = listOf(
+                navArgument("hints") { type = NavType.StringType; defaultValue = "" },
+                navArgument("empty") { type = NavType.BoolType; defaultValue = false },
                 navArgument("kind") { type = NavType.IntType },
                 navArgument("author") { type = NavType.StringType },
                 navArgument("dTag") { type = NavType.StringType }
@@ -3406,12 +3432,13 @@ fun WispNavHost(
         ) { backStackEntry ->
             val kind = backStackEntry.arguments?.getInt("kind") ?: return@composable
             val author = backStackEntry.arguments?.getString("author") ?: return@composable
-            val dTag = java.net.URLDecoder.decode(
+            val dTag = if (backStackEntry.arguments?.getBoolean("empty") == true) "" else java.net.URLDecoder.decode(
                 backStackEntry.arguments?.getString("dTag") ?: return@composable, "UTF-8"
             )
+            val articleHints = backStackEntry.arguments?.getString("hints").orEmpty().split(",").filter(String::isNotBlank)
             val articleViewModel: ArticleViewModel = viewModel()
             LaunchedEffect(kind, author, dTag) {
-                articleViewModel.loadArticle(kind, author, dTag, feedViewModel.eventRepo)
+                articleViewModel.loadArticle(kind, author, dTag, feedViewModel.eventRepo, articleHints)
                 var articleEvent = feedViewModel.eventRepo.findAddressableEvent(kind, author, dTag)
                 var waitedMs = 0
                 while (articleEvent == null && waitedMs < 8_500) {

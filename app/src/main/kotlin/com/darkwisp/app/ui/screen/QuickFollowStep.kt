@@ -1,8 +1,7 @@
 package com.darkwisp.app.ui.screen
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -40,9 +39,11 @@ internal fun QuickFollowStep(
     val follows by feedViewModel.contactRepo.followList.collectAsState()
     val blocked by feedViewModel.muteRepo.blockedPubkeys.collectAsState()
     val switching by feedViewModel.accountSwitching.collectAsState()
-    val profiles = remember(suggestions, follows, blocked, switching) {
-        val excluded = follows.mapTo(mutableSetOf()) { it.pubkey } + blocked
-        suggestions.orEmpty().filter { !switching && it.pubkey != owner && it.pubkey !in excluded }.take(8)
+    val order = rememberSaveable(owner) { ArrayList(QuickFollow.roster(owner).map { it.pubkey }.shuffled()) }
+    val followed = follows.mapTo(mutableSetOf()) { it.pubkey }
+    val profiles = remember(suggestions, order, owner, blocked, switching) {
+        val byKey = suggestions.orEmpty().associateBy { it.pubkey }
+        order.filterNot { switching || it == owner || it in blocked }.mapNotNull(byKey::get)
     }
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf<QuickProfile?>(null) }
@@ -62,22 +63,32 @@ internal fun QuickFollowStep(
         verticalArrangement = Arrangement.Center
     ) {
         if (profiles.isNotEmpty()) {
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-            ) {
-                items(profiles, key = { it.pubkey }) { profile ->
-                    Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        ProfilePicture(
-                            url = profile.picture, size = 76,
-                            modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = profile.name },
-                            onLongPress = {
-                                if (work == null && !leaving) pending = profile
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val diameter = ((maxWidth.value - 18f) / 4f).toInt().coerceIn(1, 76)
+                val cellWidth = (maxWidth - 18.dp) / 4
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    profiles.chunked(4).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                            row.forEach { profile ->
+                                key(profile.pubkey) {
+                                    val known = profile.pubkey in followed
+                                    val label = if (known) profile.name + ", " + stringResource(R.string.onboarding_followed) else profile.name
+                                    Column(Modifier.width(cellWidth), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        ProfilePicture(
+                                            url = profile.picture.takeIf(String::isNotBlank), size = diameter,
+                                            showFollowBadge = known,
+                                            modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = label },
+                                            onLongPress = if (known) null else ({
+                                                if (work == null && !leaving) pending = profile
+                                            })
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(profile.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
                             }
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(profile.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             }
@@ -101,7 +112,7 @@ internal fun QuickFollowStep(
         TextButton(onClick = advance) { Text(stringResource(R.string.btn_skip)) }
     }
 
-    val selected = pending
+    val selected = profiles.firstOrNull { it.pubkey == pending?.pubkey && it.pubkey !in followed }
     if (selected != null && owner != null && selected in profiles && !leaving) {
         val npub = remember(selected.pubkey) { Nip19.npubEncode(selected.pubkey.hexToByteArray()) }
         AlertDialog(
@@ -119,7 +130,7 @@ internal fun QuickFollowStep(
             },
             confirmButton = {
                 Button(onClick = {
-                    if (pending == selected && work == null && !leaving) {
+                    if (pending?.pubkey == selected.pubkey && work == null && !leaving) {
                         pending = null
                         feedback = 0
                         work = scope.launch(start = CoroutineStart.LAZY) {

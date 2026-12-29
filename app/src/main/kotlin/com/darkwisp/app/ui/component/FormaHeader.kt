@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
@@ -49,9 +52,16 @@ fun BoxScope.FormaHeaderPigment(background: Color = MaterialTheme.colorScheme.ba
     )
 }
 
+internal fun pigmentEdge(t: Float, y: Float): Float {
+    val pressure = t * t * (3f - 2f * t)
+    val bristles = 0.014f * kotlin.math.sin(y * 137f) + 0.009f * kotlin.math.sin(y * 61f)
+    return (1.38f * (0.62f * t + 0.38f * pressure) - 0.04f - 0.30f * y + bristles)
+        .coerceIn(0f, 1f)
+}
+
 /** Startup decoration has its own bounds. The ordinary toolbar stays at 116 × 60. */
 @Composable
-internal fun StartupPigment(opacity: () -> Float = { 1f }) {
+internal fun StartupPigment(progress: () -> Float = { 1f }) {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val ratio = 124f / 70f
@@ -60,7 +70,27 @@ internal fun StartupPigment(opacity: () -> Float = { 1f }) {
             painter = painterResource(if (dark) R.drawable.forma_pigment_dark else R.drawable.forma_pigment_light),
             contentDescription = null,
             modifier = Modifier.align(AbsoluteAlignment.TopRight).width(width).aspectRatio(ratio)
-                .graphicsLayer { alpha = opacity() * FormaTokens.HeaderPigmentAlpha },
+                .graphicsLayer { alpha = FormaTokens.HeaderPigmentAlpha }
+                .drawWithContent {
+                    val t = progress().coerceIn(0f, 1f)
+                    if (t == 0f) return@drawWithContent
+                    if (t == 1f) {
+                        drawContent()
+                        return@drawWithContent
+                    }
+                    // Reveal the diagonal bristle tips first. The lighter upper stroke
+                    // leads the copper one. Only the clip edge moves, never the bitmap.
+                    val mask = Path().apply {
+                        moveTo(0f, 0f)
+                        for (i in 0..64) {
+                            val y = i / 64f
+                            lineTo(size.width * pigmentEdge(t, y), y * size.height)
+                        }
+                        lineTo(0f, size.height)
+                        close()
+                    }
+                    clipPath(mask) { this@drawWithContent.drawContent() }
+                },
             contentScale = ContentScale.Fit
         )
     }
