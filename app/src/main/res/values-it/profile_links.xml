@@ -1,0 +1,9 @@
+<resources>
+    <string name="profile_web_label">Sito web o vetrina</string>
+    <string name="profile_web_help">Inserisci l’indirizzo del tuo sito web o della tua Bancarella. Lascia vuoto per utilizzare la tua vetrina Nostr.</string>
+    <string name="profile_website">Website</string>
+    <string name="profile_no_articles">Nessun articolo pubblicato</string>
+    <string name="rail_unseen">Storia non vista</string>
+    <string name="rail_seen">Storia vista</string>
+    <string name="profile_save_error">Impossibile salvare il profilo. Ricaricalo e riprova.</string>
+</resources>

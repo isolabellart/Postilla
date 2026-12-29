@@ -1,0 +1,9 @@
+<resources>
+    <string name="profile_web_label">Сайт или витрина</string>
+    <string name="profile_web_help">Введите адрес сайта или вашей Bancarella. Оставьте поле пустым, чтобы использовать витрину Nostr.</string>
+    <string name="profile_website">Сайт</string>
+    <string name="profile_no_articles">Нет опубликованных статей</string>
+    <string name="rail_unseen">История не просмотрена</string>
+    <string name="rail_seen">История просмотрена</string>
+    <string name="profile_save_error">Не удалось сохранить профиль. Обновите его и повторите попытку.</string>
+</resources>

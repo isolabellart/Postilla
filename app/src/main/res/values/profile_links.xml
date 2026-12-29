@@ -1,0 +1,9 @@
+<resources>
+    <string name="profile_web_label">Website or storefront</string>
+    <string name="profile_web_help">Enter the address of your website or your Bancarella. Leave it blank to use your Nostr storefront.</string>
+    <string name="profile_website">Website</string>
+    <string name="profile_no_articles">No articles published yet</string>
+    <string name="rail_unseen">Unseen story</string>
+    <string name="rail_seen">Viewed story</string>
+    <string name="profile_save_error">Could not save your profile. Reload it and try again.</string>
+</resources>

@@ -1,0 +1,9 @@
+<resources>
+    <string name="profile_web_label">Website oder Schaufenster</string>
+    <string name="profile_web_help">Gib die Adresse deiner Website oder deiner Bancarella ein. Lass das Feld leer, um dein Nostr-Schaufenster zu verwenden.</string>
+    <string name="profile_website">Website</string>
+    <string name="profile_no_articles">Noch keine Artikel veröffentlicht</string>
+    <string name="rail_unseen">Ungesehene Story</string>
+    <string name="rail_seen">Angesehene Story</string>
+    <string name="profile_save_error">Profil konnte nicht gespeichert werden. Lade es neu und versuche es erneut.</string>
+</resources>

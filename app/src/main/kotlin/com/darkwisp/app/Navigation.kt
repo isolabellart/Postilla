@@ -1203,7 +1203,9 @@ fun WispNavHost(
                 },
                 onMyStorefront = {
                     feedViewModel.getUserPubkey()?.let { pubkey ->
-                        navController.navigate("marketplace/seller/$pubkey")
+                        val store = feedViewModel.eventRepo.getProfileData(pubkey)?.bancarella
+                        if (store != null) launchCatalog(store)
+                        else navController.navigate("marketplace/seller/$pubkey")
                     }
                 },
                 onMarketplaceWatchlist = {
@@ -4699,7 +4701,7 @@ fun WispNavHost(
                 onMoveAccount = { pubkeyHex, offset -> authViewModel.moveAccount(pubkeyHex, offset) },
                 onProfile = { bottomProfileKey?.let { closeAndNavigate("profile/$it") } },
                 onMyStorefront = {
-                    val link = drawerProfile?.bancarella
+                    val link = drawerProfile?.takeIf { it.pubkey == bottomProfileKey }?.bancarella
                     if (link != null) {
                         atelierDrawerOpen = false
                         launchCatalog(link)

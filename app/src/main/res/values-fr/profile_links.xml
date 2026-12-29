@@ -1,0 +1,9 @@
+<resources>
+    <string name="profile_web_label">Site web ou vitrine</string>
+    <string name="profile_web_help">Saisissez l’adresse de votre site web ou de votre Bancarella. Laissez ce champ vide pour utiliser votre vitrine Nostr.</string>
+    <string name="profile_website">Site web</string>
+    <string name="profile_no_articles">Aucun article publié</string>
+    <string name="rail_unseen">Story non vue</string>
+    <string name="rail_seen">Story vue</string>
+    <string name="profile_save_error">Impossible d’enregistrer le profil. Rechargez-le et réessayez.</string>
+</resources>

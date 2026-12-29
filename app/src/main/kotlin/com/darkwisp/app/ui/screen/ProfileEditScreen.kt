@@ -232,7 +232,9 @@ fun ProfileEditScreen(
             OutlinedTextField(
                 value = catalog,
                 onValueChange = { new -> if (!NsecPasteGuard.blockIfNsec(catalog, new)) viewModel.updateCatalog(new) },
-                label = { Text("Bancarella · HTTPS") },
+                label = { Text(stringResource(R.string.profile_web_label)) },
+                supportingText = { Text(stringResource(R.string.profile_web_help)) },
+                enabled = !publishing,
                 placeholder = { Text("https://example.org/gallery") },
                 isError = invalidCatalog,
                 singleLine = true,
@@ -367,7 +369,7 @@ fun ProfileEditScreen(
 
             Button(
                 onClick = {
-                    if (viewModel.publishProfile(relayPool, signer = signer)) onBack()
+                    scope.launch { if (viewModel.publishProfile(relayPool, signer = signer)) onBack() }
                 },
                 enabled = !publishing && !invalidCatalog,
                 modifier = Modifier.fillMaxWidth()

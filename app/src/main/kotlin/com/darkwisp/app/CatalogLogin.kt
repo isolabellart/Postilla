@@ -37,7 +37,7 @@ private fun loginDocument(key: String, origin: String) = """
    if(current.pubkey && current.pubkey !== identity) throw Error();
    if(!current.pubkey) {
      const c = await api('login/challenge');
-     if(c.domain.toLowerCase() !== host || !/^[0-9a-f]{64}$/.test(c.challenge)) throw Error();
+     if(typeof c.domain!=="string" || typeof c.challenge!=="string" || c.domain.toLowerCase() !== host || !/^[0-9a-f]{64}$/.test(c.challenge)) throw Error();
      const request = {kind:27235,content:'',created_at:Math.floor(Date.now()/1000),
        tags:[['u',target+'/api/nostr/login/verify'],['method','POST'],['domain',host],['challenge',c.challenge]]};
      window.nostr = Object.freeze({
@@ -59,6 +59,43 @@ private fun loginDocument(key: String, origin: String) = """
  } catch { send('failed'); }
 })();
 </script>
+"""
+
+// Installed only after the authentication listener is removed. No native interface.
+private fun fitStoreMenu(origin: String) = """
+(() => {
+  if (location.origin !== '$origin' || window.__postillaMenuFit) return;
+  window.__postillaMenuFit = true;
+  let pending = false;
+  const fit = () => {
+    pending = false;
+    const viewport = window.visualViewport;
+    const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+    const menus = document.querySelectorAll('.bancarella-storefront .header > #site-menu-mobile.open, .bancarella-storefront .header > .nav-desktop.open > #site-menu');
+    for (const menu of menus) {
+      const rect = menu.getBoundingClientRect();
+      if (!rect.width) continue;
+      const space = Math.max(0, Math.floor(bottom - rect.top - 8));
+      menu.style.setProperty('max-height', space + 'px', 'important');
+      menu.style.setProperty('box-sizing', 'border-box', 'important');
+      menu.style.setProperty('overflow-y', 'auto', 'important');
+      menu.style.setProperty('overscroll-behavior-y', 'contain', 'important');
+      for (const row of menu.children) row.style.setProperty('flex-shrink', '0', 'important');
+    }
+  };
+  const schedule = () => {
+    if (!pending) { pending = true; requestAnimationFrame(fit); }
+  };
+  new MutationObserver(changes => {
+    if (changes.some(c => c.target.matches?.('.nav-mobile,.nav-desktop,.header') ||
+      (c.type === 'childList' && document.querySelector('#site-menu-mobile.open,.nav-desktop.open')))) schedule();
+  }).observe(document.documentElement, {childList:true, subtree:true, attributes:true, attributeFilter:['class']});
+  window.addEventListener('resize', schedule);
+  window.visualViewport?.addEventListener('resize', schedule);
+  window.visualViewport?.addEventListener('scroll', schedule);
+  if (document.fonts) document.fonts.ready.then(schedule);
+  schedule();
+})();
 """
 
 @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
@@ -135,6 +172,7 @@ internal fun CatalogLogin(link: String, signer: NostrSigner, grants: MutableSet<
                             allowContentAccess = false
                             javaScriptCanOpenWindowsAutomatically = false
                             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            useWideViewPort = true
                             domStorageEnabled = true
                             javaScriptEnabled = true
                         }
@@ -145,10 +183,12 @@ internal fun CatalogLogin(link: String, signer: NostrSigner, grants: MutableSet<
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                                 !ready || catalogOrigin(request.url.toString()) != origin
                             override fun onPageFinished(view: WebView, url: String) {
-                                if (ready && firstPage && catalogOrigin(url) == origin) {
+                                if (!ready || view !== browser || failed || catalogOrigin(url) != origin) return
+                                if (firstPage) {
                                     view.clearHistory()
                                     firstPage = false
                                 }
+                                view.evaluateJavascript(fitStoreMenu(origin), null)
                             }
                         }
                         WebViewCompat.addWebMessageListener(w, "PostillaAuth", setOf(origin)) { view, msg, source, main, reply ->

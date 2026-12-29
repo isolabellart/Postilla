@@ -255,9 +255,16 @@ fun UserProfileScreen(
         )
         } else null
     }
-    val profile by viewModel.profile.collectAsState()
+    val loadedProfile by viewModel.profile.collectAsState()
+    val metadataVersion by remember(eventRepo, profilePubkey) {
+        eventRepo?.profileVersionFor(profilePubkey) ?: kotlinx.coroutines.flow.flowOf(0)
+    }.collectAsState(initial = 0)
+    val profile = remember(eventRepo, profilePubkey, metadataVersion, loadedProfile) {
+        eventRepo?.getProfileData(profilePubkey) ?: loadedProfile?.takeIf { it.pubkey == profilePubkey }
+    }
     val isFollowing by viewModel.isFollowing.collectAsState()
     val rootNotes by viewModel.rootNotes.collectAsState()
+    val articlesLoading by viewModel.articlesLoading.collectAsState()
     val replies by viewModel.replies.collectAsState()
     val followList by viewModel.followList.collectAsState()
     val relayList by viewModel.relayList.collectAsState()
@@ -529,11 +536,11 @@ fun UserProfileScreen(
     val followers by viewModel.followers.collectAsState()
     val followersLoading by viewModel.followersLoading.collectAsState()
 
-    // Normalize the saved index from the old eight-tab profile before rendering.
+    // A separate list state for each page, scoped to both accounts.
     var savedTab by rememberSaveable(userPubkey, profilePubkey) { mutableIntStateOf(0) }
-    val selectedTab = savedTab.coerceIn(0, 6)
+    val selectedTab = savedTab.coerceIn(0, 7)
     var galleryFilter by rememberSaveable(userPubkey, profilePubkey) { mutableIntStateOf(0) }
-    if (selectedTab == 5) {
+    if (selectedTab == 6) {
         LaunchedEffect(viewModel, userPubkey, profilePubkey) {
             if (!followersLoading && followers.isEmpty()) viewModel.loadFollowers()
         }
@@ -546,6 +553,7 @@ fun UserProfileScreen(
     val tabTitles = listOf(
         stringResource(R.string.profile_tab_notes),
         stringResource(R.string.profile_tab_replies),
+        stringResource(R.string.tab_articles),
         stringResource(R.string.profile_tab_gallery),
         stringResource(R.string.profile_tab_media),
         stringResource(R.string.profile_tab_following),
@@ -764,9 +772,9 @@ fun UserProfileScreen(
         val galleryPosts by viewModel.galleryPosts.collectAsState()
         val mediaItems by key(userPubkey, profilePubkey) {
             androidx.compose.runtime.produceState<List<MediaItem>>(
-                emptyList(), rootNotes, replies, sections[3]
+                emptyList(), rootNotes, replies, sections[4]
             ) {
-                snapshotFlow { savedTab == 3 || sections[3].layoutInfo.viewportSize.width > 0 }.first { it }
+                snapshotFlow { savedTab == 4 || sections[4].layoutInfo.viewportSize.width > 0 }.first { it }
                 value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     (rootNotes + replies)
                         .sortedByDescending { it.created_at }
@@ -824,7 +832,7 @@ fun UserProfileScreen(
         }
 
         // Auto-load more media when scrolling near the bottom of the grid
-        if (selectedTab == 3 && mediaItems.isNotEmpty()) {
+        if (selectedTab == 4 && mediaItems.isNotEmpty()) {
             LaunchedEffect(listState) {
                 snapshotFlow {
                     val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -883,17 +891,20 @@ fun UserProfileScreen(
                     )
                 }
             ) { section ->
+                val articles = if (section == 2) remember(rootNotes, profilePubkey) {
+                    com.darkwisp.app.nostr.Nip23.byAuthor(rootNotes, profilePubkey)
+                } else emptyList()
                 LazyColumn(
                     state = sections[section],
                     contentPadding = PaddingValues(bottom = 96.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     when (section) {
-                        0 -> if (isBlocked && !blockedContentRevealed) {
+                        0, 2 -> if (isBlocked && !blockedContentRevealed) {
                             item { BlockedContentOverlay(onReveal = { blockedContentRevealed = true }) }
                         } else {
                             // Pinned notes at the top of the Notes tab
-                            val pinnedEvents = pinnedIds.mapNotNull { id -> eventRepo?.getEvent(id) }
+                            val pinnedEvents = if (section == 2) emptyList() else pinnedIds.mapNotNull { id -> eventRepo?.getEvent(id) }
                                 .sortedByDescending { it.created_at }
                             if (pinnedEvents.isNotEmpty()) {
                                 item {
@@ -963,9 +974,17 @@ fun UserProfileScreen(
                                 }
                             }
 
-                            val displayNotes = rootNotes
+                            val displayNotes = if (section == 2) articles else rootNotes
                             if (displayNotes.isEmpty() && pinnedEvents.isEmpty()) {
-                                item { EmptyTabContent(stringResource(R.string.profile_no_notes)) }
+                                item {
+                                    if (section == 2 && articlesLoading) {
+                                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator()
+                                        }
+                                    } else EmptyTabContent(stringResource(
+                                        if (section == 2) R.string.profile_no_articles else R.string.profile_no_notes
+                                    ))
+                                }
                             } else {
                                 items(items = displayNotes, key = { it.id }) { event ->
                                     if (event.kind == 30023) {
@@ -1160,12 +1179,16 @@ fun UserProfileScreen(
                                 }
                                 if (rootNotes.isNotEmpty()) {
                                     item {
-                                        LoadMoreButton(onClick = { viewModel.loadMoreNotes() })
+                                        if (section == 2 && articlesLoading) {
+                                            Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                                                CircularProgressIndicator()
+                                            }
+                                        } else LoadMoreButton(onClick = { viewModel.loadMoreNotes(articlesOnly = section == 2) })
                                     }
                                 }
                             }
                         }
-                        2 -> {
+                        3 -> {
                             val filteredGalleryPosts = when (galleryFilter) {
                                 1 -> galleryPosts.filterNot { Nip71.isVideoKind(it.kind) }
                                 2 -> galleryPosts.filter { Nip71.isVideoKind(it.kind) }
@@ -1372,7 +1395,7 @@ fun UserProfileScreen(
                                 }
                             }
                         }
-                        3 -> {
+                        4 -> {
                             if (mediaItems.isEmpty()) {
                                 item { EmptyTabContent(stringResource(R.string.profile_no_media)) }
                             } else {
@@ -1385,7 +1408,7 @@ fun UserProfileScreen(
                                 }
                             }
                         }
-                        4 -> {
+                        5 -> {
                             if (followList.isEmpty()) {
                                 item { EmptyTabContent(stringResource(R.string.profile_not_following)) }
                             } else {
@@ -1404,7 +1427,7 @@ fun UserProfileScreen(
                                 }
                             }
                         }
-                        5 -> {
+                        6 -> {
                             if (followersLoading && followers.isEmpty()) {
                                 item {
                                     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(32.dp)) {
@@ -1424,7 +1447,7 @@ fun UserProfileScreen(
                                 }
                             }
                         }
-                        6 -> {
+                        7 -> {
                             if (relayList.isEmpty() && relayHints.isEmpty()) {
                                 item { EmptyTabContent(stringResource(R.string.profile_no_relays)) }
                             } else {
@@ -1570,7 +1593,7 @@ private fun ProfileHeader(
                 if (onSendDm != null) IconButton(onClick = onSendDm) {
                     Icon(painterResource(R.drawable.studio01_i003), stringResource(R.string.profile_send_message))
                 }
-                if (profile?.lud16 != null && onZapClick != null) IconButton(onClick = onZapClick) {
+                if (!profile?.lud16.isNullOrBlank() && onZapClick != null) IconButton(onClick = onZapClick) {
                     ProfileBolt()
                 }
             }
@@ -1677,40 +1700,67 @@ private fun ProfileHeader(
             }
         }
 
-        val catalogLink = profile?.bancarella
+        val author = profile?.takeIf { it.pubkey == pubkey }
+        val catalogLink = author?.bancarella
+        val website = author?.website
         val catalogContext = LocalContext.current
         val pay: () -> Unit = {
-            if (isWalletConnected && onZapClick != null) onZapClick()
+            if (!isOwnProfile && isWalletConnected && onZapClick != null) onZapClick()
             else onLightningPay?.invoke()
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
-                if (onOpenStorefront != null || catalogLink != null) {
+                if (onOpenStorefront != null || catalogLink != null || website != null) {
                     OutlinedButton(onClick = {
                         if (catalogLink != null) onCatalog?.invoke(catalogLink)
                             ?: com.darkwisp.app.openCatalog(catalogContext, catalogLink)
+                        else if (website != null) com.darkwisp.app.openCatalog(catalogContext, website)
                         else onOpenStorefront?.invoke()
                     }, shape = RoundedCornerShape(18.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
                         Icon(painterResource(R.drawable.studio01_i035), null, Modifier.size(22.dp), r1Accent())
                         Spacer(Modifier.width(6.dp))
-                        Text(if (catalogLink != null) "Bancarella" else stringResource(R.string.marketplace_storefront),
+                        Text(when {
+                            catalogLink != null -> "Bancarella"
+                            website != null -> stringResource(R.string.profile_website)
+                            else -> stringResource(R.string.marketplace_storefront)
+                        },
                             color = r1Accent())
                     }
                 }
             }
-            if (catalogLink != null && onOpenStorefront != null) {
+            if (!isOwnProfile && catalogLink != null && onOpenStorefront != null) {
                 IconButton(onClick = onOpenStorefront) {
                     Icon(painterResource(R.drawable.studio01_i024),
                         stringResource(R.string.marketplace_storefront), tint = r1Accent())
                 }
             }
-            if (profile?.lud16 != null) IconButton(onClick = pay) { ProfileBolt() }
         }
-        profile?.lud16?.let { address ->
-            Text(address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.clickable(onClick = pay).padding(vertical = 6.dp))
+        profile?.lud16?.takeIf { it.isNotBlank() }?.let { address ->
+            Row(Modifier.fillMaxWidth().clickable(onClick = pay).padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(modifier = Modifier.width(24.dp), contentAlignment = Alignment.Center) {
+                    if (com.darkwisp.app.ui.util.useBoltIcon()) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_bolt),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            Icons.Outlined.CurrencyBitcoin,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(address, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
 
         // Explicit "Pay CLINK Offer" row so the offer is a visible, named option
@@ -1831,11 +1881,11 @@ private fun ProfileHeader(
 
         // Following / Followers in your network counts
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-            Row(Modifier.clickable { go(4) }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clickable { go(5) }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("$followingCount ", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                 Text(stringResource(R.string.postilla_profile_following), style = MaterialTheme.typography.bodyMedium)
             }
-            Row(Modifier.clickable { go(5) }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clickable { go(6) }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${followedBy.size} ", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                 Text(stringResource(R.string.postilla_followers_network), style = MaterialTheme.typography.bodyMedium)
             }
