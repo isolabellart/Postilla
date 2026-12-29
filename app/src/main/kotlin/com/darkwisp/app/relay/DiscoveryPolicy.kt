@@ -65,8 +65,9 @@ internal object DiscoveryPolicy {
             chain.proceed(chain.request())
         }.build()
 
+    private val nonPublicKinds = setOf(4, 13, 14, 1059, 1060, 23194, 23195, 24133)
     fun accepts(e: NostrEvent, filter: Filter, now: Long): Boolean =
-        e.created_at in 0L..(now + 30L) && e.kind !in setOf(4, 13, 14, 1059, 1060, 23194, 23195, 24133) &&
+        e.created_at in 0L..(now + 30L) && e.kind !in nonPublicKinds &&
             filter.authors?.contains(e.pubkey) != false && filter.ids?.contains(e.id) != false &&
             filter.kinds?.contains(e.kind) != false &&
             (filter.until == null || e.created_at <= filter.until) &&

@@ -238,11 +238,14 @@ class MarketplaceViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val complete = withTimeoutOrNull(15_000) {
                     targets.map { url -> async {
-                        val info = if (query != null) discovery.capabilities(url) else null
+                        // Do not forward free text to a dynamic third-party hint.
+                        val info = if (query != null && (url in DiscoveryPolicy.markets || url in pool.getReadRelayUrls()))
+                            discovery.capabilities(url) else null
                         val searchable = query != null && info?.supportedNips?.contains(50) == true &&
                             !info.authRequired && !info.paymentRequired
                         // Unknown or restricted search capability: only a bounded public REQ.
-                        val filter = Filter(kinds = Nip99.MARKETPLACE_KINDS, limit = 80)
+                        val filter = Filter(kinds = if (url == DiscoveryPolicy.SCRUPLE) listOf(Nip99.KIND_LISTING)
+                            else Nip99.MARKETPLACE_KINDS, limit = 80)
                         var matched = false
                         fun receive(event: NostrEvent) {
                             if (!active() || Nip99.dTag(event).isBlank()) return
@@ -530,9 +533,9 @@ class MarketplaceViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     if (activeSubscriptionId != subId || public !== relayPool.discovery) return@launch
                     Nip01EventOrder.newest(signedLists)?.let(relayListRepository::updateFromEvent)
-                    val sources = (public.cache.hints("a$sellerPubkey") +
+                    val sources = (public.cache.hints("a$sellerPubkey") + DiscoveryPolicy.SCRUPLE +
                         relayListRepository.getWriteRelays(sellerPubkey).orEmpty() +
-                        eventRepository.relayHintStore?.getHints(sellerPubkey).orEmpty() + DiscoveryPolicy.SCRUPLE)
+                        eventRepository.relayHintStore?.getHints(sellerPubkey).orEmpty())
                         .mapNotNull(DiscoveryPolicy::url).distinct()
                     val shared = MarketplaceRelays.READ + MarketplaceRelays.WRITE + relayPool.getReadRelayUrls()
                     sellerRelayTargets = sources.filter { it in shared }

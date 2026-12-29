@@ -55,6 +55,9 @@ class Preview264Test {
         assertEquals("nvidia-rtx-3090-zotac-gaming", address.d)
         assertTrue(address.matches(listing))
         assertTrue(listing.verifySignature())
+        val wrongKind = Nip19.bech32Encode("nevent",
+            byteArrayOf(0, 32) + listing.id.hexToByteArray() + byteArrayOf(3, 4, 0, 0, 0, 1))
+        assertFalse(SearchTarget.parse(wrongKind, false).matches(listing))
         assertFalse(listing.copy(content = "altered").verifySignature())
         assertEquals("500 XSL", Nip99.priceLabel(listing))
         assertFalse("XSL" in MarketplaceCurrencies.ALL)

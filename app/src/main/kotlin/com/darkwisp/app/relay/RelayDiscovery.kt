@@ -184,14 +184,14 @@ internal class RelayDiscovery(
         suspend fun query(url: String) {
             if (!attempted.add(url)) return
             if (read(url, filter) { event ->
-                if (target.matches(event) && seen.add(event.id)) {
+                if (target.matches(event)) {
                     cache.remember(event, url)
-                    receive(event, url)
+                    if (seen.add(event.id)) receive(event, url)
                 }
             }) done.add(url)
         }
         try {
-            withTimeoutOrNull(12_000) {
+            val finished = withTimeoutOrNull(12_000) {
                 sources.take(3).forEach { launch(start = CoroutineStart.UNDISPATCHED) { query(it) } }
                 if (author != null && !(target is SearchTarget.Address && target.kind == 10002)) launch {
                     val lists = java.util.concurrent.ConcurrentLinkedQueue<NostrEvent>()
@@ -207,8 +207,9 @@ internal class RelayDiscovery(
                     }
                 }
                 sources.drop(3).forEach { launch { query(it) } }
+                true
             }
-            done.isNotEmpty() && done.containsAll(attempted) && done.containsAll(sources)
+            finished == true && done.isNotEmpty() && done.containsAll(attempted) && done.containsAll(sources)
         } finally {
             cache.flush()
         }
