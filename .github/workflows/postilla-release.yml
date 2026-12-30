@@ -1,9 +1,28 @@
 name: Postilla release (manual, protected)
 
-# Manual publication only. Build and certificate checks run before any release is created.
+# Manual candidate and promotion are separate dispatches from the same commit.
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: Build a signed candidate or publish the approved artifact
+        type: choice
+        required: true
+        default: candidate
+        options: [candidate, promote]
+      candidate_run:
+        description: Promotion only — successful candidate run ID
+        type: string
+        required: false
+      approved_sha256:
+        description: Promotion only — SHA-256 measured on the tested APK
+        type: string
+        required: false
+      device_and_dfp_approved:
+        description: I confirm device tests, visual checks and publication approval
+        type: boolean
+        default: false
+        required: true
       release_tag:
         description: Optional release tag (defaults to the Gradle versionName)
         required: false
@@ -22,18 +41,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    permissions:
-      contents: write
-    outputs:
-      release_tag: ${{ steps.release.outputs.tag }}
-      release_ready: ${{ steps.signing.outputs.ready }}
-      release_prerelease: ${{ steps.release.outputs.prerelease }}
-    timeout-minutes: 45
+  preflight:
     runs-on: ubuntu-latest
-    env:
-      BREEZ_API_KEY: ${{ secrets.BREEZ_API_KEY }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      code: ${{ steps.release.outputs.code }}
     steps:
+      - name: Require a fresh dispatch and explicit promotion approval
+        env:
+          OPERATION: ${{ inputs.operation }}
+          CONFIRMED: ${{ inputs.device_and_dfp_approved }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          APPROVED_SHA: ${{ inputs.approved_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_REF_TYPE" == branch ]]
+          case "$OPERATION" in
+            candidate) [[ -z "$CANDIDATE_RUN" && -z "$APPROVED_SHA" && "$CONFIRMED" != true ]] ;;
+            promote) [[ "$CONFIRMED" == true && "$GITHUB_ACTOR" == "$GITHUB_REPOSITORY_OWNER" &&
+                        "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ && "$APPROVED_SHA" =~ ^[0-9a-f]{64}$ ]] ;;
+            *) exit 1 ;;
+          esac
+
       - name: Allow releases only from a versioned Postilla release branch
         shell: bash
         run: |
@@ -43,59 +76,13 @@ jobs:
             exit 1
           fi
 
-      - name: Check signing and Breez secrets
-        id: signing
-        shell: bash
-        env:
-          KEYSTORE_B64: ${{ secrets.DARK_WISP_ENHANCED_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.DARK_WISP_ENHANCED_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.DARK_WISP_ENHANCED_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.DARK_WISP_ENHANCED_KEY_PASSWORD }}
-          BREEZ_API_KEY: ${{ secrets.BREEZ_API_KEY }}
-        run: |
-          missing=()
-          [[ -z "$KEYSTORE_B64" ]] && missing+=("DARK_WISP_ENHANCED_KEYSTORE_BASE64")
-          [[ -z "$STORE_PASSWORD" ]] && missing+=("DARK_WISP_ENHANCED_STORE_PASSWORD")
-          [[ -z "$KEY_ALIAS" ]] && missing+=("DARK_WISP_ENHANCED_KEY_ALIAS")
-          [[ -z "$KEY_PASSWORD" ]] && missing+=("DARK_WISP_ENHANCED_KEY_PASSWORD")
-          [[ -z "$BREEZ_API_KEY" ]] && missing+=("BREEZ_API_KEY")
-          if (( ${#missing[@]} > 0 )); then
-            echo "::notice title=Signing not configured::Add repository Actions secrets: ${missing[*]}"
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Validate Breez API key certificate
-        if: steps.signing.outputs.ready == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -n "$BREEZ_API_KEY" || {
-            echo "::error::Repository secret BREEZ_API_KEY is missing."
-            exit 1
-          }
-          CERT_PATH="$RUNNER_TEMP/breez-api-key.der"
-          printf '%s' "$BREEZ_API_KEY" | base64 --decode > "$CERT_PATH"
-          test -s "$CERT_PATH"
-          ISSUER="$(openssl x509 -inform DER -in "$CERT_PATH" -noout -issuer -nameopt RFC2253)"
-          printf '%s\n' "$ISSUER" | grep -Eq '(^|[=,])CN=Breez([^,]*)($|,)' || {
-            echo "::error::BREEZ_API_KEY is not a Breez-issued DER certificate."
-            exit 1
-          }
-          echo "Breez API key certificate validated."
-      - name: Explain skipped release
-        if: steps.signing.outputs.ready != 'true'
-        run: |
-          echo "No APK was built or published."
-          echo "Configure the four signing secrets and BREEZ_API_KEY, then dispatch this workflow manually from the matching versioned release branch."
-
       - name: Check out source
-        if: steps.signing.outputs.ready == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Exercise promotion checks with synthetic artifacts
+        run: python3 -IB scripts/ci/test_candidate.py
+
       - name: Verify release branch matches the Gradle application version
-        if: steps.signing.outputs.ready == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -108,27 +95,7 @@ jobs:
             exit 1
           }
 
-      - name: Verify GITHUB_TOKEN can create and remove a temporary ref
-        if: steps.signing.outputs.ready == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          PROBE_REF="postilla-token-probe-${GITHUB_RUN_ID}"
-          cleanup() {
-            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${PROBE_REF}" >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-          gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
-            -f "ref=refs/heads/${PROBE_REF}" \
-            -f "sha=${GITHUB_SHA}" >/dev/null
-          gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${PROBE_REF}" >/dev/null
-          trap - EXIT
-          echo "GITHUB_TOKEN repository write permission verified."
-
       - name: Require version-specific bilingual release notes
-        if: steps.signing.outputs.ready == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -149,7 +116,6 @@ jobs:
           echo "Bilingual release notes found for Postilla ${VERSION_NAME}: $NOTES_FILE"
 
       - name: Validate Zapstore screenshot gallery
-        if: steps.signing.outputs.ready == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -181,159 +147,11 @@ jobs:
           }
           echo "All seven Zapstore screenshots exist and are referenced by zapstore.yaml."
 
-      - name: Set up JDK 21
-        if: steps.signing.outputs.ready == 'true'
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Set up Gradle
-        if: steps.signing.outputs.ready == 'true'
-        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-
-      - name: Download and verify Mozilla translation engine
-        if: steps.signing.outputs.ready == 'true'
-        run: ./gradlew --no-daemon --no-build-cache --max-workers=2 app:downloadFoxletAar
-
-      - name: Decode release keystore
-        if: steps.signing.outputs.ready == 'true'
-        shell: bash
-        env:
-          KEYSTORE_B64: ${{ secrets.DARK_WISP_ENHANCED_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.DARK_WISP_ENHANCED_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.DARK_WISP_ENHANCED_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.DARK_WISP_ENHANCED_KEY_PASSWORD }}
-        run: |
-          KEYSTORE_PATH="$RUNNER_TEMP/postilla-release.jks"
-          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
-          chmod 600 "$KEYSTORE_PATH"
-          test -s "$KEYSTORE_PATH"
-          {
-            echo "RELEASE_STORE_FILE=$KEYSTORE_PATH"
-            echo "RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
-            echo "RELEASE_KEY_ALIAS=$KEY_ALIAS"
-            echo "RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
-          } >> "$GITHUB_ENV"
-
-      - name: Audit release runtime dependency graph for Google SDKs
-        if: steps.signing.outputs.ready == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          ./gradlew --no-daemon --no-build-cache --max-workers=2 \
-            app:dependencies --configuration releaseRuntimeClasspath \
-            > "$RUNNER_TEMP/postilla-release-runtime-dependencies.txt"
-          if grep -E 'com\.google\.android\.gms:|com\.google\.firebase:|com\.google\.mlkit:' \
-              "$RUNNER_TEMP/postilla-release-runtime-dependencies.txt"; then
-            echo "::error::Google runtime SDK dependency detected in releaseRuntimeClasspath."
-            exit 1
-          fi
-          echo "No Firebase, Google Play Services or ML Kit coordinates found in release runtime dependencies."
-
-      # Compile the staging test variant and release variant in separate Gradle
-      # invocations. Running both Kotlin compilations in one task graph caused
-      # the Kotlin daemon to exhaust its heap while compiling the Compose sources.
-      # Re-run unit tests on every manual release dispatch before the production build.
-      - name: Run staging unit tests
-        if: steps.signing.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'
-        shell: bash
-        run: |
-          ./gradlew --no-daemon --no-build-cache --max-workers=2 \
-            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
-            testStagingUnitTest --stacktrace
-
-      - name: Build signed release APK
-        if: steps.signing.outputs.ready == 'true'
-        shell: bash
-        run: |
-          ./gradlew --no-daemon --no-build-cache --max-workers=2 \
-            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
-            assembleRelease --stacktrace
-
-      - name: Audit final release APK for Google runtime classes
-        if: steps.signing.outputs.ready == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          APK="app/build/outputs/apk/release/app-release.apk"
-          test -s "$APK"
-          mkdir -p "$RUNNER_TEMP/postilla-release-dex"
-          DEX_LIST="$(unzip -Z1 "$APK" | grep -E '^classes([0-9]+)?\.dex$')"
-          test -n "$DEX_LIST"
-          : > "$RUNNER_TEMP/postilla-release-dex-strings.txt"
-          while IFS= read -r dex; do
-            unzip -p "$APK" "$dex" | strings >> "$RUNNER_TEMP/postilla-release-dex-strings.txt"
-          done <<< "$DEX_LIST"
-          if grep -E 'com/google/android/gms|com/google/firebase|com/google/mlkit' "$RUNNER_TEMP/postilla-release-dex-strings.txt"; then
-            echo "::error::Google runtime class reference detected in the final production APK."
-            exit 1
-          fi
-          echo "No Firebase, Google Play Services or ML Kit class references found in production DEX files."
-
-      - name: Verify APK signature and certificate
-        if: steps.signing.outputs.ready == 'true'
-        shell: bash
-        run: |
-          APK="app/build/outputs/apk/release/app-release.apk"
-          test -s "$APK"
-
-          APKANALYZER="$(find "$ANDROID_HOME" -type f -name apkanalyzer | head -n 1)"
-          test -x "$APKANALYZER"
-          PACKAGE_ID="$("$APKANALYZER" manifest application-id "$APK")"
-          VERSION_NAME="$("$APKANALYZER" manifest version-name "$APK")"
-          VERSION_CODE="$("$APKANALYZER" manifest version-code "$APK")"
-          echo "Package: $PACKAGE_ID"
-          echo "Version: $VERSION_NAME ($VERSION_CODE)"
-          [[ "$PACKAGE_ID" == "com.isolabellart.darkwispenhanced" ]]
-          EXPECTED_VERSION_NAME="$(grep -m1 "versionName" app/build.gradle.kts | cut -d '"' -f2)"
-          EXPECTED_VERSION_CODE="$(grep -m1 "versionCode" app/build.gradle.kts | sed -E 's/.*= ([0-9]+).*/\1/')"
-          test -n "$EXPECTED_VERSION_NAME"
-          test -n "$EXPECTED_VERSION_CODE"
-          [[ "$VERSION_NAME" == "$EXPECTED_VERSION_NAME" ]]
-          [[ "$VERSION_CODE" == "$EXPECTED_VERSION_CODE" ]]
-
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
-          test -x "$APKSIGNER"
-          SIGNATURE_OUTPUT="$("$APKSIGNER" verify --verbose --print-certs "$APK" 2>&1)"
-          printf '%s\n' "$SIGNATURE_OUTPUT" | tee "$RUNNER_TEMP/apk-signature.txt"
-
-          # apksigner labels the signer differently across build-tools versions
-          # and prints the fingerprint without colon separators. Normalize both
-          # values before comparing so formatting cannot cause a false failure.
-          ACTUAL_CERT_SHA256="$(printf '%s\n' "$SIGNATURE_OUTPUT" \
-            | sed -nE 's/.*certificate SHA-256 digest: ([0-9A-Fa-f:]+).*/\1/p' \
-            | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          EXPECTED_CERT_SHA256="86868a3659729a6531f3e8a31d5dcfe04405e2a86866f3e0eb0abb6965cdb841"
-          if [[ "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]]; then
-            echo "::error::APK certificate mismatch. Expected $EXPECTED_CERT_SHA256, got ${ACTUAL_CERT_SHA256:-<missing>}."
-            exit 1
-          fi
-
-          sha256sum "$APK" | tee "$RUNNER_TEMP/apk-sha256.txt"
-
-      - name: Record R8 identity and optionally encrypt mapping
-        if: steps.signing.outputs.ready == 'true'
-        env:
-          POSTILLA_R8_RECIPIENT_CERT_PEM: ${{ vars.POSTILLA_R8_RECIPIENT_CERT_PEM }}
-        run: bash scripts/ci/archive-r8-mapping.sh release app/build/outputs/mapping/release/mapping.txt app/build/outputs/apk/release/app-release.apk r8-diagnostics
-
-      - name: Upload R8 provenance and encrypted mapping if configured
-        if: steps.signing.outputs.ready == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: postilla-release-r8-${{ github.run_attempt }}
-          path: r8-diagnostics/
-          if-no-files-found: error
-          retention-days: 90
-
       - name: Determine release metadata
-        if: steps.signing.outputs.ready == 'true'
         id: release
         shell: bash
         env:
           RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
-          PRERELEASE_INPUT: ${{ inputs.prerelease }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -359,31 +177,224 @@ jobs:
             echo "::error::Release $TAG already exists. Bump versionName and versionCode before publishing."
             exit 1
           fi
+          CODE="$(awk '$1 == "versionCode" {print $3; exit}' app/build.gradle.kts)"
+          [[ "$CODE" =~ ^[1-9][0-9]*$ ]]
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          if [[ "$PRERELEASE_INPUT" == "true" ]]; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+
+  candidate:
+    needs: preflight
+    if: inputs.operation == 'candidate'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BREEZ_API_KEY: ${{ secrets.BREEZ_API_KEY }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify upgrade path and require the offline mapping recipient
+        env:
+          TAG: ${{ needs.preflight.outputs.tag }}
+          CODE: ${{ needs.preflight.outputs.code }}
+          OPERATION: candidate
+          GH_TOKEN: ${{ github.token }}
+          RECIPIENT: ${{ vars.POSTILLA_R8_RECIPIENT_CERT_PEM }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$RECIPIENT" | openssl x509 -noout -checkend 0
+          python3 -I scripts/ci/verify-candidate.py
+      - name: Check signing and Breez secrets
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.DARK_WISP_ENHANCED_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.DARK_WISP_ENHANCED_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.DARK_WISP_ENHANCED_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.DARK_WISP_ENHANCED_KEY_PASSWORD }}
+          BREEZ_API_KEY: ${{ secrets.BREEZ_API_KEY }}
+        run: |
+          missing=()
+          [[ -z "$KEYSTORE_B64" ]] && missing+=("DARK_WISP_ENHANCED_KEYSTORE_BASE64")
+          [[ -z "$STORE_PASSWORD" ]] && missing+=("DARK_WISP_ENHANCED_STORE_PASSWORD")
+          [[ -z "$KEY_ALIAS" ]] && missing+=("DARK_WISP_ENHANCED_KEY_ALIAS")
+          [[ -z "$KEY_PASSWORD" ]] && missing+=("DARK_WISP_ENHANCED_KEY_PASSWORD")
+          [[ -z "$BREEZ_API_KEY" ]] && missing+=("BREEZ_API_KEY")
+          if (( ${#missing[@]} > 0 )); then
+            echo "::notice title=Signing not configured::Add repository Actions secrets: ${missing[*]}"
+            exit 1
           fi
 
-      - name: Upload signed APK as workflow artifact
-        if: steps.signing.outputs.ready == 'true'
+      - name: Validate Breez API key certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$BREEZ_API_KEY" || {
+            echo "::error::Repository secret BREEZ_API_KEY is missing."
+            exit 1
+          }
+          CERT_PATH="$RUNNER_TEMP/breez-api-key.der"
+          printf '%s' "$BREEZ_API_KEY" | base64 --decode > "$CERT_PATH"
+          test -s "$CERT_PATH"
+          ISSUER="$(openssl x509 -inform DER -in "$CERT_PATH" -noout -issuer -nameopt RFC2253)"
+          printf '%s\n' "$ISSUER" | grep -Eq '(^|[=,])CN=Breez([^,]*)($|,)' || {
+            echo "::error::BREEZ_API_KEY is not a Breez-issued DER certificate."
+            exit 1
+          }
+          echo "Breez API key certificate validated."
+      - name: Set up JDK 21
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Download and verify Mozilla translation engine
+        run: ./gradlew --no-daemon --no-build-cache --max-workers=2 app:downloadFoxletAar
+
+      - name: Decode release keystore
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.DARK_WISP_ENHANCED_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.DARK_WISP_ENHANCED_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.DARK_WISP_ENHANCED_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.DARK_WISP_ENHANCED_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/postilla-release.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          {
+            echo "RELEASE_STORE_FILE=$KEYSTORE_PATH"
+            echo "RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
+            echo "RELEASE_KEY_ALIAS=$KEY_ALIAS"
+            echo "RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Audit release runtime dependency graph for Google SDKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --no-build-cache --max-workers=2 \
+            app:dependencies --configuration releaseRuntimeClasspath \
+            > "$RUNNER_TEMP/postilla-release-runtime-dependencies.txt"
+          if grep -E 'com\.google\.android\.gms:|com\.google\.firebase:|com\.google\.mlkit:' \
+              "$RUNNER_TEMP/postilla-release-runtime-dependencies.txt"; then
+            echo "::error::Google runtime SDK dependency detected in releaseRuntimeClasspath."
+            exit 1
+          fi
+          echo "No Firebase, Google Play Services or ML Kit coordinates found in release runtime dependencies."
+
+      # Compile the staging test variant and release variant in separate Gradle
+      # invocations. Running both Kotlin compilations in one task graph caused
+      # the Kotlin daemon to exhaust its heap while compiling the Compose sources.
+      # Re-run unit tests on every manual release dispatch before the production build.
+      - name: Run staging unit tests
+        shell: bash
+        run: |
+          ./gradlew --no-daemon --no-build-cache --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
+            testStagingUnitTest --stacktrace
+
+      - name: Build signed release APK
+        shell: bash
+        run: |
+          ./gradlew --no-daemon --no-build-cache --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
+            assembleRelease --stacktrace
+
+      - name: Audit final release APK for Google runtime classes
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          mkdir -p "$RUNNER_TEMP/postilla-release-dex"
+          DEX_LIST="$(unzip -Z1 "$APK" | grep -E '^classes([0-9]+)?\.dex$')"
+          test -n "$DEX_LIST"
+          : > "$RUNNER_TEMP/postilla-release-dex-strings.txt"
+          while IFS= read -r dex; do
+            unzip -p "$APK" "$dex" | strings >> "$RUNNER_TEMP/postilla-release-dex-strings.txt"
+          done <<< "$DEX_LIST"
+          if grep -E 'com/google/android/gms|com/google/firebase|com/google/mlkit' "$RUNNER_TEMP/postilla-release-dex-strings.txt"; then
+            echo "::error::Google runtime class reference detected in the final production APK."
+            exit 1
+          fi
+          echo "No Firebase, Google Play Services or ML Kit class references found in production DEX files."
+
+      - name: Verify signed production candidate
+        run: bash scripts/ci/check-signed-apk.sh app/build/outputs/apk/release/app-release.apk
+
+      - name: Record R8 identity and encrypt mapping
+        env:
+          POSTILLA_R8_RECIPIENT_CERT_PEM: ${{ vars.POSTILLA_R8_RECIPIENT_CERT_PEM }}
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          bash scripts/ci/archive-r8-mapping.sh release app/build/outputs/mapping/release/mapping.txt "$APK" r8-diagnostics
+          test -s r8-diagnostics/mapping.cms
+          grep -Fxq "mapping_retained=encrypted" r8-diagnostics/provenance.txt
+          grep -Eq '^r8_map_id=[0-9a-f]{7,64}$' r8-diagnostics/provenance.txt
+          {
+            echo "### Signed candidate · device and DFP checks pending"
+            echo "Run $GITHUB_RUN_ID · commit $GITHUB_SHA"
+            echo "APK SHA-256 $(sha256sum "$APK" | cut -d' ' -f1)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload R8 provenance and encrypted mapping
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: postilla-${{ steps.release.outputs.tag }}
+          name: postilla-release-r8-${{ github.run_attempt }}
+          path: r8-diagnostics/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload signed APK as workflow artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: postilla-candidate-${{ needs.preflight.outputs.tag }}
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 90
 
+  promote:
+    needs: preflight
+    if: inputs.operation == 'promote' && inputs.device_and_dfp_approved
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Retrieve the tested bytes and verify production identity and mapping
+        env:
+          OPERATION: promote
+          TAG: ${{ needs.preflight.outputs.tag }}
+          CODE: ${{ needs.preflight.outputs.code }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          APPROVED_SHA: ${{ inputs.approved_sha256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/ci/verify-candidate.py
+          bash scripts/ci/check-signed-apk.sh "$RUNNER_TEMP/candidate/app-release.apk"
+
       - name: Publish GitHub Release
-        if: steps.signing.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-          IS_PRERELEASE: ${{ steps.release.outputs.prerelease }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          APPROVED_SHA: ${{ inputs.approved_sha256 }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
         shell: bash
         run: |
-          APK="app/build/outputs/apk/release/app-release.apk"
+          set -euo pipefail
+          APK="$RUNNER_TEMP/candidate/app-release.apk"
           APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
           VERSION_NAME="$(grep -m1 "versionName" app/build.gradle.kts | cut -d '"' -f2)"
           VERSION_CODE="$(grep -m1 "versionCode" app/build.gradle.kts | sed -E 's/.*= ([0-9]+).*/\1/')"
@@ -408,18 +419,25 @@ jobs:
           # Give the uploaded GitHub asset the canonical filename, not only a display label.
           RELEASE_ASSET="$RUNNER_TEMP/Postilla-${RELEASE_TAG}.apk"
           cp -- "$APK" "$RELEASE_ASSET"
+          [[ "$APK_SHA256" == "$APPROVED_SHA" ]]
+          [[ "$(sha256sum "$RELEASE_ASSET" | cut -d' ' -f1)" == "$APPROVED_SHA" ]]
           gh release create "$RELEASE_TAG" "$RELEASE_ASSET" \
             --title "Postilla ${RELEASE_TAG}" \
             --target "$GITHUB_SHA" \
             --notes-file "$NOTES" "${args[@]}"
 
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" |
+            jq -e --arg hash "sha256:$APPROVED_SHA" --arg name "Postilla-$RELEASE_TAG.apk" \
+              '.assets | length == 1 and .[0].digest == $hash and .[0].name == $name' >/dev/null
+
   publish-zapstore:
     name: Publish and verify the exact GitHub release on Zapstore
-    needs: release
-    if: needs.release.outputs.release_ready == 'true' && needs.release.outputs.release_prerelease != 'true'
+    needs: [preflight, promote]
+    if: needs.promote.result == 'success' && !inputs.prerelease
     uses: ./.github/workflows/zapstore-publish.yml
     with:
-      release_tag: ${{ needs.release.outputs.release_tag }}
+      release_tag: ${{ needs.preflight.outputs.tag }}
+      approved_sha256: ${{ inputs.approved_sha256 }}
     secrets:
       ZAPSTORE_SIGN_WITH: ${{ secrets.ZAPSTORE_SIGN_WITH }}
       ZAPSTORE_BUNKER_CLIENT_KEY: ${{ secrets.ZAPSTORE_BUNKER_CLIENT_KEY }}

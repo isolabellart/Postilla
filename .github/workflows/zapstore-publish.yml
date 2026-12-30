@@ -7,6 +7,10 @@ on:
         description: "Exact published stable GitHub release tag"
         required: true
         type: string
+      approved_sha256:
+        description: Tested production APK SHA-256
+        required: true
+        type: string
     secrets:
       ZAPSTORE_SIGN_WITH:
         required: true
@@ -32,6 +36,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      # A manual retry may target a tag older than this workflow.
+      - name: Load the signer filter from the workflow revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: signer-tools
+          sparse-checkout: scripts/zapstore
+          persist-credentials: false
+
+      - name: Test and stage the signer filter without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd signer-tools/scripts/zapstore
+          python3 -I -m unittest discover -s . -p test_bunker_relays.py
+          install -m 600 bunker_relays.py "$RUNNER_TEMP/bunker_relays.py"
+
       - name: Check out repository metadata
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -63,6 +84,7 @@ jobs:
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
+          APPROVED_SHA: ${{ inputs.approved_sha256 }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -159,6 +181,8 @@ jobs:
           CERTIFICATE_HASH="$(jq -r '.apk.certificate_hash' "$RUNNER_TEMP/zsp-preflight.json")"
           PUBLISHED_VERSION_CODE="$(jq -r '.published_version_code // 0' "$RUNNER_TEMP/zsp-preflight.json")"
 
+          [[ "$(jq -r '.[0].digest' <<< "$ASSET_DATA")" == "sha256:$APK_HASH" ]]
+          [[ -z "$APPROVED_SHA" || "$APPROVED_SHA" == "$APK_HASH" ]]
           if (( PUBLISHED_VERSION_CODE > VERSION_CODE )); then
             echo "::error::Zapstore already lists a newer version ($PUBLISHED_VERSION_CODE); refusing to publish an older release."
             exit 1
@@ -215,6 +239,7 @@ jobs:
             exit 1
           fi
 
+          umask 077
           install -d -m 700 "$HOME/.config/zsp/bunker-keys"
           printf '%s\n' "$BUNKER_CLIENT_KEY" > "$HOME/.config/zsp/bunker-keys/$BUNKER_TARGET.key"
           chmod 600 "$HOME/.config/zsp/bunker-keys/$BUNKER_TARGET.key"
@@ -239,7 +264,7 @@ jobs:
 
             signer, err := zspnostr.NewSigner(ctx, os.Getenv("SIGN_WITH"))
             if err != nil {
-              fmt.Fprintln(os.Stderr, "NIP-46 connection failed:", err)
+              fmt.Fprintln(os.Stderr, "NIP-46 connection failed. Check the signer and relay availability.")
               os.Exit(1)
             }
             defer signer.Close()
@@ -254,7 +279,7 @@ jobs:
           GO
 
           cd "$RUNNER_TEMP/zsp"
-          go run ./.ci-bunker-check
+          python3 -I "$RUNNER_TEMP/bunker_relays.py" go run ./.ci-bunker-check
 
       - name: Publish the exact release to Zapstore
         if: steps.preflight.outputs.should_publish == 'true'
@@ -265,7 +290,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "Publishing the exact preflight-verified release to Zapstore."
-          zsp publish -q "$GITHUB_WORKSPACE/.zapstore-targeted.yaml"
+          python3 -I "$RUNNER_TEMP/bunker_relays.py" zsp publish -q "$GITHUB_WORKSPACE/.zapstore-targeted.yaml"
 
       - name: Verify the version is actually indexed by Zapstore
         id: postpublish

@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - "staging/**"
+      - "release/postilla-v*"
   pull_request:
     branches:
       - main
