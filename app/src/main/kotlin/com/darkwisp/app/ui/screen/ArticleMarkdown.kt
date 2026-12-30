@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.sp
 import com.darkwisp.app.ui.component.LaTeXFormula
 import com.darkwisp.app.ui.component.MediaMeta
 import com.darkwisp.app.ui.component.InlineVideoPlayerWithFullscreen
-import com.darkwisp.app.ui.component.FullScreenVideoState
 import coil3.compose.AsyncImage
 import androidx.compose.foundation.clickable
 
@@ -539,7 +538,6 @@ internal fun ArticleMarkdownPreview(
                 )
                 is ArticleMarkdownBlock.Video -> InlineVideoPlayerWithFullscreen(
                     meta = block.meta,
-                    onFullScreen = { positionMs -> FullScreenVideoState.enter(block.meta.url, positionMs) }
                 )
                 is ArticleMarkdownBlock.NostrEmbed -> {
                     val link = "https://njump.me/" + block.address.removePrefix("nostr:")

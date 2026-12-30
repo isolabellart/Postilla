@@ -43,6 +43,15 @@ class ImagePolicyTest {
         assertTrue(wifi.allowPrefetch(true, false, false))
     }
 
+    @Test fun mobileNat64PreservesDestinationChecks() {
+        assertTrue(publicAddress(InetAddress.getByName("64:ff9b::808:808")))
+        for (dest in listOf("7f00:1", "a00:1", "c0a8:1", "a9fe:1", "6440:1",
+            "c000:201", "c633:6401", "cb00:7101", "e000:1", "ffff:ffff", "0:0")) {
+            assertFalse(dest, publicAddress(InetAddress.getByName("64:ff9b::$dest")))
+        }
+        assertFalse(publicAddress(InetAddress.getByName("64:ff9b:1::808:808")))
+    }
+
     @Test fun publicAndPrivateSources() {
         for (address in listOf("127.0.0.1", "10.0.0.1", "192.168.0.1", "169.254.1.1",
                 "100.64.5.3", "::1", "fc00::1", "fe80::1")) {

@@ -704,9 +704,6 @@ fun GalleryCard(
                     blurhash = video.blurhash,
                     image = video.thumbnailUrl
                 ),
-                onFullScreen = { positionMs ->
-                    FullScreenVideoState.enter(video.url, positionMs)
-                },
                 allowAutoPlay = allowVideoAutoplay
             )
         }
