@@ -1,17 +1,6 @@
 name: Publish and verify Postilla release on Zapstore
 
 on:
-  workflow_call:
-    inputs:
-      release_tag:
-        description: "Exact published stable GitHub release tag"
-        required: true
-        type: string
-    secrets:
-      ZAPSTORE_SIGN_WITH:
-        required: true
-      ZAPSTORE_BUNKER_CLIENT_KEY:
-        required: true
   workflow_dispatch:
     inputs:
       release_tag:
@@ -28,6 +17,7 @@ concurrency:
 
 jobs:
   publish-and-verify:
+    if: github.repository == 'isolabellart/Postilla' && github.actor == github.repository_owner && github.ref == 'refs/heads/recovery/postilla-250-zapstore-h1' && inputs.release_tag == 'v2.5.0'
     name: Publish exact GitHub release and verify Zapstore catalog
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -35,7 +25,7 @@ jobs:
       - name: Check out repository metadata
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ inputs.release_tag }}
+          ref: dbb383ed91135befa3348820b03c76bd7b5a15c3
           persist-credentials: false
 
       - name: Set up the tested Go toolchain
@@ -57,6 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth 1 --branch v2.0.1 https://github.com/zapstore/zsp.git "$RUNNER_TEMP/zsp"
+          test "$(git -C "$RUNNER_TEMP/zsp" rev-parse HEAD)" = "8a54d7657965fb6fcee71331656bfbd016b45d4d"
 
       - name: Validate the exact GitHub release and prepare a targeted Zapstore config
         id: preflight
@@ -73,6 +64,12 @@ jobs:
           }
 
           RELEASE_DATA="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG")"
+          test "$RELEASE_TAG" = v2.5.0
+          test "$(git rev-parse HEAD)" = dbb383ed91135befa3348820b03c76bd7b5a15c3
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v2.5.0" --jq '.object.sha')" = dbb383ed91135befa3348820b03c76bd7b5a15c3
+          jq -e '.id == 503009136 and (.assets | length) == 1 and
+            .assets[0].id == 967410317 and .assets[0].size == 47785207 and
+            .assets[0].digest == "sha256:aa0ec3475eab9a56b2e3d050094391bf01b609c2f26d49eb15d18e8a1bb3e2af"' <<< "$RELEASE_DATA" >/dev/null
           API_TAG="$(jq -r '.tag_name' <<< "$RELEASE_DATA")"
           IS_DRAFT="$(jq -r '.draft' <<< "$RELEASE_DATA")"
           IS_PRERELEASE="$(jq -r '.prerelease' <<< "$RELEASE_DATA")"
@@ -146,7 +143,9 @@ jobs:
             --arg cert "86868a3659729a6531f3e8a31d5dcfe04405e2a86866f3e0eb0abb6965cdb841" \
             '.ok == true and .listed == true and
              .apk.app_id == $app and .apk.version_name == $version and
-             (.apk.version_code | type == "number" and . > 0) and
+             .apk.version_code == 265 and
+             .proof.delegate == "npub13tuks0zcdp6fesazvxswqphn75lyh6s24q0nru8syltgfelscryqvkcd0r" and
+             .apk.hash == "aa0ec3475eab9a56b2e3d050094391bf01b609c2f26d49eb15d18e8a1bb3e2af" and
              .apk.certificate_hash == $cert and
              (.apk.hash | type == "string" and test("^[0-9a-f]{64}$"))' \
             "$RUNNER_TEMP/zsp-preflight.json" >/dev/null || {
@@ -194,6 +193,33 @@ jobs:
           BUNKER_CLIENT_KEY: ${{ secrets.ZAPSTORE_BUNKER_CLIENT_KEY }}
         run: |
           set -euo pipefail
+          # H1: omit only the retired relay in this process. Keep the other query fields byte-for-byte.
+          set +x
+          SIGN_WITH="$(python3 -I - 2>/dev/null <<'PY'
+          import os, urllib.parse as u
+          raw=os.environ['SIGN_WITH']
+          prefix,sep,query=raw.partition('?')
+          required={'relay.nip46.com','bucket.coracle.social','nrs.primal.net','auth.nostr1.com'}
+          seen=set()
+          kept=[]
+          for item in query.split('&'):
+              k,_,v=item.partition('=')
+              if u.unquote_plus(k)=='relay':
+                  p=u.urlsplit(u.unquote_plus(v))
+                  if p.scheme!='wss' or p.netloc not in required or p.netloc in seen or p.path not in ('','/') or p.query or p.fragment:
+                      raise SystemExit(1)
+                  seen.add(p.netloc)
+                  if p.netloc=='auth.nostr1.com':
+                      continue
+              kept.append(item)
+          if seen!=required or not prefix.startswith('bunker://') or any(ord(c)<32 for c in raw):
+              raise SystemExit(1)
+          print(prefix+sep+'&'.join(kept),end='')
+          PY
+          )"
+          export SIGN_WITH
+          echo "::add-mask::$SIGN_WITH"
+          echo "H1: three original NIP-46 relays retained for this process."
           EXPECTED_DELEGATE_PUBKEY="8af9683c5868749cc3a261a0e006f3f53e4bea0aa81f31f0f027d684e7f0c0c8"
 
           if [[ -z "$SIGN_WITH" || "$SIGN_WITH" != bunker://* ]]; then
@@ -215,6 +241,7 @@ jobs:
             exit 1
           fi
 
+          echo "$BUNKER_TARGET" > "$RUNNER_TEMP/h1-client-path"
           install -d -m 700 "$HOME/.config/zsp/bunker-keys"
           printf '%s\n' "$BUNKER_CLIENT_KEY" > "$HOME/.config/zsp/bunker-keys/$BUNKER_TARGET.key"
           chmod 600 "$HOME/.config/zsp/bunker-keys/$BUNKER_TARGET.key"
@@ -239,7 +266,7 @@ jobs:
 
             signer, err := zspnostr.NewSigner(ctx, os.Getenv("SIGN_WITH"))
             if err != nil {
-              fmt.Fprintln(os.Stderr, "NIP-46 connection failed:", err)
+              fmt.Fprintln(os.Stderr, "NIP-46 connection failed, publication stopped.")
               os.Exit(1)
             }
             defer signer.Close()
@@ -264,8 +291,47 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # H1: omit only the retired relay in this process. Keep the other query fields byte-for-byte.
+          set +x
+          SIGN_WITH="$(python3 -I - 2>/dev/null <<'PY'
+          import os, urllib.parse as u
+          raw=os.environ['SIGN_WITH']
+          prefix,sep,query=raw.partition('?')
+          required={'relay.nip46.com','bucket.coracle.social','nrs.primal.net','auth.nostr1.com'}
+          seen=set()
+          kept=[]
+          for item in query.split('&'):
+              k,_,v=item.partition('=')
+              if u.unquote_plus(k)=='relay':
+                  p=u.urlsplit(u.unquote_plus(v))
+                  if p.scheme!='wss' or p.netloc not in required or p.netloc in seen or p.path not in ('','/') or p.query or p.fragment:
+                      raise SystemExit(1)
+                  seen.add(p.netloc)
+                  if p.netloc=='auth.nostr1.com':
+                      continue
+              kept.append(item)
+          if seen!=required or not prefix.startswith('bunker://') or any(ord(c)<32 for c in raw):
+              raise SystemExit(1)
+          print(prefix+sep+'&'.join(kept),end='')
+          PY
+          )"
+          export SIGN_WITH
+          echo "::add-mask::$SIGN_WITH"
+          echo "H1: three original NIP-46 relays retained for this process."
+          target="${SIGN_WITH#bunker://}"
+          target="${target%%\?*}"
+          test -s "$HOME/.config/zsp/bunker-keys/${target,,}.key"
           echo "Publishing the exact preflight-verified release to Zapstore."
           zsp publish -q "$GITHUB_WORKSPACE/.zapstore-targeted.yaml"
+
+      - name: Clear temporary client key from isolated runner
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/h1-client-path" ]]; then
+            read -r path < "$RUNNER_TEMP/h1-client-path"
+            [[ "$path" =~ ^[a-f0-9]{64}$ ]] && rm -f -- "$HOME/.config/zsp/bunker-keys/$path.key"
+          fi
 
       - name: Verify the version is actually indexed by Zapstore
         id: postpublish
