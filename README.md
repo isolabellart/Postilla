@@ -38,16 +38,49 @@ This worked with Scruple Marketplace during testing. We also checked public list
 
 Postilla runs without Google Play Services. You can use an external signer such as Amber. Keep a safe backup of your keys. Public posts can be copied, and relays you contact can observe network requests. Review [privacy details](docs/PRIVACY.md) before choosing services.
 
-## Development
+## Fixes in 2.5.0
+
+Fixes address stalled Story replies and reactions. The image cache limits repeat downloads. Crash reports use encrypted messages.
+
+## Italiano · Postilla per Android
+
+Postilla è un’app indipendente e open source per Nostr. Condividi uno schizzo in una Storia, raccogli le tue idee in un articolo o presenta un’opera nella tua vetrina. Chi ti segue può scriverti in privato o sostenerti con uno Zap in bitcoin.
+
+[Scarica l’APK firmato](https://github.com/isolabellart/Postilla/releases/latest) · [Zapstore](https://zapstore.dev/apps/com.isolabellart.darkwispenhanced) · [Sito](https://postilla.isolabellart.it.com) · [Novità dalla 2.0.42](docs/releases/v2.5.0.md)
+
+### Smart Relay Discovery
+
+Apri un annuncio che un amico ti ha inviato. Se i tuoi relay non lo conoscono, Postilla può seguire gli indizi nel link e cercare dove pubblica l’autore. Nel Marketplace scegli **Tutti** per estendere la ricerca a fonti esterne. Le connessioni temporanee si chiudono dopo la ricerca e la tua lista resta invariata. I risultati dipendono dai relay disponibili. Trovare un annuncio non garantisce il supporto alla valuta indicata.
+
+### Dentro Postilla
+
+- **Primi passi.** In Quick Follow tieni premuto un profilo suggerito e conferma per seguirlo. Puoi anche saltare questo passaggio.
+- **Home e profili.** Scorri tra i feed e le schede di note, articoli e gallerie. Dalla barra in alto apri le Storie e le dirette.
+- **Pubblicazione.** Scrivi in Markdown, cambia copertina e immagini degli articoli e gestisci i caricamenti Blossom nel Media Center.
+- **Marketplace.** Pubblica annunci, filtra per categoria o luogo e salva i preferiti. Dal profilo puoi collegare la tua vetrina.
+- **Chat e Lightning.** Traduci i messaggi su richiesta. Per inviare Zap puoi collegare un wallet NWC. Verifica destinatario, importo e autorizzazioni prima di confermare.
+- **Impostazioni.** Apri le sezioni a tendina per regolare tema, dimensione del testo, feedback aptico e barre a scomparsa.
+
+### Identità e riservatezza
+
+Postilla funziona senza Google Play Services. Puoi firmare con Amber. Conserva una copia sicura delle chiavi. I messaggi NIP-17 sono cifrati. Il formato precedente NIP-04 offre garanzie diverse. I contenuti pubblici possono essere copiati.
+
+### Correzioni nella 2.5.0
+
+Corretti blocchi nell’invio di reazioni e risposte alle Storie. La cache delle immagini limita i download ripetuti. I rapporti di arresto usano messaggi cifrati.
+
+## Development · Sviluppo
 
 Android · Kotlin · Jetpack Compose. For distribution, see [release signing](RELEASE_SIGNING.md). Report reproducible problems in [Issues](https://github.com/isolabellart/Postilla/issues) without private keys, messages or wallet credentials.
 
-## Lineage and license
+## Lineage and license · Origini e licenza
 
 Wisp and Dark Wisp already provide much of the underlying Nostr functionality: relay-aware networking, encrypted messaging, remote signing, Lightning, feeds and rich media. Postilla builds on that shared work; it does not claim inherited capabilities as original innovations.
 
 Postilla is an independent fork of [Dark Wisp for Android](https://github.com/barrydeen/dark-wisp-android), itself based on [Wisp](https://github.com/barrydeen/wisp). It is not affiliated with or endorsed by either upstream project. Distributed under the [MIT License](LICENSE).
 
 Thanks to [Marc26z](https://github.com/isolabellart/Postilla/pull/66) for the contribution behind the Breez address update.
+
+Postilla deriva da Dark Wisp per Android, a sua volta basato su Wisp. È un progetto indipendente con licenza MIT. Grazie a Marc26z per il contributo all’aggiornamento dell’indirizzo Breez. [Crediti di terze parti](THIRD_PARTY_NOTICES.md).
 
 🟠 Follow the dot.
