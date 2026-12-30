@@ -50,6 +50,19 @@ internal fun publicAddress(address: InetAddress): Boolean {
     val bytes = address.address
     val first = bytes[0].toInt() and 255
     val second = bytes[1].toInt() and 255
+    // RFC 6052 well-known /96 on IPv6-only mobile networks. Apply the same
+    // destination checks at DNS and connect time, including the embedded IPv4.
+    if (bytes.size == 16 && first == 0 && second == 0x64 &&
+        bytes[2] == (-1).toByte() && bytes[3] == 0x9b.toByte() &&
+        (4..11).all { bytes[it].toInt() == 0 }) {
+        val ip = bytes.copyOfRange(12, 16)
+        val a = ip[0].toInt() and 255
+        val b = ip[1].toInt() and 255
+        val c = ip[2].toInt() and 255
+        if ((a == 192 && ((b == 0 && c in setOf(0, 2)) || (b == 88 && c == 99))) ||
+            (a == 198 && b == 51 && c == 100) || (a == 203 && b == 0 && c == 113)) return false
+        return publicAddress(InetAddress.getByAddress(ip))
+    }
     if (bytes.size == 16) return first in 32..63 && !(first == 32 && second == 2)
     return first in 1..223 && !(first == 100 && second in 64..127) &&
         !(first == 198 && second in 18..19)

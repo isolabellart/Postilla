@@ -18,12 +18,12 @@ import kotlinx.coroutines.*
 import java.security.MessageDigest
 
 // The signer exists ONLY on this local document. Never inject it into store pages.
-private fun loginDocument(key: String, origin: String) = """
+private fun loginDocument(key: String, origin: String, capability: String) = """
 <!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'">
 <script>
 (async () => {
- const send = x => window.PostillaAuth.postMessage(x);
+ const send = x => window.PostillaAuth.postMessage('$capability:' + x);
  const api = async (path, body) => {
    const r = await fetch('/api/nostr/'+path, {credentials:'same-origin',cache:'no-store',
      redirect:'error', method:body?'POST':'GET',
@@ -131,6 +131,7 @@ private fun ScopedCatalogLogin(link: String, signer: NostrSigner, grants: Mutabl
     var checkSession by remember(profile) { mutableStateOf(profile in grants) }
     var failed by remember(profile) { mutableStateOf(false) }
     var ready by remember(profile) { mutableStateOf(false) }
+    var loggingOut by remember(profile) { mutableStateOf(false) }
     var browser by remember(profile) { mutableStateOf<WebView?>(null) }
     val external = { close(); openCatalog(context, link) }
     if ((!approved && !checkSession) || failed) {
@@ -157,22 +158,54 @@ private fun ScopedCatalogLogin(link: String, signer: NostrSigner, grants: Mutabl
         }
     }
     LaunchedEffect(ready) {
-        if (!ready) { delay(90000); if (!ready) failed = true }
+        if (!ready) { delay(90000); if (!ready && !loggingOut) failed = true }
+    }
+    // End only this shop/account session. Preserve the cart, local accounts and other profiles.
+    fun disconnect() {
+        val view = browser ?: return
+        if (loggingOut) return
+        loggingOut = true
+        grants.remove(profile)
+        val cookies = WebViewCompat.getProfile(view).cookieManager
+        val wasReady = ready && catalogOrigin(view.url.orEmpty()) == origin
+        view.stopLoading()
+        scope.launch {
+            if (wasReady) {
+                view.evaluateJavascript("""
+                    (() => {
+                      if (location.origin !== '$origin') return;
+                      try {
+                        localStorage.setItem('nostr:auto-login-disabled','1');
+                        localStorage.removeItem('nostr:current-account');
+                      } catch {}
+                      fetch('/api/nostr/logout', {method:'POST', credentials:'same-origin',
+                        redirect:'error', cache:'no-store'}).finally(() => {window.__postillaLogoutDone=true});
+                    })()
+                """.trimIndent(), null)
+                withTimeoutOrNull(3000) {
+                    var done = false
+                    while (!done) {
+                        delay(100)
+                        view.evaluateJavascript("window.__postillaLogoutDone === true") { done = it == "true" }
+                    }
+                }
+            }
+            view.settings.javaScriptEnabled = false
+            cookies.removeAllCookies {
+                if (browser === view) close()
+            }
+        }
     }
     Dialog(onDismissRequest = {
         val w = browser
-        if (ready && w != null && w.canGoBack()) w.goBack() else close()
+        if (!loggingOut) { if (ready && w != null && w.canGoBack()) w.goBack() else close() }
     }, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding()) {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    TextButton(onClick = close) { Text(stringResource(R.string.btn_close)) }
+                    TextButton(onClick = { if (!loggingOut) close() }) { Text(stringResource(R.string.btn_close)) }
                     Text(origin.removePrefix("https://"), Modifier.weight(1f), maxLines = 2)
-                    TextButton(onClick = {
-                        grants.remove(profile)
-                        browser?.let { WebViewCompat.getProfile(it).cookieManager.removeAllCookies(null) }
-                        close()
-                    }) { Text(stringResource(R.string.btn_logout)) }
+                    TextButton(onClick = { disconnect() }) { Text(stringResource(R.string.btn_logout)) }
                 }
                 if (!ready) LinearProgressIndicator(Modifier.fillMaxWidth())
                 AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = { ctx ->
@@ -189,21 +222,32 @@ private fun ScopedCatalogLogin(link: String, signer: NostrSigner, grants: Mutabl
                         }
                         val sessionGrant = checkSession && profile in grants
                         val consent = CatalogConsent(approved)
+                        val document = CatalogDocument(origin)
+                        val html = loginDocument(key, origin, document.capability).toByteArray()
+                        val browsing = java.util.concurrent.atomic.AtomicBoolean()
                         var signing = false
                         var firstPage = true
                         w.webViewClient = object : WebViewClient() {
                             // shouldOverrideUrlLoading alone does not cover POST navigation.
                             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                                if (request.isForMainFrame && catalogOrigin(request.url.toString()) != origin) {
-                                    return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
+                                val target = request.url.toString()
+                                if (document.serve(target, request.method, request.isForMainFrame)) {
+                                    return WebResourceResponse("text/html", "UTF-8", 200, "OK",
+                                        mapOf("Cache-Control" to "no-store", "Referrer-Policy" to "no-referrer"),
+                                        html.inputStream())
+                                }
+                                if (target == document.url || (request.isForMainFrame &&
+                                        (!browsing.get() || catalogOrigin(target) != origin))) {
+                                    return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden",
+                                        emptyMap(), ByteArray(0).inputStream())
                                 }
                                 return null
                             }
 
                             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                                 if (view !== browser || failed) return
-                                // loadDataWithBaseURL uses our local login document until ready.
-                                if (ready && catalogOrigin(url) != origin) {
+                                if (loggingOut) { view.stopLoading(); return }
+                                if (catalogOrigin(url) != origin || (!ready && url != document.url)) {
                                     view.settings.javaScriptEnabled = false
                                     view.stopLoading()
                                     ready = false
@@ -212,9 +256,9 @@ private fun ScopedCatalogLogin(link: String, signer: NostrSigner, grants: Mutabl
                             }
 
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                                !ready || catalogOrigin(request.url.toString()) != origin
+                                loggingOut || !ready || catalogOrigin(request.url.toString()) != origin
                             override fun onPageFinished(view: WebView, url: String) {
-                                if (!ready || view !== browser || failed || catalogOrigin(url) != origin) return
+                                if (!ready || loggingOut || url == document.url || view !== browser || failed || catalogOrigin(url) != origin) return
                                 if (firstPage) {
                                     view.clearHistory()
                                     firstPage = false
@@ -223,13 +267,14 @@ private fun ScopedCatalogLogin(link: String, signer: NostrSigner, grants: Mutabl
                             }
                         }
                         WebViewCompat.addWebMessageListener(w, "PostillaAuth", setOf(origin)) { view, msg, source, main, reply ->
-                            if ((!approved && !checkSession) || !main || source.toString().trimEnd('/') != origin || browser !== view || ready || failed) return@addWebMessageListener
+                            if ((!approved && !checkSession) || !main || source.toString().trimEnd('/') != origin || browser !== view || ready || failed || loggingOut) return@addWebMessageListener
                             if (msg.type != androidx.webkit.WebMessageCompat.TYPE_STRING) return@addWebMessageListener
-                            val data = msg.data.orEmpty()
+                            val data = document.message(view.url, msg.data.orEmpty()) ?: return@addWebMessageListener
                             when {
                                 data == "ready" -> {
                                     WebViewCompat.removeWebMessageListener(view, "PostillaAuth")
                                     grants.add(profile)
+                                    browsing.set(true)
                                     ready = true
                                     view.loadUrl(link)
                                 }
@@ -245,7 +290,7 @@ private fun ScopedCatalogLogin(link: String, signer: NostrSigner, grants: Mutabl
                                         val signed = runCatching { withContext(Dispatchers.IO) {
                                             signCatalogChallenge(signer, origin, data)
                                         } }.getOrNull()
-                                        if (browser === view && !ready && !failed && isActive) {
+                                        if (browser === view && !ready && !failed && !loggingOut && isActive) {
                                             if (signed == null) failed = true
                                             else runCatching { reply.postMessage(signed) }.onFailure { failed = true }
                                         }
@@ -258,7 +303,7 @@ private fun ScopedCatalogLogin(link: String, signer: NostrSigner, grants: Mutabl
                         w.settings.javaScriptEnabled = allowed
                         check(allowed)
                         browser = w
-                        w.loadDataWithBaseURL("$origin/", loginDocument(key, origin), "text/html", "UTF-8", null)
+                        w.loadUrl(document.url)
                     } catch (_: Exception) {
                         browser = w // DisposableEffect owns cleanup also on initialization failure.
                         w.settings.javaScriptEnabled = false

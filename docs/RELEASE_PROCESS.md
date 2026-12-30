@@ -9,26 +9,19 @@
 - Do not rebuild or replace a published release to repair a later Zapstore failure.
 - Do not run a release or Zapstore workflow as part of ordinary integration work.
 
-## 2. Prepare a candidate
+## 2. Staging and production candidate
 
-1. Develop and merge changes into `main`.
-2. Create `staging/postilla-vX.Y.Z` from the exact candidate commit.
-3. Run the Postilla CI and staging workflows.
-4. Install the signed Preview APK over the existing Postilla installation and complete the relevant manual regression tests.
-5. Record the CI run, APK SHA-256, staging source SHA and device-test result.
+1. Back up the verified public release, compare it with main, and build a signed staging Preview on the dedicated branch. Install it over the previous staging version. Its separate package cannot test production data migration.
+2. Record the staging SHA, artifact SHA-256, test results and visual approval. Back up the accepted commit. Create the protected branch `release/postilla-vX.Y.Z` with the approved workflow, final version name, unused increasing code and bilingual notes in `docs/releases/vX.Y.Z.md`. Verify that approved app changes are intact. Run CodeQL on that branch.
+3. Confirm the workflow revision on the selected branch supports the two operations below. The old workflow publishes immediately. If the selector does not offer both operations, stop.
+4. Dispatch `postilla-release.yml` on that release branch with operation `candidate`. Leave both promotion fields empty and approval unchecked. This job has read access and does not publish. It tests, signs, checks package, version, certificate, Google-free runtime and DEX, then stores the APK and encrypted R8 mapping separately for 90 days. Retain the encrypted mapping and provenance in the authorized private archive before expiry. Never upload plaintext mappings or the recipient key.
+5. Verify the APK SHA-256 against the summary, install the signed candidate over the official production version and complete the regression, migration and visual checks. Use a test device with an existing production installation. Downgrading over newer Android version codes is not a recovery plan. Record the candidate run ID, commit, SHA-256, certificate and device results. If anything changes, repeat with a fresh candidate and approval.
 
-## 3. Prepare the release branch
+## 3. Promote the tested artifact
 
-1. Create a verified backup branch at the approved staging commit.
-2. Create `release/postilla-vX.Y.Z` from that exact commit.
-3. Update `versionName` and `versionCode` in `app/build.gradle.kts` before the candidate is tested; never change application code or build inputs after staging approval.
-4. Prepare `docs/releases/vX.Y.Z.md` with the actual English and Italian highlights, fixes and known limitations in that candidate. Do not copy generic notes from an earlier version.
-5. Confirm the release tag `vX.Y.Z` does not already exist.
-6. Dispatch `.github/workflows/postilla-release.yml` manually from the versioned release branch, with the exact new tag. The workflow refuses to build or publish when the version-specific notes file is missing.
+After explicit publication approval, the repository owner dispatches the same workflow on the same unchanged branch with operation `promote`, the candidate run ID, the tested APK SHA-256 and the device/DFP approval checked. Use `prerelease` only for an explicitly approved GitHub pre-release. A pre-release consumes its tag and code.
 
-The workflow first requires the matching `docs/releases/vX.Y.Z.md` file, then builds the signed production APK, verifies its package ID, version, version code and permanent signing fingerprint, and creates the stable GitHub Release with the asset named `Postilla-vX.Y.Z.apk`. The English and Italian notes are copied verbatim from that versioned file; the workflow appends the measured APK hash and signing details. GitHub Release creation uses the job-scoped `GITHUB_TOKEN` (`contents: write`); no long-lived release PAT is required. Before building, the workflow creates and removes a temporary Git ref to verify that the token has repository write permission; it stops without publishing if repository Actions settings do not allow this.
-
-After that job succeeds, the same Actions run invokes `zapstore-publish.yml` as a reusable workflow. This direct job dependency is the normal publication path; it does not depend on GitHub emitting a second `release` event. Stable releases continue to Zapstore automatically. Pre-releases do not.
+Promotion verifies the source run, commit, CodeQL, ZIP digests, APK, encrypted mapping provenance, package, version and signer again. It has no Gradle or keystore step. The workflow publishes the unchanged bytes under `Postilla-vX.Y.Z.apk` and compares the GitHub asset digest before handing that same hash to Zapstore. If the candidate expired or any check fails, stop. Never substitute an untested build.
 
 ## 4. Zapstore
 
