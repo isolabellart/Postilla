@@ -16,7 +16,7 @@ concurrency:
 jobs:
   verify-bunker:
     if: github.repository == 'isolabellart/Postilla' && github.ref == 'refs/heads/diagnostics/postilla-250-nip46-h1' && github.actor == github.repository_owner
-    name: H1 check using release zsp v2.0.1
+    name: H1 compare EOSE and verify zsp without HTTP 410 endpoint
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -69,6 +69,34 @@ jobs:
           chmod 600 "$HOME/.config/zsp/bunker-keys/$BUNKER_TARGET.key"
           unset BUNKER_CLIENT_KEY
 
+          export H1_ORIGINAL="$SIGN_WITH"
+          # H1: omit only the retired relay in this process. Keep the other query fields byte-for-byte.
+          set +x
+          SIGN_WITH="$(python3 -I - 2>/dev/null <<'PY'
+          import os, urllib.parse as u
+          raw=os.environ['SIGN_WITH']
+          prefix,sep,query=raw.partition('?')
+          required={'relay.nip46.com','bucket.coracle.social','nrs.primal.net','auth.nostr1.com'}
+          seen=set()
+          kept=[]
+          for item in query.split('&'):
+              k,_,v=item.partition('=')
+              if u.unquote_plus(k)=='relay':
+                  p=u.urlsplit(u.unquote_plus(v))
+                  if p.scheme!='wss' or p.netloc not in required or p.netloc in seen or p.path not in ('','/') or p.query or p.fragment:
+                      raise SystemExit(1)
+                  seen.add(p.netloc)
+                  if p.netloc=='auth.nostr1.com':
+                      continue
+              kept.append(item)
+          if seen!=required or not prefix.startswith('bunker://') or any(ord(c)<32 for c in raw):
+              raise SystemExit(1)
+          print(prefix+sep+'&'.join(kept),end='')
+          PY
+          )"
+          export SIGN_WITH
+          echo "::add-mask::$SIGN_WITH"
+          echo "H1: three original NIP-46 relays retained for this process."
           mkdir -p "$RUNNER_TEMP/zsp/.ci-bunker-check"
           cat > "$RUNNER_TEMP/zsp/.ci-bunker-check/main.go" <<'GO'
           package main
@@ -78,11 +106,39 @@ jobs:
             "fmt"
             "os"
             "time"
+            "net/url"
+            nostr "github.com/nbd-wtf/go-nostr"
 
             zspnostr "github.com/zapstore/zsp/v2/internal/nostr"
           )
 
+          func stored(raw string, client string, result chan bool) {
+            u, err := url.Parse(raw)
+            if err != nil { result <- false; return }
+            ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+            defer cancel()
+            pool := nostr.NewSimplePool(ctx)
+            defer pool.Close("done")
+            since := nostr.Now()
+            done := make(chan struct{})
+            events := pool.SubscribeManyNotifyEOSE(ctx, u.Query()["relay"], nostr.Filter{
+              Tags: nostr.TagMap{"p":[]string{client}}, Kinds: []int{nostr.KindNostrConnect}, Since: &since,
+            }, done)
+            go func(){ for range events {} }()
+            select {
+            case <-done: result <- ctx.Err()==nil
+            case <-ctx.Done(): result <- false
+            }
+          }
+
           func main() {
+            a,b := make(chan bool,1), make(chan bool,1)
+            // A and B use the same public filter. No key or signature is required here.
+            const testFilter = "8af9683c5868749cc3a261a0e006f3f53e4bea0aa81f31f0f027d684e7f0c0c8"
+            go stored(os.Getenv("H1_ORIGINAL"),testFilter,a)
+            go stored(os.Getenv("SIGN_WITH"),testFilter,b)
+            fmt.Printf("EOSE in 12s full set=%t filtered=%t\n", <-a, <-b)
+            os.Unsetenv("H1_ORIGINAL")
             ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
             defer cancel()
 
