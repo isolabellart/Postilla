@@ -16,6 +16,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # A manual retry may target a tag older than this workflow.
+      - name: Load the signer filter from the workflow revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: signer-tools
+          sparse-checkout: scripts/zapstore
+          persist-credentials: false
+
+      - name: Test and stage the signer filter without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd signer-tools/scripts/zapstore
+          python3 -I -m unittest discover -s . -p test_bunker_relays.py
+          install -m 600 bunker_relays.py "$RUNNER_TEMP/bunker_relays.py"
+
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
@@ -54,6 +71,7 @@ jobs:
             exit 1
           fi
 
+          umask 077
           install -d -m 700 "$HOME/.config/zsp/bunker-keys"
           printf '%s\n' "$BUNKER_CLIENT_KEY" > "$HOME/.config/zsp/bunker-keys/$BUNKER_TARGET.key"
           chmod 600 "$HOME/.config/zsp/bunker-keys/$BUNKER_TARGET.key"
@@ -78,7 +96,7 @@ jobs:
 
             signer, err := zspnostr.NewSigner(ctx, os.Getenv("SIGN_WITH"))
             if err != nil {
-              fmt.Fprintln(os.Stderr, "NIP-46 connection failed:", err)
+              fmt.Fprintln(os.Stderr, "NIP-46 connection failed. Check the signer and relay availability.")
               os.Exit(1)
             }
             defer signer.Close()
@@ -90,9 +108,9 @@ jobs:
             }
 
             fmt.Println("NIP-46 handshake successful. Postilla delegate identity verified.")
-            fmt.Println("No event was signed or published.")
+            fmt.Println("No release was signed or published.")
           }
           GO
 
           cd "$RUNNER_TEMP/zsp"
-          go run ./.ci-bunker-check
+          python3 -I "$RUNNER_TEMP/bunker_relays.py" go run ./.ci-bunker-check
