@@ -1058,9 +1058,6 @@ fun RichContent(
                         BlossomMediaAvailabilityGate(segment.meta, eventRepo, authorPubkey) { resolvedMeta ->
                             InlineVideoPlayerWithFullscreen(
                                 meta = resolvedMeta,
-                                onFullScreen = { positionMs ->
-                                    FullScreenVideoState.enter(resolvedMeta.url, positionMs)
-                                }
                             )
                         }
                     }
@@ -1078,9 +1075,6 @@ fun RichContent(
                             UnknownMediaContent(
                                 meta = resolvedMeta,
                                 onFullScreenImage = { openPagerFor(segment.meta.url, resolvedMeta.url) },
-                                onFullScreenVideo = { positionMs ->
-                                    FullScreenVideoState.enter(resolvedMeta.url, positionMs)
-                                }
                             )
                         }
                     }
@@ -2590,7 +2584,6 @@ private enum class ResolvedMediaType { IMAGE, VIDEO, LINK }
 private fun UnknownMediaContent(
     meta: MediaMeta,
     onFullScreenImage: () -> Unit,
-    onFullScreenVideo: (positionMs: Long) -> Unit
 ) {
     val url = meta.url
     var resolved by remember(url) { mutableStateOf(contentTypeCache.get(url)?.let { classifyByMime(it) }) }
@@ -2649,7 +2642,7 @@ private fun UnknownMediaContent(
             ImageWithContextMenu(meta = meta, onFullScreen = onFullScreenImage)
         }
         resolved == "video" -> {
-            InlineVideoPlayerWithFullscreen(meta = meta, onFullScreen = onFullScreenVideo)
+            InlineVideoPlayerWithFullscreen(meta = meta)
         }
         resolved == "audio" -> {
             val ctx = LocalAudioPostContext.current
@@ -2888,13 +2881,15 @@ private fun ImageWithContextMenu(meta: MediaMeta, onFullScreen: () -> Unit) {
 @Composable
 internal fun InlineVideoPlayerWithFullscreen(
     meta: MediaMeta,
-    onFullScreen: (positionMs: Long) -> Unit,
+    onFullScreen: ((positionMs: Long) -> Unit)? = null,
     allowAutoPlay: Boolean = true
 ) {
     val url = meta.url
     val mediaSettings = LocalMediaSettings.current
     val shouldAutoPlay = mediaSettings.videoAutoPlay && allowAutoPlay
-    var loaded by remember(mediaSettings.autoLoadMedia, url) { mutableStateOf(mediaSettings.autoLoadMedia) }
+    var expanded by remember(url) { mutableStateOf(false) }
+    var inlineView by remember(url) { mutableStateOf<PlayerView?>(null) }
+    var loaded by remember(mediaSettings.autoLoadMedia, url) { mutableStateOf(mediaSettings.autoLoadMedia || expanded) }
 
     if (!loaded) {
         val ratio = (parseSafeMediaAspectRatio(meta.dimension) ?: (16f / 9f)).coerceIn(0.3f, 3f)
@@ -3065,6 +3060,19 @@ internal fun InlineVideoPlayerWithFullscreen(
         }
     }
 
+    // Keep the inline owner and its decoder alive while the dialog borrows its surface.
+    val source = inlineView
+    val borrowed = exoPlayer
+    if (expanded && source != null && borrowed != null) {
+        FullScreenVideoPlayer(
+            videoUrl = url, existingPlayer = borrowed, returnView = source,
+            onDismiss = {
+                userPaused = !borrowed.playWhenReady
+                expanded = false
+            }
+        )
+    }
+
     BoxWithConstraints(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
@@ -3079,6 +3087,7 @@ internal fun InlineVideoPlayerWithFullscreen(
             .height(playerHeight)
             .clip(RoundedCornerShape(12.dp))
             .onGloballyPositioned { coordinates ->
+                if (expanded) return@onGloballyPositioned
                 val bounds = coordinates.boundsInWindow()
                 val viewHeight = view.height.toFloat()
                 val visibleTop = bounds.top.coerceAtLeast(0f)
@@ -3177,7 +3186,15 @@ internal fun InlineVideoPlayerWithFullscreen(
                     hideController()
                 }
             },
-            update = { it.player = player },
+            update = {
+                inlineView = it
+                if (!expanded && it.player !== player) it.player = player
+            },
+            onReset = null,
+            onRelease = {
+                it.player = null
+                if (inlineView === it) inlineView = null
+            },
             modifier = Modifier.fillMaxSize()
         )
 
@@ -3227,9 +3244,13 @@ internal fun InlineVideoPlayerWithFullscreen(
                 Spacer(Modifier.width(4.dp))
                 IconButton(
                     onClick = {
-                        val position = player.currentPosition
-                        player.pause()
-                        onFullScreen(position)
+                        if (onFullScreen != null) {
+                            // Live owns the separate minimize-to-PiP route.
+                            player.pause()
+                            onFullScreen(player.currentPosition)
+                        } else if (inlineView != null) {
+                            expanded = true
+                        }
                     },
                     colors = buttonColors,
                     modifier = Modifier.size(36.dp)

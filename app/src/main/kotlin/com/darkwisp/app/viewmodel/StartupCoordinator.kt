@@ -165,6 +165,7 @@ class StartupCoordinator(
         metadataFetcher.clear()
         eventRepo.clearAll()
         customEmojiRepo.clear()
+        if (clearPersisted) deletedEventsRepo.clear()
         dmRepo.clear(clearPersisted)
         notifRepo.clear(clearPersisted)
         contactRepo.clear(clearPersisted)

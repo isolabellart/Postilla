@@ -57,11 +57,13 @@ fun FullScreenVideoPlayer(
     startPositionMs: Long = 0L,
     onDismiss: () -> Unit,
     existingPlayer: ExoPlayer? = null,
-    onMinimizeToPip: ((ExoPlayer, Long) -> Unit)? = null
+    onMinimizeToPip: ((ExoPlayer, Long) -> Unit)? = null,
+    returnView: PlayerView? = null
 ) {
     val context = LocalContext.current
 
-    DisposableEffect(videoUrl) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(videoUrl, existingPlayer, returnView, lifecycle) {
         val activity = context.findActivity() ?: return@DisposableEffect onDispose {}
 
         val exoPlayer = existingPlayer ?: HttpClientFactory.createExoPlayer(context).apply {
@@ -93,11 +95,30 @@ fun FullScreenVideoPlayer(
         val root = FrameLayout(activity)
 
         val playerView = PlayerView(activity).apply {
-            player = exoPlayer
             useController = true
             layoutParams = FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         }
         root.addView(playerView)
+        PlayerView.switchTargetView(exoPlayer, returnView, playerView)
+        // The previous fullscreen route used the normal media volume. Restore
+        // the inline mute preference when handing the surface back.
+        val inlineVolume = exoPlayer.volume
+        if (returnView != null) exoPlayer.volume = 1f
+        var resumeOnStart = false
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (returnView != null) when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    resumeOnStart = exoPlayer.playWhenReady
+                    exoPlayer.pause()
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                    if (resumeOnStart && VideoMediaSession.session?.player === exoPlayer) exoPlayer.play()
+                    resumeOnStart = false
+                }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
 
         val buttonSize = (40 * activity.resources.displayMetrics.density).toInt()
         val padding = (16 * activity.resources.displayMetrics.density).toInt()
@@ -169,10 +190,22 @@ fun FullScreenVideoPlayer(
 
         onDispose {
             // Do not let a programmatic dismissal transfer a released player into PiP.
+            lifecycle.removeObserver(observer)
             dialog.setOnDismissListener(null)
-            playerView.player = null
-            if (!minimizedToPip) {
-                VideoMediaSession.release()
+            if (returnView != null) {
+                if (VideoMediaSession.session?.player === exoPlayer) VideoMediaSession.release()
+                // A disposed feed detaches its view and releases its own player.
+                if (returnView.isAttachedToWindow) {
+                    exoPlayer.volume = inlineVolume
+                    PlayerView.switchTargetView(exoPlayer, playerView, returnView)
+                } else {
+                    playerView.player = null
+                }
+            } else {
+                playerView.player = null
+            }
+            if (!minimizedToPip && returnView == null) {
+                if (VideoMediaSession.session?.player === exoPlayer) VideoMediaSession.release()
                 PipController.relinquishPlayback(exoPlayer)
                 exoPlayer.pause()
                 exoPlayer.release()

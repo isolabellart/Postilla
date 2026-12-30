@@ -44,3 +44,19 @@ internal suspend fun signCatalogChallenge(signer: NostrSigner, origin: String, c
         event.tags == tags && event.created_at == now && event.verifySignature())
     return event.toJson()
 }
+
+/** A single in-memory document. Its message capability never appears in a URL. */
+internal class CatalogDocument(origin: String) {
+    val url = "$origin/.well-known/postilla-login-${java.util.UUID.randomUUID()}"
+    val capability = java.util.UUID.randomUUID().toString()
+    private val served = java.util.concurrent.atomic.AtomicBoolean()
+
+    fun serve(target: String, method: String, main: Boolean): Boolean =
+        main && method == "GET" && target == url && served.compareAndSet(false, true)
+
+    fun message(target: String?, value: String): String? {
+        val prefix = "$capability:"
+        if (target != url || !served.get() || !value.startsWith(prefix)) return null
+        return value.substring(prefix.length)
+    }
+}

@@ -102,7 +102,6 @@ import com.darkwisp.app.ui.component.RichContent
 import com.darkwisp.app.ui.component.LaTeXFormula
 import com.darkwisp.app.ui.component.LaTeXFormula
 import com.darkwisp.app.ui.component.InlineVideoPlayerWithFullscreen
-import com.darkwisp.app.ui.component.FullScreenVideoState
 import com.darkwisp.app.ui.component.MediaMeta
 import com.darkwisp.app.ui.component.parseImetaTags
 import com.darkwisp.app.ui.component.BlossomMediaAvailabilityGate
@@ -584,9 +583,6 @@ fun ArticleScreen(
                                         blurhash = video.blurhash,
                                         image = video.thumbnailUrl
                                     ),
-                                    onFullScreen = { positionMs ->
-                                        FullScreenVideoState.enter(video.url, positionMs)
-                                    }
                                 )
                             }
                         }
@@ -607,7 +603,6 @@ fun ArticleScreen(
                             ) { resolvedMeta ->
                                 InlineVideoPlayerWithFullscreen(
                                     meta = resolvedMeta,
-                                    onFullScreen = { positionMs -> FullScreenVideoState.enter(resolvedMeta.url, positionMs) }
                                 )
                             }
                             is MdBlock.CodeBlock -> ArticleCodeBlock(block)
