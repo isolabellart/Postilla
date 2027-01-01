@@ -308,8 +308,15 @@ class ArticleComposerViewModel(app: Application) : AndroidViewModel(app) {
                     content = encrypted,
                     tags = Nip37.buildDraftTags(draftId, Nip23.KIND_LONG_FORM)
                 )
-                relayPool.sendToWriteRelays(ClientMessage.event(wrapper))
-                dirty = false
+                val targets = relayPool.getWriteRelayUrls().toSet()
+                if (targets.isNotEmpty()) {
+                    val outcome = relayPool.publishWithConfirmation(wrapper.id, showProgress = false, targets = targets) {
+                        relayPool.sendToWriteRelays(ClientMessage.event(wrapper))
+                    }
+                    // Do not mark an unconfirmed write clean, or discard subsequent edits.
+                    if (outcome.confirmed && _body.value == bodyText && draftTags(includeClientTag) == tags &&
+                        currentDraftId == draftId) dirty = false
+                }
             } catch (_: Exception) {
                 // Keep the article in the editor; a later save attempt can retry.
             }

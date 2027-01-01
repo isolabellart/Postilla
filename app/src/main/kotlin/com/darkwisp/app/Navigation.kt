@@ -1850,10 +1850,11 @@ fun WispNavHost(
             LaunchedEffect(Unit) {
                 routeComposeViewModel.initPowState(feedViewModel.powPrefs.isNotePowEnabled())
             }
-            // Auto-save draft when leaving compose screen (back button, navigation, etc.)
+            // An acknowledged explicit save must not cause another relay write on disposal.
+            var draftConfirmed by remember { mutableStateOf(false) }
             DisposableEffect(Unit) {
                 onDispose {
-                    if (routeComposeViewModel.content.value.text.isNotBlank()) {
+                    if (!draftConfirmed && routeComposeViewModel.content.value.text.isNotBlank()) {
                         routeComposeViewModel.saveDraft(feedViewModel.relayPool, replyTarget, activeSigner)
                     }
                 }
@@ -1866,8 +1867,10 @@ fun WispNavHost(
                 initialContent = initialComposeContent,
                 onBack = { navController.popBackStack() },
                 onSaveDraft = {
-                    routeComposeViewModel.saveDraft(feedViewModel.relayPool, replyTarget, activeSigner)
-                    navController.popBackStack()
+                    routeComposeViewModel.saveDraft(feedViewModel.relayPool, replyTarget, activeSigner) {
+                        draftConfirmed = true
+                        if (navController.currentBackStackEntry == backStackEntry) navController.popBackStack()
+                    }
                 },
                 outboxRouter = feedViewModel.outboxRouter,
                 eventRepo = feedViewModel.eventRepo,
@@ -1927,9 +1930,16 @@ fun WispNavHost(
         }
 
         composable(Routes.DRAFTS) {
-            LaunchedEffect(Unit) {
-                draftsViewModel.loadDrafts(feedViewModel.relayPool, activeSigner, feedViewModel.deletedEventsRepo)
-                draftsViewModel.loadScheduledPosts(feedViewModel.relayPool, activeSigner)
+            LaunchedEffect(activeSigner?.pubkeyHex, accountSwitching) {
+                if (accountSwitching || activeSigner == null) {
+                    draftsViewModel.resetLoadState()
+                } else {
+                    draftsViewModel.loadDrafts(feedViewModel.relayPool, activeSigner, feedViewModel.deletedEventsRepo)
+                    draftsViewModel.loadScheduledPosts(feedViewModel.relayPool, activeSigner)
+                }
+            }
+            DisposableEffect(Unit) {
+                onDispose { draftsViewModel.resetLoadState() }
             }
             val profileVersion by feedViewModel.eventRepo.profileVersion.collectAsState()
             val userPubkey = feedViewModel.getUserPubkey()

@@ -10,6 +10,7 @@ import com.darkwisp.app.repo.DiagnosticLogger
 import com.darkwisp.app.nostr.NostrEvent
 import com.darkwisp.app.nostr.RelayMessage
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -546,6 +547,10 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
                         if (!signatureVerifier.verify(msg.event)) {
                             PerformanceStats.invalid()
                             Log.w("RelayPool", "Invalid signature: id=${msg.event.id.take(12)} kind=${msg.event.kind} relay=${relay.config.url}")
+                            return@collect
+                        }
+                        if (RelayEventDedupPolicy.isScopedDraftOrScheduler(msg.subscriptionId)) {
+                            _relayEvents.emit(RelayEvent(msg.event, relay.config.url, msg.subscriptionId))
                             return@collect
                         }
                         // Some subscriptions bypass dedup since events may already
@@ -1344,6 +1349,36 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
      * Open a connection to a relay without sending any messages — useful to trigger the AUTH
      * handshake before sending an event that requires authentication.
      */
+    // Subscribe before connecting and handle an already authenticated session.
+    suspend fun prepareSchedulerRelay(url: String) = kotlinx.coroutines.coroutineScope {
+        if (url in blockedUrls) return@coroutineScope
+        autoApproveRelayAuth(url)
+        val auth = async<Unit>(start = CoroutineStart.UNDISPATCHED) {
+            if (!isAuthenticated(url)) {
+                withTimeoutOrNull(5_000L) { authCompleted.first { it == url } }
+            }
+        }
+        try {
+            connectEphemeralRelay(url)
+            relayIndex[url]?.let { relay ->
+                if (!relay.isConnected && !relay.isConnecting) {
+                    relay.resetBackoff()
+                    relay.connect()
+                }
+            }
+            auth.await()
+        } finally {
+            auth.cancel()
+        }
+        Unit
+    }
+
+    // Never queue a scheduled EVENT for a later reconnect after reporting failure.
+    fun sendSchedulerEvent(url: String, message: String): Boolean {
+        if (url in blockedUrls) return false
+        return relayIndex[url]?.send(message, queueIfDisconnected = false) == true
+    }
+
     fun connectEphemeralRelay(url: String) {
         if (url in blockedUrls) return
         if (!RelayConfig.isValidUrl(url) && !RelayConfig.isLocalRelayUrl(url)) return

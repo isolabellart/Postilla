@@ -12,6 +12,10 @@ import com.darkwisp.app.nostr.NostrSigner
 import com.darkwisp.app.relay.RelayPool
 import com.darkwisp.app.repo.DeletedEventsRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
+import com.darkwisp.app.nostr.Nip01EventOrder
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,127 +35,130 @@ class DraftsViewModel(app: Application) : AndroidViewModel(app) {
     private val _scheduledLoading = MutableStateFlow(false)
     val scheduledLoading: StateFlow<Boolean> = _scheduledLoading
 
-    private var draftsLoaded = false
-    private val draftsSubId = "drafts_${System.currentTimeMillis()}"
+    private var owner: String? = null
+    private var pool: RelayPool? = null
+    private var draftsSubId: String? = null
+    private var scheduledSubId: String? = null
+    private var draftsJob: Job? = null
     private var scheduledJob: Job? = null
+    private val draftRevisions = mutableMapOf<String, NostrEvent>()
 
     companion object {
         val SCHEDULER_RELAY = "wss://scheduler.nostrarchives.com"
     }
 
     fun loadDrafts(relayPool: RelayPool, signer: NostrSigner?, deletedEventsRepo: DeletedEventsRepository? = null) {
-        if (draftsLoaded || signer == null) return
-        draftsLoaded = true
-
-        val filter = Filter(
-            kinds = listOf(Nip37.KIND_DRAFT),
-            authors = listOf(signer.pubkeyHex),
-            limit = 50
-        )
-        relayPool.sendToWriteRelays(ClientMessage.req(draftsSubId, filter))
-
-        viewModelScope.launch(Dispatchers.Default) {
-            relayPool.events.collect { event ->
-                if (event.kind != Nip37.KIND_DRAFT) return@collect
-                if (event.pubkey != signer.pubkeyHex) return@collect
-
-                val dTag = event.tags.firstOrNull { it.size >= 2 && it[0] == "d" }?.get(1)
-                if (dTag != null &&
-                    deletedEventsRepo?.isAddressDeleted(Nip37.KIND_DRAFT, signer.pubkeyHex, dTag) == true) {
-                    _drafts.value = _drafts.value.filter { it.dTag != dTag }
+        if (signer == null) { resetLoadState(); return }
+        if (owner != signer.pubkeyHex || pool !== relayPool) {
+            resetLoadState()
+            owner = signer.pubkeyHex
+            pool = relayPool
+        }
+        draftsJob?.cancel()
+        draftsSubId?.let(relayPool::closeOnAllRelays)
+        val subId = "drafts_${java.util.UUID.randomUUID()}"
+        draftsSubId = subId
+        val filter = Filter(kinds = listOf(Nip37.KIND_DRAFT), authors = listOf(signer.pubkeyHex), limit = 50)
+        // Register before REQ: a fast relay can return a cached event immediately.
+        draftsJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            relayPool.relayEvents.collect { delivery ->
+                if (delivery.subscriptionId != subId || owner != signer.pubkeyHex) return@collect
+                val event = delivery.event
+                if (event.kind != Nip37.KIND_DRAFT || event.pubkey != signer.pubkeyHex) return@collect
+                val dTag = event.tags.firstOrNull { it.size >= 2 && it[0] == "d" }?.get(1) ?: return@collect
+                if (deletedEventsRepo?.isAddressDeleted(Nip37.KIND_DRAFT, signer.pubkeyHex, dTag) == true) {
+                    removeDraftLocally(dTag)
                     return@collect
                 }
-
+                val previous = draftRevisions[dTag]
+                if (previous != null && !Nip01EventOrder.isNewer(event, previous)) return@collect
                 try {
-                    val decrypted = signer.nip44Decrypt(event.content, signer.pubkeyHex)
-                    if (decrypted.isBlank()) {
-                        if (dTag != null) {
-                            _drafts.value = _drafts.value.filter { it.dTag != dTag }
-                        }
+                    val decrypted = withContext(Dispatchers.IO) {
+                        signer.nip44Decrypt(event.content, signer.pubkeyHex)
+                    }
+                    if (owner != signer.pubkeyHex || draftsSubId != subId) return@collect
+                    if (deletedEventsRepo?.isAddressDeleted(Nip37.KIND_DRAFT, signer.pubkeyHex, dTag) == true) {
+                        removeDraftLocally(dTag)
                         return@collect
                     }
-                    val draft = Nip37.parseDraft(event, decrypted) ?: return@collect
-                    val current = _drafts.value.toMutableList()
-                    val idx = current.indexOfFirst { it.dTag == draft.dTag }
-                    if (idx >= 0) {
-                        current[idx] = draft
+                    if (decrypted.isBlank()) {
+                        draftRevisions[dTag] = event
+                        removeDraftLocally(dTag)
                     } else {
-                        current.add(draft)
+                        val draft = Nip37.parseDraft(event, decrypted) ?: return@collect
+                        draftRevisions[dTag] = event
+                        addDraftLocally(draft)
                     }
-                    _drafts.value = current.sortedByDescending { it.createdAt }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
-                    // Decryption failed, skip
+                    // A failed decryption is not a newer readable revision.
                 }
             }
+        }
+        for (url in relayPool.getWriteRelayUrls()) {
+            relayPool.sendToRelayOrEphemeral(url, ClientMessage.req(subId, filter), skipBadCheck = true)
         }
     }
 
     fun loadScheduledPosts(relayPool: RelayPool, signer: NostrSigner?) {
-        if (signer == null) return
-
-        // Cancel previous collector to avoid stacking up collectors on every screen visit
+        if (signer == null || owner != signer.pubkeyHex || pool !== relayPool) return
         scheduledJob?.cancel()
-
-        // Evict any stale relay (disconnected after scheduling, stuck with autoReconnect=false)
-        // so connectEphemeralRelay always creates a fresh connection with a clean auth handshake.
-        relayPool.disconnectRelay(SCHEDULER_RELAY)
-
-        // Only show spinner if we have nothing to display yet — keep existing posts visible while refreshing
-        if (_scheduledPosts.value.isEmpty()) _scheduledLoading.value = true
-
-        val subId = "scheduled_${System.currentTimeMillis()}"
-
-        scheduledJob = viewModelScope.launch(Dispatchers.Default) {
-            relayPool.autoApproveRelayAuth(SCHEDULER_RELAY)
-            relayPool.connectEphemeralRelay(SCHEDULER_RELAY)
-
-            val filter = Filter(
-                kinds = listOf(1),
-                authors = listOf(signer.pubkeyHex),
-                limit = 100
-            )
-
-            // Wait for AUTH — always required on a fresh connection
-            withTimeoutOrNull(5_000) {
-                relayPool.authCompleted.first { it == SCHEDULER_RELAY }
-            }
-            relayPool.sendToRelayOrEphemeral(SCHEDULER_RELAY, ClientMessage.req(subId, filter), skipBadCheck = true)
-
-            // Stop spinner after 10s if relay sends nothing
-            val timeoutJob = launch {
-                delay(10_000)
-                _scheduledLoading.value = false
-            }
-
-            relayPool.relayEvents.collect { relayEvent ->
-                if (relayEvent.relayUrl != SCHEDULER_RELAY) return@collect
-                if (relayEvent.subscriptionId != subId) return@collect
-                val event = relayEvent.event
-                if (event.kind != 1) return@collect
-                if (event.pubkey != signer.pubkeyHex) return@collect
-
-                timeoutJob.cancel()
-                _scheduledLoading.value = false
-                val current = _scheduledPosts.value.toMutableList()
-                if (current.none { it.id == event.id }) {
-                    current.add(event)
-                    _scheduledPosts.value = current.sortedByDescending { it.created_at }
+        scheduledSubId?.let(relayPool::closeOnAllRelays)
+        val subId = "scheduled_${java.util.UUID.randomUUID()}"
+        scheduledSubId = subId
+        _scheduledPosts.value = emptyList()
+        _scheduledLoading.value = true
+        scheduledJob = viewModelScope.launch {
+            kotlinx.coroutines.coroutineScope {
+                // Both collectors must be installed before issuing the query (including an empty EOSE).
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    relayPool.relayEvents.collect { delivery ->
+                        if (delivery.relayUrl != SCHEDULER_RELAY || delivery.subscriptionId != subId ||
+                            owner != signer.pubkeyHex || scheduledSubId != subId) return@collect
+                        val event = delivery.event
+                        if (event.kind != 1 || event.pubkey != signer.pubkeyHex) return@collect
+                        val current = _scheduledPosts.value
+                        if (current.none { it.id == event.id }) {
+                            _scheduledPosts.value = (current + event).sortedByDescending { it.created_at }
+                        }
+                    }
                 }
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeoutOrNull(15_000L) {
+                        relayPool.relayEoseSignals.first {
+                            it.relayUrl == SCHEDULER_RELAY && it.subscriptionId == subId
+                        }
+                    }
+                    if (scheduledSubId == subId) _scheduledLoading.value = false
+                }
+                relayPool.prepareSchedulerRelay(SCHEDULER_RELAY)
+                val filter = Filter(kinds = listOf(1), authors = listOf(signer.pubkeyHex), limit = 100)
+                if (!relayPool.sendToRelayOrEphemeral(SCHEDULER_RELAY, ClientMessage.req(subId, filter),
+                        skipBadCheck = true)) _scheduledLoading.value = false
             }
         }
     }
 
     fun deleteScheduledPost(eventId: String, relayPool: RelayPool, signer: NostrSigner?) {
-        if (signer == null) return
-        _scheduledPosts.value = _scheduledPosts.value.filter { it.id != eventId }
-
-        viewModelScope.launch(Dispatchers.Default) {
+        if (signer == null || owner != signer.pubkeyHex) return
+        viewModelScope.launch {
             try {
-                val tags = Nip09.buildDeletionTags(eventId, 1)
-                val event = signer.signEvent(kind = 5, content = "", tags = tags)
-                relayPool.sendToRelayOrEphemeral(SCHEDULER_RELAY, ClientMessage.event(event), skipBadCheck = true)
+                val event = signer.signEvent(kind = 5, content = "", tags = Nip09.buildDeletionTags(eventId, 1))
+                if (owner != signer.pubkeyHex) return@launch
+                relayPool.prepareSchedulerRelay(SCHEDULER_RELAY)
+                val result = relayPool.publishWithConfirmation(event.id, showProgress = false,
+                    targets = setOf(SCHEDULER_RELAY)) {
+                    if (owner == signer.pubkeyHex &&
+                        relayPool.sendSchedulerEvent(SCHEDULER_RELAY, ClientMessage.event(event))) 1 else 0
+                }
+                if (result.confirmed && owner == signer.pubkeyHex) {
+                    _scheduledPosts.value = _scheduledPosts.value.filter { it.id != eventId }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
-                // Best effort
+                // Keep the post visible until the scheduler confirms removal.
             }
         }
     }
@@ -207,11 +214,29 @@ class DraftsViewModel(app: Application) : AndroidViewModel(app) {
         _drafts.value = _drafts.value.filter { it.dTag != dTag }
     }
 
-    fun resetLoadState() {
-        draftsLoaded = false
+    fun stopLoading() {
+        draftsJob?.cancel()
         scheduledJob?.cancel()
+        draftsJob = null
         scheduledJob = null
-        _scheduledPosts.value = emptyList()
+        draftsSubId?.let { pool?.closeOnAllRelays(it) }
+        scheduledSubId?.let { pool?.closeOnAllRelays(it) }
+        draftsSubId = null
+        scheduledSubId = null
         _scheduledLoading.value = false
+    }
+
+    fun resetLoadState() {
+        stopLoading()
+        owner = null
+        pool = null
+        draftRevisions.clear()
+        _drafts.value = emptyList()
+        _scheduledPosts.value = emptyList()
+    }
+
+    override fun onCleared() {
+        stopLoading()
+        super.onCleared()
     }
 }

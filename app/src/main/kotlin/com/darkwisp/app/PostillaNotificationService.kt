@@ -46,6 +46,7 @@ import com.darkwisp.app.relay.RelayPayloadGuard
 import android.net.Uri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.drop
@@ -82,6 +83,8 @@ class PostillaNotificationService : Service() {
     private var config = PostillaNotificationConfig()
     private var stopped = false
     private var foregroundReady = false
+    private var channelsReady = false
+    private var configLoadJob: Job? = null
     @Volatile private var connectionGeneration = 0L
     private val relayAuthStates = mutableMapOf<String, Nip42RelayAuthState>()
     private val inboxRecovery = mutableMapOf<String, Nip17Recovery>()
@@ -150,8 +153,26 @@ class PostillaNotificationService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannels()
-        try {
+        // Fulfil the foreground contract before config, relay, or signer work.
+        promoteForeground()
+        serviceScope.launch {
+            HttpClientFactory.torSocksFlow.drop(1).collect {
+                handler.post {
+                    if (config.enabled && foregroundReady) {
+                        Log.i(TAG, "Tor proxy mode changed; rebuilding notification relay sockets")
+                        reconnectAll()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun promoteForeground(): Boolean {
+        return try {
+            if (!channelsReady) {
+                createNotificationChannels()
+                channelsReady = true
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ServiceCompat.startForeground(
                     this, SERVICE_NOTIFICATION_ID, buildServiceNotification(),
@@ -161,49 +182,54 @@ class PostillaNotificationService : Service() {
                 startForeground(SERVICE_NOTIFICATION_ID, buildServiceNotification())
             }
             foregroundReady = true
-            serviceScope.launch {
-                HttpClientFactory.torSocksFlow.drop(1).collect {
-                    handler.post {
-                        if (config.enabled && foregroundReady) {
-                            Log.i(TAG, "Tor proxy mode changed; rebuilding notification relay sockets")
-                            reconnectAll()
-                        }
-                    }
-                }
-            }
-        } catch (error: Exception) {
-            Log.e(TAG, "Unable to enter foreground state", error)
-            stopSelf()
+            true
+        } catch (_: Exception) {
+            foregroundReady = false
+            // No account or relay details in diagnostics.
+            Log.e(TAG, "Unable to enter foreground state")
+            false
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!foregroundReady) {
-            stopSelf()
+        // A service may receive a new start request while an old instance is still alive.
+        // Reassert foreground before doing anything that can wait on storage or networking.
+        val promoted = promoteForeground()
+        NotificationServiceController.onStartDelivered(promoted)
+        if (!promoted) {
+            configLoadJob?.cancel()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
-        // Ignore legacy NIP-29 subscriptions even on a cold background start.
-        // Only the runtime copy changes. Never erase the owner's saved settings.
-        val next = NotificationServiceController.load(this).copy(notifiedNip29Groups = emptyList())
-        // Repeated kind 10050 and settings refreshes must not interrupt silent signing.
-        if (!stopped && next == config && sockets.isNotEmpty() &&
-            config.dmRelays.none { inboxRecovery[it]?.exhausted == true }) return START_STICKY
-        config = next
-        if (!config.enabled || config.userPubkey.isBlank()) {
-            stopSelf()
-            return START_NOT_STICKY
+        configLoadJob?.cancel()
+        configLoadJob = serviceScope.launch {
+            val next = withContext(Dispatchers.IO) {
+                NotificationServiceController.load(this@PostillaNotificationService)
+                    .copy(notifiedNip29Groups = emptyList())
+            }
+            // Repeated kind 10050 and settings refreshes must not interrupt silent signing.
+            if (!stopped && next == config && sockets.isNotEmpty() &&
+                config.dmRelays.none { inboxRecovery[it]?.exhausted == true }) return@launch
+            config = next
+            if (!config.enabled || config.userPubkey.isBlank()) {
+                stopSelf(startId)
+                return@launch
+            }
+            reconnectAll()
         }
-        reconnectAll()
         return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        NotificationServiceController.onServiceDestroyed()
+        foregroundReady = false
         stopped = true
         connectionGeneration++
         clearProfileLookups()
         clearInboxState()
+        configLoadJob?.cancel()
         serviceScope.cancel()
         reconnectCallbacks.values.forEach(handler::removeCallbacks)
         reconnectCallbacks.clear()

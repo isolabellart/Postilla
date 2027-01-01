@@ -273,19 +273,33 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
     private val _zapPollConsensus = MutableStateFlow<Int?>(null)
     val zapPollConsensus: StateFlow<Int?> = _zapPollConsensus
 
-    private val _scheduleEnabled = MutableStateFlow(false)
+    private val _scheduleEnabled = MutableStateFlow(savedStateHandle.get<Boolean>("schedule_enabled") ?: false)
     val scheduleEnabled: StateFlow<Boolean> = _scheduleEnabled
 
-    private val _scheduleTimestamp = MutableStateFlow<Long?>(null)
+    private val _scheduleTimestamp = MutableStateFlow(savedStateHandle.get<Long>("schedule_timestamp"))
     val scheduleTimestamp: StateFlow<Long?> = _scheduleTimestamp
 
     fun toggleSchedule() {
-        _scheduleEnabled.value = !_scheduleEnabled.value
-        if (!_scheduleEnabled.value) _scheduleTimestamp.value = null
+        if (_scheduleEnabled.value) {
+            clearSchedule()
+        } else {
+            _scheduleEnabled.value = true
+            savedStateHandle["schedule_enabled"] = true
+        }
     }
 
     fun setScheduleTimestamp(epochSeconds: Long) {
         _scheduleTimestamp.value = epochSeconds
+        _scheduleEnabled.value = true
+        savedStateHandle["schedule_timestamp"] = epochSeconds
+        savedStateHandle["schedule_enabled"] = true
+    }
+
+    private fun clearSchedule() {
+        _scheduleEnabled.value = false
+        _scheduleTimestamp.value = null
+        savedStateHandle.remove<Boolean>("schedule_enabled")
+        savedStateHandle.remove<Long>("schedule_timestamp")
     }
 
     fun togglePoll() {
@@ -339,6 +353,7 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
     private var initialized = false
 
     var currentDraftId: String? = null
+    private var draftSaveJob: Job? = null
         private set
 
     fun init(
@@ -1059,15 +1074,15 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
             val msg = ClientMessage.event(event)
             var sentCount = 0
             for (url in SCHEDULER_RELAYS) {
-                // Pre-approve auth so the relay auto-signs without prompting
-                relayPool.autoApproveRelayAuth(url)
-                // Connect without sending anything — relay will issue AUTH challenge on open
-                relayPool.connectEphemeralRelay(url)
-                // Wait for auth to complete before sending the EVENT (up to 5s)
-                withTimeoutOrNull(5_000) {
-                    relayPool.authCompleted.first { it == url }
+                if (keyRepo.getPubkeyHex() != signer.pubkeyHex) break
+                relayPool.prepareSchedulerRelay(url)
+                val outcome = relayPool.publishWithConfirmation(
+                    event.id, targets = setOf(url), showProgress = false
+                ) {
+                    if (keyRepo.getPubkeyHex() == signer.pubkeyHex &&
+                        relayPool.sendSchedulerEvent(url, msg)) 1 else 0
                 }
-                if (relayPool.sendToRelayOrEphemeral(url, msg, skipBadCheck = true)) sentCount++
+                if (outcome.confirmed) sentCount++
             }
             if (sentCount == 0) {
                 _error.value = getApplication<Application>().getString(R.string.error_scheduler_relay)
@@ -1091,8 +1106,7 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
             _altTexts.value = emptyMap()
             _error.value = null
             _publishing.value = false
-            _scheduleEnabled.value = false
-            _scheduleTimestamp.value = null
+            clearSchedule()
             return sentCount
         }
 
@@ -1469,47 +1483,67 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
     fun saveDraft(
         relayPool: RelayPool,
         replyTo: NostrEvent?,
-        signer: NostrSigner?
+        signer: NostrSigner?,
+        onSaved: (() -> Unit)? = null
     ) {
-        // Materialize @mentions into nostr:nprofile URIs so the draft is restorable as a standalone text.
-        val (materialized, _) = materializeMentions(_content.value.text, _mentions.value)
+        if (draftSaveJob?.isActive == true || _publishing.value) return
+        val raw = _content.value.text
+        val (materialized, _) = materializeMentions(raw, _mentions.value)
         val text = materialized.trim()
         if (text.isBlank() || signer == null) return
 
         val draftId = currentDraftId ?: Nip37.newDraftId()
         currentDraftId = draftId
-
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+        val altTexts = _altTexts.value.toMap()
+        if (onSaved != null) {
+            _publishing.value = true
+            _error.value = null
+        }
+        draftSaveJob = viewModelScope.launch {
             try {
-                val innerTags = mutableListOf<List<String>>()
-                if (replyTo != null) {
-                    innerTags.addAll(Nip10.buildReplyTags(replyTo))
-                }
-                // Alt text rides in the draft as imeta inner tags keyed by URL
-                // so a restored draft can re-apply the descriptions. Only
-                // described images get a tag.
-                for ((draftAltUrl, draftAlt) in _altTexts.value) {
-                    val normalizedAlt = com.darkwisp.app.ui.component.normalizeAltBreaks(draftAlt)
-                    if (normalizedAlt.isNotEmpty()) {
-                        innerTags.add(listOf("imeta", "url $draftAltUrl", "alt $normalizedAlt"))
+                val outcome = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    val innerTags = mutableListOf<List<String>>()
+                    if (replyTo != null) innerTags.addAll(Nip10.buildReplyTags(replyTo))
+                    for ((draftAltUrl, draftAlt) in altTexts) {
+                        val normalizedAlt = com.darkwisp.app.ui.component.normalizeAltBreaks(draftAlt)
+                        if (normalizedAlt.isNotEmpty()) {
+                            innerTags.add(listOf("imeta", "url $draftAltUrl", "alt $normalizedAlt"))
+                        }
+                    }
+                    val innerJson = Nip37.serializeDraftContent(
+                        pubkeyHex = signer.pubkeyHex, innerKind = 1, content = text, tags = innerTags
+                    )
+                    val encrypted = signer.nip44Encrypt(innerJson, signer.pubkeyHex)
+                    val event = signer.signEvent(
+                        kind = Nip37.KIND_DRAFT,
+                        content = encrypted,
+                        tags = Nip37.buildDraftTags(draftId, 1)
+                    )
+                    val targets = relayPool.getWriteRelayUrls().toSet()
+                    if (targets.isEmpty() || keyRepo.getPubkeyHex() != signer.pubkeyHex) false else {
+                        relayPool.ensureWriteRelaysConnected()
+                        relayPool.publishWithConfirmation(event.id, showProgress = false, targets = targets) {
+                            if (keyRepo.getPubkeyHex() != signer.pubkeyHex) 0 else
+                                relayPool.sendToWriteRelays(ClientMessage.event(event))
+                        }.confirmed
                     }
                 }
-                val innerJson = Nip37.serializeDraftContent(
-                    pubkeyHex = signer.pubkeyHex,
-                    innerKind = 1,
-                    content = text,
-                    tags = innerTags
-                )
-                val encrypted = signer.nip44Encrypt(innerJson, signer.pubkeyHex)
-                val wrapperTags = Nip37.buildDraftTags(draftId, 1)
-                val event = signer.signEvent(
-                    kind = Nip37.KIND_DRAFT,
-                    content = encrypted,
-                    tags = wrapperTags
-                )
-                relayPool.sendToWriteRelays(ClientMessage.event(event))
+                if (currentDraftId == draftId && keyRepo.getPubkeyHex() == signer.pubkeyHex) {
+                    if (!outcome) {
+                        _error.value = getApplication<Application>().getString(R.string.error_publish_unconfirmed)
+                    } else if (_content.value.text == raw && _altTexts.value == altTexts) {
+                        _error.value = null
+                        onSaved?.invoke()
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
-                // Best effort
+                if (currentDraftId == draftId && keyRepo.getPubkeyHex() == signer.pubkeyHex) {
+                    _error.value = getApplication<Application>().getString(R.string.error_publish_unconfirmed)
+                }
+            } finally {
+                if (onSaved != null) _publishing.value = false
             }
         }
     }
@@ -1584,8 +1618,7 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
         _zapPollMinSats.value = null
         _zapPollMaxSats.value = null
         _zapPollConsensus.value = null
-        _scheduleEnabled.value = false
-        _scheduleTimestamp.value = null
+        clearSchedule()
         clearMentionState()
     }
 }
