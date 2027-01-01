@@ -45,4 +45,33 @@ class PublishProgressTest {
         assertNull(progress.state.value)
         assertEquals(0, results.subscriptionCount.value)
     }
+    @Test fun scheduledPublicationRequiresOkFromSchedulerForExactEvent() = runBlocking {
+        val target = "wss://scheduler.nostrarchives.com"
+        val outcome = progress.awaitConfirmation(results, "scheduled", 100, false, setOf(target)) {
+            results.emit(PublishResult("other", "scheduled", true, ""))
+            results.emit(PublishResult(target, "different", true, ""))
+            results.emit(PublishResult(target, "scheduled", false, "rejected"))
+            1
+        }
+        assertFalse(outcome.confirmed)
+        val accepted = progress.awaitConfirmation(results, "scheduled", 2000, false, setOf(target)) {
+            results.emit(PublishResult(target, "scheduled", true, ""))
+            1
+        }
+        assertTrue(accepted.confirmed)
+        assertNull(progress.state.value)
+        assertEquals(0, results.subscriptionCount.value)
+    }
+
+    @Test fun encryptedDraftRequiresWriteRelayAck() = runBlocking {
+        val target = "write"
+        assertFalse(progress.awaitConfirmation(results, "draft", 100, false, setOf(target)) {
+            results.emit(PublishResult("read", "draft", true, ""))
+            1
+        }.confirmed)
+        assertTrue(progress.awaitConfirmation(results, "draft", 2000, false, setOf(target)) {
+            results.emit(PublishResult(target, "draft", true, ""))
+            1
+        }.confirmed)
+    }
 }

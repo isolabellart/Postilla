@@ -31,4 +31,10 @@ class RelayEventDedupPolicyTest {
         assertTrue(RelayEventDedupPolicy.shouldBypass("dm_relay_abc_1"))
         assertFalse(RelayEventDedupPolicy.shouldBypass("feed_dm_relay_abc_1"))
     }
+    @Test fun draftAndSchedulerQueriesReceivePreviouslySeenEvents() {
+        assertTrue(RelayEventDedupPolicy.isScopedDraftOrScheduler("drafts_abc"))
+        assertTrue(RelayEventDedupPolicy.isScopedDraftOrScheduler("scheduled_abc"))
+        assertFalse(RelayEventDedupPolicy.isScopedDraftOrScheduler("feed_scheduled_abc"))
+        assertFalse(RelayEventDedupPolicy.isScopedDraftOrScheduler("feed_drafts_abc"))
+    }
 }

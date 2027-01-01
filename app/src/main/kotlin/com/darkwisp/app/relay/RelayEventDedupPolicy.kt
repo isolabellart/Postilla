@@ -13,6 +13,11 @@ internal object RelayEventDedupPolicy {
         "article-engage-", "zap-count-", "live-zap-", "addr-", "peer-relays-", "marketplace-", "dm_relay_"
     )
 
+    // These private views must receive already-seen events without publishing them to
+    // the general feed or a local relay (scheduled notes may be dated in the future).
+    fun isScopedDraftOrScheduler(subscriptionId: String): Boolean =
+        subscriptionId.startsWith("drafts_") || subscriptionId.startsWith("scheduled_")
+
     fun shouldBypass(
         subscriptionId: String,
         prefixes: Collection<String> = defaultBypassPrefixes

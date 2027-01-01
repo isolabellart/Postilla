@@ -1008,7 +1008,8 @@ fun ComposeScreen(
 
                             if (content.text.isNotBlank()) {
                             TextButton(
-                                onClick = onSaveDraft
+                                onClick = onSaveDraft,
+                                enabled = !publishing
                             ) {
                                 Text(stringResource(R.string.btn_save_draft))
                             }

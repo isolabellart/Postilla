@@ -1,0 +1,51 @@
+Postilla Crash Report
+=================
+Time: 2027-01-01 22:19:09
+Version: 2.5.1 (267)
+Device: Google Pixel 8
+Android: 37
+
+Stack trace:
+android.app.RemoteServiceException$ForegroundServiceDidNotStartInTimeException
+    at android.app.ActivityThread.generateForegroundServiceDidNotStartInTimeException(ActivityThread.java:2535)
+    at android.app.ActivityThread.throwRemoteServiceException(ActivityThread.java:2497)
+    at android.app.ActivityThread.-$$Nest$mthrowRemoteServiceException(ActivityThread.java:0)
+    at android.app.ActivityThread$H.handleMessage(ActivityThread.java:2870)
+    at android.os.Handler.dispatchMessageImpl(Handler.java:142)
+    at android.os.Handler.dispatchMessage(Handler.java:126)
+    at android.os.Looper.loopOnce(Looper.java:285)
+    at android.os.Looper.loop(Looper.java:390)
+    at android.app.ActivityThread.main(ActivityThread.java:9926)
+    at java.lang.reflect.Method.invoke(Native Method)
+    at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:575)
+    at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:950)
+android.app.StackTrace
+    at android.app.ContextImpl.startServiceCommon(ContextImpl.java:2421)
+    at android.app.ContextImpl.startForegroundService(ContextImpl.java:2360)
+    at android.content.ContextWrapper.startForegroundService(ContextWrapper.java:894)
+    at u73.A(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:215)
+    at u73.l0(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:51)
+    at ci.invoke(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:2161)
+    at ds6.c(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:113)
+    at ds6.b(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:647)
+    at cs6.invokeSuspend(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:12)
+    at z10.resumeWith(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:8)
+    at p86.y(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:7)
+    at v.resumeWith(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:23)
+    at z10.resumeWith(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:33)
+    at g23.M(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:52)
+    at kf0.m(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:90)
+    at kf0.s(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:95)
+    at hj0.l(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:73)
+    at v33.b0(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:44)
+    at v33.E(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:182)
+    at ic7.run(r8-map-id-a878fef448b288e494b60cddcfdecbc38abde6714c2278e1661882558d70eba2:98)
+    at android.os.Handler.handleCallback(Handler.java:1080)
+    at android.os.Handler.dispatchMessageImpl(Handler.java:135)
+    at android.os.Handler.dispatchMessage(Handler.java:126)
+    at android.os.Looper.loopOnce(Looper.java:285)
+    at android.os.Looper.loop(Looper.java:390)
+    at android.app.ActivityThread.main(ActivityThread.java:9926)
+    at java.lang.reflect.Method.invoke(Native Method)
+    at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:575)
+    at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:950)

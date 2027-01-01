@@ -24,6 +24,20 @@ object NotificationServiceController {
     private const val PREFS_NAME = "postilla_background_notifications"
     private const val KEY_CONFIG = "config"
 
+    // A cold start is a promise to Android: let it reach foreground before stopping.
+    // Once running, ordinary refresh requests do not create a new FGS deadline.
+    private val startGate = NotificationStartGate()
+
+    @Synchronized
+    internal fun onStartDelivered(promoted: Boolean) {
+        startGate.delivered(promoted)
+    }
+
+    @Synchronized
+    internal fun onServiceDestroyed() {
+        startGate.destroyed()
+    }
+
     fun load(context: Context): PostillaNotificationConfig {
         val raw = context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -46,6 +60,7 @@ object NotificationServiceController {
         }.getOrDefault(PostillaNotificationConfig())
     }
 
+    @Synchronized
     fun apply(context: Context, config: PostillaNotificationConfig) {
         val app = context.applicationContext
         val root = JSONObject()
@@ -71,17 +86,34 @@ object NotificationServiceController {
             .apply()
 
         val serviceIntent = android.content.Intent(app, PostillaNotificationService::class.java)
-        if (config.enabled && config.userPubkey.isNotBlank()) {
-            try {
-                ContextCompat.startForegroundService(app, serviceIntent)
-            } catch (_: Exception) {
-                // The settings screen reports permission and background-start restrictions.
+        when (val request = startGate.request(config.enabled && config.userPubkey.isNotBlank())) {
+            NotificationStartGate.Request.NONE -> {
+                // Pending start reads the latest config first, then stops if disabled.
             }
-        } else {
-            app.stopService(serviceIntent)
+            NotificationStartGate.Request.STOP -> app.stopService(serviceIntent)
+            NotificationStartGate.Request.START_FOREGROUND,
+            NotificationStartGate.Request.REFRESH -> {
+                try {
+                    val started = if (request == NotificationStartGate.Request.REFRESH) {
+                        try {
+                            app.startService(serviceIntent)
+                        } catch (_: IllegalStateException) {
+                            startGate.coldFallback()
+                            ContextCompat.startForegroundService(app, serviceIntent)
+                        }
+                    } else {
+                        ContextCompat.startForegroundService(app, serviceIntent)
+                    }
+                    if (started == null) startGate.failed()
+                } catch (_: Exception) {
+                    startGate.failed()
+                    // The settings screen reports permission and background-start restrictions.
+                }
+            }
         }
     }
 
+    @Synchronized
     fun updateAccountSources(
         context: Context,
         userPubkey: String,
@@ -102,17 +134,20 @@ object NotificationServiceController {
         )
     }
 
+    @Synchronized
     fun updateDmRelays(context: Context, userPubkey: String, dmRelays: List<String>) {
         val current = load(context)
         if (!current.enabled || current.userPubkey != userPubkey) return
         apply(context, current.copy(dmRelays = dmRelays.distinct()))
     }
 
+    @Synchronized
     fun startIfConfigured(context: Context) {
         val config = load(context)
         if (config.enabled && config.userPubkey.isNotBlank()) apply(context, config)
     }
 
+    @Synchronized
     fun stop(context: Context) {
         val app = context.applicationContext
         val current = load(app)
