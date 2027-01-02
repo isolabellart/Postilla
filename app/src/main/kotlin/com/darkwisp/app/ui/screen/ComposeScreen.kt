@@ -599,7 +599,7 @@ fun ComposeScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 val formattedTime = scheduleTimestamp?.let {
-                                    val fmt = SimpleDateFormat("MMM d, yyyy 'at' h:mm a", Locale.getDefault())
+                                    val fmt = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT, Locale.getDefault())
                                     fmt.format(Date(it * 1000))
                                 } ?: ""
                                 Text(
@@ -1326,7 +1326,7 @@ fun ComposeScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 val formattedTime = scheduleTimestamp?.let {
-                                    val fmt = SimpleDateFormat("MMM d, yyyy 'at' h:mm a", Locale.getDefault())
+                                    val fmt = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT, Locale.getDefault())
                                     fmt.format(Date(it * 1000))
                                 } ?: ""
                                 Text(

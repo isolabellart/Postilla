@@ -535,7 +535,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
         relayJobs[relay.config.url]?.cancel()
         relayJobs[relay.config.url] = parentJob
 
-        scope.launch(parentJob) {
+        scope.launch(parentJob, start = CoroutineStart.UNDISPATCHED) {
             relay.messages.collect { msg ->
                 when (msg) {
                     is RelayMessage.EventMsg -> {
@@ -684,7 +684,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
         scope.launch(parentJob) {
             relay.connectionErrors.collect { if (appIsActive) addConsoleEntry(it) }
         }
-        scope.launch(parentJob) {
+        scope.launch(parentJob, start = CoroutineStart.UNDISPATCHED) {
             relay.connectionState.collect { connected ->
                 if (relayIndex[relay.config.url] !== relay) return@collect
                 Log.d("RLC", "[Pool] connectionState=$connected for ${relay.config.url} | relay.isConnected=${relay.isConnected} appIsActive=$appIsActive isReconnecting=$isReconnecting")
@@ -707,7 +707,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
     }
 
     private fun collectAuthChallenges(relay: Relay, parentJob: Job) {
-        scope.launch(parentJob) {
+        scope.launch(parentJob, start = CoroutineStart.UNDISPATCHED) {
             relay.authChallenges.collect { challenge ->
                 val url = relay.config.url
                 val request = synchronized(authLock) {
@@ -718,7 +718,7 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
                         val trusted = url in pinnedRelayUrls || dmRelays.any { it.config.url == url }
                         val needsApproval = url in dmDeliveryTargets || url in groupRelayAuthTargets
                         when {
-                            trusted && !relay.config.auth -> null
+                            trusted && !relay.config.auth && url != "wss://scheduler.nostrarchives.com" -> null
                             !trusted && !needsApproval -> null
                             else -> {
                                 val pending = PendingAuthRequest(url, challenge)
@@ -1350,34 +1350,51 @@ class RelayPool(private var prefs: SharedPreferences? = null) {
      * handshake before sending an event that requires authentication.
      */
     // Subscribe before connecting and handle an already authenticated session.
-    suspend fun prepareSchedulerRelay(url: String) = kotlinx.coroutines.coroutineScope {
-        if (url in blockedUrls) return@coroutineScope
+    suspend fun prepareSchedulerRelay(url: String): Boolean = kotlinx.coroutines.coroutineScope {
+        if (url in blockedUrls) return@coroutineScope false
         autoApproveRelayAuth(url)
-        val auth = async<Unit>(start = CoroutineStart.UNDISPATCHED) {
-            if (!isAuthenticated(url)) {
-                withTimeoutOrNull(5_000L) { authCompleted.first { it == url } }
-            }
+        val auth = async(start = CoroutineStart.UNDISPATCHED) {
+            if (isAuthenticated(url)) true else
+                withTimeoutOrNull(30_000L) { authCompleted.first { it == url }; true } ?: false
         }
         try {
             connectEphemeralRelay(url)
-            relayIndex[url]?.let { relay ->
-                if (!relay.isConnected && !relay.isConnecting) {
-                    relay.resetBackoff()
-                    relay.connect()
-                }
+            val relay = relayIndex[url] ?: return@coroutineScope false
+            // A socket opened before approval may have missed the immediate challenge.
+            if (relay.isConnected && !isAuthenticated(url) &&
+                synchronized(authLock) { authSessions[url] == null }) {
+                relay.forceDisconnect()
+                relay.resetBackoff()
+                relay.connect()
+            } else if (!relay.isConnected && !relay.isConnecting) {
+                relay.resetBackoff()
+                relay.connect()
             }
-            auth.await()
+            auth.await() && relayIndex[url] === relay && relay.isConnected && isAuthenticated(url)
         } finally {
             auth.cancel()
         }
-        Unit
     }
 
     // Never queue a scheduled EVENT for a later reconnect after reporting failure.
     fun sendSchedulerEvent(url: String, message: String): Boolean {
-        if (url in blockedUrls) return false
+        if (url in blockedUrls || !isAuthenticated(url)) return false
         return relayIndex[url]?.send(message, queueIfDisconnected = false) == true
     }
+
+    suspend fun confirmSchedulerCancellation(url: String, event: NostrEvent, permitted: () -> Boolean): Boolean =
+        kotlinx.coroutines.coroutineScope {
+            val ack = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeoutOrNull(10_000L) { publishResults.first { it.relayUrl == url && it.eventId == event.id } }
+            }
+            try {
+                if (!permitted() || !sendSchedulerEvent(url, ClientMessage.event(event))) return@coroutineScope false
+                val result = ack.await()
+                result != null && result.accepted && com.darkwisp.app.nostr.SchedulerPolicy.cancelled(result.message)
+            } finally {
+                ack.cancel()
+            }
+        }
 
     fun connectEphemeralRelay(url: String) {
         if (url in blockedUrls) return

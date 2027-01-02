@@ -13,6 +13,7 @@ object Nip37 {
     const val KIND_DRAFT = 31234
     private val json = Json { ignoreUnknownKeys = true }
 
+    @kotlinx.serialization.Serializable
     data class Draft(
         val dTag: String,
         val kind: Int,

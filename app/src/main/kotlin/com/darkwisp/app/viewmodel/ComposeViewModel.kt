@@ -78,6 +78,7 @@ private fun restoreMentionsFromState(state: SavedStateHandle): List<Mention> {
 
 class ComposeViewModel(app: Application, private val savedStateHandle: SavedStateHandle) : AndroidViewModel(app) {
     private val keyRepo = KeyRepository(app)
+    private val localDrafts = com.darkwisp.app.repo.LocalDraftRepository(app)
     private val interfacePrefs = InterfacePreferences(app)
     val blossomRepo = BlossomRepository(app, keyRepo.getPubkeyHex())
 
@@ -772,8 +773,8 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
                 _error.value = getApplication<Application>().getString(R.string.error_schedule_date_required)
                 return
             }
-            if (ts <= System.currentTimeMillis() / 1000) {
-                _error.value = getApplication<Application>().getString(R.string.error_schedule_future)
+            if (!com.darkwisp.app.nostr.SchedulerPolicy.validTime(ts, System.currentTimeMillis() / 1000)) {
+                _error.value = getApplication<Application>().getString(R.string.error_schedule_window)
                 return
             }
         }
@@ -1070,12 +1071,24 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
         // Scheduled post — sign with future created_at and send to scheduler relays
         if (_scheduleEnabled.value && _scheduleTimestamp.value != null) {
             val scheduledAt = _scheduleTimestamp.value!!
+            if (com.darkwisp.app.relay.ConnectivityFlow.isOffline(getApplication<Application>())) {
+                _error.value = getApplication<Application>().getString(R.string.error_scheduler_relay)
+                _publishing.value = false
+                return 0
+            }
             val event = signer.signEvent(kind = eventKind, content = finalContent, tags = tags, createdAt = scheduledAt)
             val msg = ClientMessage.event(event)
             var sentCount = 0
+            var authenticated = false
             for (url in SCHEDULER_RELAYS) {
                 if (keyRepo.getPubkeyHex() != signer.pubkeyHex) break
-                relayPool.prepareSchedulerRelay(url)
+                if (!relayPool.prepareSchedulerRelay(url)) continue
+                authenticated = true
+                if (!com.darkwisp.app.nostr.SchedulerPolicy.validTime(scheduledAt, System.currentTimeMillis() / 1000)) {
+                    _error.value = getApplication<Application>().getString(R.string.error_schedule_window)
+                    _publishing.value = false
+                    return 0
+                }
                 val outcome = relayPool.publishWithConfirmation(
                     event.id, targets = setOf(url), showProgress = false
                 ) {
@@ -1085,7 +1098,7 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
                 if (outcome.confirmed) sentCount++
             }
             if (sentCount == 0) {
-                _error.value = getApplication<Application>().getString(R.string.error_scheduler_relay)
+                _error.value = getApplication<Application>().getString(if (authenticated) R.string.error_scheduler_unconfirmed else R.string.error_scheduler_relay)
                 _publishing.value = false
                 return 0
             }
@@ -1501,46 +1514,33 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
         }
         draftSaveJob = viewModelScope.launch {
             try {
-                val outcome = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    check(keyRepo.getPubkeyHex() == signer.pubkeyHex)
                     val innerTags = mutableListOf<List<String>>()
                     if (replyTo != null) innerTags.addAll(Nip10.buildReplyTags(replyTo))
                     for ((draftAltUrl, draftAlt) in altTexts) {
                         val normalizedAlt = com.darkwisp.app.ui.component.normalizeAltBreaks(draftAlt)
-                        if (normalizedAlt.isNotEmpty()) {
-                            innerTags.add(listOf("imeta", "url $draftAltUrl", "alt $normalizedAlt"))
-                        }
+                        if (normalizedAlt.isNotEmpty()) innerTags.add(listOf("imeta", "url $draftAltUrl", "alt $normalizedAlt"))
                     }
-                    val innerJson = Nip37.serializeDraftContent(
-                        pubkeyHex = signer.pubkeyHex, innerKind = 1, content = text, tags = innerTags
-                    )
-                    val encrypted = signer.nip44Encrypt(innerJson, signer.pubkeyHex)
-                    val event = signer.signEvent(
-                        kind = Nip37.KIND_DRAFT,
-                        content = encrypted,
-                        tags = Nip37.buildDraftTags(draftId, 1)
-                    )
-                    val targets = relayPool.getWriteRelayUrls().toSet()
-                    if (targets.isEmpty() || keyRepo.getPubkeyHex() != signer.pubkeyHex) false else {
-                        relayPool.ensureWriteRelaysConnected()
-                        relayPool.publishWithConfirmation(event.id, showProgress = false, targets = targets) {
-                            if (keyRepo.getPubkeyHex() != signer.pubkeyHex) 0 else
-                                relayPool.sendToWriteRelays(ClientMessage.event(event))
-                        }.confirmed
-                    }
+                    localDrafts.save(signer.pubkeyHex, Nip37.Draft(draftId, 1, text, innerTags,
+                        System.currentTimeMillis() / 1000))
                 }
-                if (currentDraftId == draftId && keyRepo.getPubkeyHex() == signer.pubkeyHex) {
-                    if (!outcome) {
-                        _error.value = getApplication<Application>().getString(R.string.error_publish_unconfirmed)
-                    } else if (_content.value.text == raw && _altTexts.value == altTexts) {
-                        _error.value = null
-                        onSaved?.invoke()
-                    }
+                if (currentDraftId == draftId && keyRepo.getPubkeyHex() == signer.pubkeyHex &&
+                    _content.value.text == raw && _altTexts.value == altTexts) {
+                    _error.value = null
+                    savedStateHandle.remove<String>("draft_content")
+                    savedStateHandle.remove<Array<String>>("draft_mentions")
+                    onSaved?.invoke()
+                }
+                if (onSaved != null) _publishing.value = false
+                viewModelScope.launch {
+                    localDrafts.sync(signer.pubkeyHex, signer, relayPool) { keyRepo.getPubkeyHex() == signer.pubkeyHex }
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 if (currentDraftId == draftId && keyRepo.getPubkeyHex() == signer.pubkeyHex) {
-                    _error.value = getApplication<Application>().getString(R.string.error_publish_unconfirmed)
+                    _error.value = getApplication<Application>().getString(R.string.error_draft_save_local)
                 }
             } finally {
                 if (onSaved != null) _publishing.value = false
@@ -1553,18 +1553,14 @@ class ComposeViewModel(app: Application, private val savedStateHandle: SavedStat
         if (signer == null) return
         currentDraftId = null
 
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+        viewModelScope.launch {
             try {
-                val tags = Nip37.buildDraftTags(dTag, 1)
-                val encrypted = signer.nip44Encrypt("", signer.pubkeyHex)
-                val event = signer.signEvent(
-                    kind = Nip37.KIND_DRAFT,
-                    content = encrypted,
-                    tags = tags
-                )
-                relayPool.sendToWriteRelays(ClientMessage.event(event))
+                localDrafts.delete(signer.pubkeyHex, dTag, 1)
+                localDrafts.sync(signer.pubkeyHex, signer, relayPool) { keyRepo.getPubkeyHex() == signer.pubkeyHex }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
-                // Best effort
+                // Publication was already confirmed; no second public EVENT is sent.
             }
         }
     }

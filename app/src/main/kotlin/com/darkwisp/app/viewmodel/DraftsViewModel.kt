@@ -26,6 +26,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 class DraftsViewModel(app: Application) : AndroidViewModel(app) {
 
+    private val localDrafts = com.darkwisp.app.repo.LocalDraftRepository(app)
+    private var syncJob: Job? = null
     private val _drafts = MutableStateFlow<List<Nip37.Draft>>(emptyList())
     val drafts: StateFlow<List<Nip37.Draft>> = _drafts
 
@@ -34,9 +36,11 @@ class DraftsViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _scheduledLoading = MutableStateFlow(false)
     val scheduledLoading: StateFlow<Boolean> = _scheduledLoading
+    private val _scheduledError = MutableStateFlow<Int?>(null)
+    val scheduledError: StateFlow<Int?> = _scheduledError
 
-    private var owner: String? = null
-    private var pool: RelayPool? = null
+    @Volatile private var owner: String? = null
+    @Volatile private var pool: RelayPool? = null
     private var draftsSubId: String? = null
     private var scheduledSubId: String? = null
     private var draftsJob: Job? = null
@@ -56,6 +60,29 @@ class DraftsViewModel(app: Application) : AndroidViewModel(app) {
         }
         draftsJob?.cancel()
         draftsSubId?.let(relayPool::closeOnAllRelays)
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch {
+            try {
+                val records = localDrafts.entries(signer.pubkeyHex)
+                if (owner == signer.pubkeyHex && pool === relayPool) {
+                    val cached = records.filterNot { it.deleted || deletedEventsRepo?.isAddressDeleted(
+                        Nip37.KIND_DRAFT, signer.pubkeyHex, it.draft.dTag) == true }.map { it.draft }
+                    _drafts.value = (cached + _drafts.value).associateBy { it.dTag }.values.sortedByDescending { it.createdAt }
+                }
+                com.darkwisp.app.relay.ConnectivityFlow.observe(getApplication<Application>()).collect { status ->
+                    if (status is com.darkwisp.app.relay.ConnectivityStatus.Active && owner == signer.pubkeyHex &&
+                        pool === relayPool) {
+                        localDrafts.sync(signer.pubkeyHex, signer, relayPool) {
+                            owner == signer.pubkeyHex && pool === relayPool
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Storage or connectivity failure must not discard an existing draft.
+            }
+        }
         val subId = "drafts_${java.util.UUID.randomUUID()}"
         draftsSubId = subId
         val filter = Filter(kinds = listOf(Nip37.KIND_DRAFT), authors = listOf(signer.pubkeyHex), limit = 50)
@@ -82,12 +109,19 @@ class DraftsViewModel(app: Application) : AndroidViewModel(app) {
                         return@collect
                     }
                     if (decrypted.isBlank()) {
-                        draftRevisions[dTag] = event
-                        removeDraftLocally(dTag)
+                        val tombstone = Nip37.Draft(dTag, 1, "", emptyList(), event.created_at, event.id)
+                        if (localDrafts.acceptRemote(signer.pubkeyHex, tombstone, event.created_at, true) &&
+                            owner == signer.pubkeyHex && draftsSubId == subId) {
+                            draftRevisions[dTag] = event
+                            removeDraftLocally(dTag)
+                        }
                     } else {
                         val draft = Nip37.parseDraft(event, decrypted) ?: return@collect
-                        draftRevisions[dTag] = event
-                        addDraftLocally(draft)
+                        if (localDrafts.acceptRemote(signer.pubkeyHex, draft, event.created_at, false) &&
+                            owner == signer.pubkeyHex && draftsSubId == subId) {
+                            draftRevisions[dTag] = event
+                            addDraftLocally(draft)
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -109,7 +143,13 @@ class DraftsViewModel(app: Application) : AndroidViewModel(app) {
         scheduledSubId = subId
         _scheduledPosts.value = emptyList()
         _scheduledLoading.value = true
+        _scheduledError.value = null
         scheduledJob = viewModelScope.launch {
+            if (com.darkwisp.app.relay.ConnectivityFlow.isOffline(getApplication<Application>())) {
+                _scheduledLoading.value = false
+                _scheduledError.value = com.darkwisp.app.R.string.error_scheduler_relay
+                return@launch
+            }
             kotlinx.coroutines.coroutineScope {
                 // Both collectors must be installed before issuing the query (including an empty EOSE).
                 launch(start = CoroutineStart.UNDISPATCHED) {
@@ -117,7 +157,7 @@ class DraftsViewModel(app: Application) : AndroidViewModel(app) {
                         if (delivery.relayUrl != SCHEDULER_RELAY || delivery.subscriptionId != subId ||
                             owner != signer.pubkeyHex || scheduledSubId != subId) return@collect
                         val event = delivery.event
-                        if (event.kind != 1 || event.pubkey != signer.pubkeyHex) return@collect
+                        if (event.pubkey != signer.pubkeyHex || event.created_at <= System.currentTimeMillis() / 1000) return@collect
                         val current = _scheduledPosts.value
                         if (current.none { it.id == event.id }) {
                             _scheduledPosts.value = (current + event).sortedByDescending { it.created_at }
@@ -125,17 +165,28 @@ class DraftsViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 launch(start = CoroutineStart.UNDISPATCHED) {
-                    withTimeoutOrNull(15_000L) {
+                    val eose = withTimeoutOrNull(45_000L) {
                         relayPool.relayEoseSignals.first {
                             it.relayUrl == SCHEDULER_RELAY && it.subscriptionId == subId
                         }
                     }
-                    if (scheduledSubId == subId) _scheduledLoading.value = false
+                    if (scheduledSubId == subId) {
+                        _scheduledLoading.value = false
+                        if (eose == null) _scheduledError.value = com.darkwisp.app.R.string.error_scheduler_unconfirmed
+                    }
                 }
-                relayPool.prepareSchedulerRelay(SCHEDULER_RELAY)
-                val filter = Filter(kinds = listOf(1), authors = listOf(signer.pubkeyHex), limit = 100)
-                if (!relayPool.sendToRelayOrEphemeral(SCHEDULER_RELAY, ClientMessage.req(subId, filter),
-                        skipBadCheck = true)) _scheduledLoading.value = false
+                if (!relayPool.prepareSchedulerRelay(SCHEDULER_RELAY)) {
+                    if (scheduledSubId == subId) {
+                        _scheduledLoading.value = false
+                        _scheduledError.value = com.darkwisp.app.R.string.error_scheduler_relay
+                    }
+                    return@coroutineScope
+                }
+                val filter = Filter(authors = listOf(signer.pubkeyHex), limit = 200)
+                if (!relayPool.sendSchedulerEvent(SCHEDULER_RELAY, ClientMessage.req(subId, filter))) {
+                    _scheduledLoading.value = false
+                    _scheduledError.value = com.darkwisp.app.R.string.error_scheduler_relay
+                }
             }
         }
     }
@@ -144,21 +195,24 @@ class DraftsViewModel(app: Application) : AndroidViewModel(app) {
         if (signer == null || owner != signer.pubkeyHex) return
         viewModelScope.launch {
             try {
-                val event = signer.signEvent(kind = 5, content = "", tags = Nip09.buildDeletionTags(eventId, 1))
+                val post = _scheduledPosts.value.firstOrNull { it.id == eventId } ?: return@launch
+                val event = signer.signEvent(kind = 5, content = "", tags = Nip09.buildDeletionTags(eventId, post.kind))
                 if (owner != signer.pubkeyHex) return@launch
-                relayPool.prepareSchedulerRelay(SCHEDULER_RELAY)
-                val result = relayPool.publishWithConfirmation(event.id, showProgress = false,
-                    targets = setOf(SCHEDULER_RELAY)) {
-                    if (owner == signer.pubkeyHex &&
-                        relayPool.sendSchedulerEvent(SCHEDULER_RELAY, ClientMessage.event(event))) 1 else 0
+                if (!relayPool.prepareSchedulerRelay(SCHEDULER_RELAY)) {
+                    _scheduledError.value = com.darkwisp.app.R.string.error_scheduler_relay
+                    return@launch
                 }
-                if (result.confirmed && owner == signer.pubkeyHex) {
+                val confirmed = relayPool.confirmSchedulerCancellation(SCHEDULER_RELAY, event) {
+                    owner == signer.pubkeyHex && pool === relayPool
+                }
+                if (confirmed && owner == signer.pubkeyHex) {
                     _scheduledPosts.value = _scheduledPosts.value.filter { it.id != eventId }
-                }
+                    _scheduledError.value = null
+                } else if (owner == signer.pubkeyHex) _scheduledError.value = com.darkwisp.app.R.string.error_scheduler_unconfirmed
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Keep the post visible until the scheduler confirms removal.
+                if (owner == signer.pubkeyHex) _scheduledError.value = com.darkwisp.app.R.string.error_scheduler_unconfirmed
             }
         }
     }
@@ -171,30 +225,21 @@ class DraftsViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         if (signer == null) return
         val innerKind = _drafts.value.firstOrNull { it.dTag == dTag }?.kind ?: 1
-        removeDraftLocally(dTag)
-        // Persist locally first so any future relay response for this coord is silently dropped,
-        // even before the kind 5 deletion propagates.
-        deletedEventsRepo?.markDeletedAddress(Nip37.KIND_DRAFT, signer.pubkeyHex, dTag)
-
-        viewModelScope.launch(Dispatchers.Default) {
+        viewModelScope.launch {
             try {
-                // NIP-09: publish an addressable-delete (kind 5 with "a" tag) so relays drop the draft.
-                val deletionTags = Nip09.buildAddressableDeletionTags(Nip37.KIND_DRAFT, signer.pubkeyHex, dTag)
-                val deleteEvent = signer.signEvent(kind = 5, content = "", tags = deletionTags)
-                relayPool.sendToWriteRelays(ClientMessage.event(deleteEvent))
-
-                // Also publish an empty-content replacement so clients that don't honor NIP-09
-                // (or that use the replace-by-address semantics of NIP-37) still observe deletion.
-                val replacementTags = Nip37.buildDraftTags(dTag, innerKind)
-                val encrypted = signer.nip44Encrypt("", signer.pubkeyHex)
-                val replacement = signer.signEvent(
-                    kind = Nip37.KIND_DRAFT,
-                    content = encrypted,
-                    tags = replacementTags
-                )
-                relayPool.sendToWriteRelays(ClientMessage.event(replacement))
+                localDrafts.delete(signer.pubkeyHex, dTag, innerKind)
+                if (owner != signer.pubkeyHex || pool !== relayPool) return@launch
+                removeDraftLocally(dTag)
+                withContext(Dispatchers.IO) {
+                    deletedEventsRepo?.markDeletedAddress(Nip37.KIND_DRAFT, signer.pubkeyHex, dTag)
+                }
+                localDrafts.sync(signer.pubkeyHex, signer, relayPool) {
+                    owner == signer.pubkeyHex && pool === relayPool
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
-                // Best effort
+                // Keep the draft visible if the local deletion could not be committed.
             }
         }
     }
@@ -215,6 +260,8 @@ class DraftsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopLoading() {
+        syncJob?.cancel()
+        syncJob = null
         draftsJob?.cancel()
         scheduledJob?.cancel()
         draftsJob = null
@@ -233,6 +280,7 @@ class DraftsViewModel(app: Application) : AndroidViewModel(app) {
         draftRevisions.clear()
         _drafts.value = emptyList()
         _scheduledPosts.value = emptyList()
+        _scheduledError.value = null
     }
 
     override fun onCleared() {

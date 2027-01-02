@@ -1664,4 +1664,7 @@
     <string name="drawer_wishlist_short">Deseos</string>
     <string name="zap_check_before_retry">Pago sin confirmar. Comprueba tu monedero antes de volver a intentarlo.</string>
     <string name="story_reaction_unconfirmed">Ningún relé confirmó la reacción.</string>
+    <string name="error_draft_save_local">No se pudo guardar el borrador en este dispositivo. Intenta guardarlo de nuevo.</string>
+    <string name="error_schedule_window">Programa entre 1 minuto y 90 días a partir de ahora.</string>
+    <string name="error_scheduler_unconfirmed">El relay de programación no confirmó la operación.</string>
 </resources>

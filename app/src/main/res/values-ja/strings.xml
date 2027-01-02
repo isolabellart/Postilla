@@ -1662,4 +1662,7 @@
     <string name="drawer_wishlist_short">ほしい物</string>
     <string name="zap_check_before_retry">支払いが未確認です。再試行の前にウォレットを確認してください。</string>
     <string name="story_reaction_unconfirmed">リアクションを確認したリレーはありません。</string>
+    <string name="error_draft_save_local">この端末に下書きを保存できませんでした。もう一度保存してください。</string>
+    <string name="error_schedule_window">現在から1分〜90日以内に予約してください。</string>
+    <string name="error_scheduler_unconfirmed">予約リレーが操作を確認しませんでした。</string>
 </resources>

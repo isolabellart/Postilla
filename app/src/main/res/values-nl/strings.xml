@@ -1609,4 +1609,7 @@
     <string name="drawer_wishlist_short">Verlanglijst</string>
     <string name="zap_check_before_retry">Betaling onbevestigd. Controleer je wallet voordat je het opnieuw probeert.</string>
     <string name="story_reaction_unconfirmed">Geen relay heeft de reactie bevestigd.</string>
+    <string name="error_draft_save_local">Concept kon niet op dit apparaat worden opgeslagen. Probeer opnieuw op te slaan.</string>
+    <string name="error_schedule_window">Plan tussen 1 minuut en 90 dagen vanaf nu.</string>
+    <string name="error_scheduler_unconfirmed">De planningsrelay heeft de actie niet bevestigd.</string>
 </resources>

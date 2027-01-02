@@ -1937,4 +1937,7 @@
     <string name="drawer_wishlist_short">Wishlist</string>
     <string name="zap_check_before_retry">Payment unconfirmed. Check your wallet before trying again.</string>
     <string name="story_reaction_unconfirmed">No relay confirmed the reaction.</string>
+    <string name="error_draft_save_local">Could not save draft on this device. Try saving again.</string>
+    <string name="error_schedule_window">Schedule between 1 minute and 90 days from now.</string>
+    <string name="error_scheduler_unconfirmed">The scheduling relay did not confirm the operation.</string>
 </resources>

@@ -1663,4 +1663,7 @@
     <string name="drawer_wishlist_short">Wunschliste</string>
     <string name="zap_check_before_retry">Zahlung unbestätigt. Prüfe vor einem neuen Versuch deine Wallet.</string>
     <string name="story_reaction_unconfirmed">Kein Relay hat die Reaktion bestätigt.</string>
+    <string name="error_draft_save_local">Entwurf konnte nicht auf diesem Gerät gespeichert werden. Erneut versuchen.</string>
+    <string name="error_schedule_window">Plane zwischen 1 Minute und 90 Tagen im Voraus.</string>
+    <string name="error_scheduler_unconfirmed">Das Planungsrelay hat den Vorgang nicht bestätigt.</string>
 </resources>
