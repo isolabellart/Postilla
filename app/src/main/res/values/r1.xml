@@ -16,4 +16,9 @@
     <string name="r1_changes">Changelog</string>
     <string name="r1_credits">Licenses and credits</string>
     <string name="r1_failed">Cannot open link</string>
+    <string name="r1_signing_certificate">Signing certificate (SHA-256)</string>
+    <string name="r1_certificate_reading">Reading certificate…</string>
+    <string name="r1_copy_fingerprint">Copy fingerprint</string>
+    <string name="r1_fingerprint_copied">Fingerprint copied</string>
+    <string name="r1_fingerprint_copy_failed">Could not copy fingerprint</string>
 </resources>

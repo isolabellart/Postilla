@@ -16,4 +16,9 @@
     <string name="r1_changes">Changelog</string>
     <string name="r1_credits">Licenze e crediti</string>
     <string name="r1_failed">Impossibile aprire il collegamento</string>
+    <string name="r1_signing_certificate">Certificato di firma (SHA-256)</string>
+    <string name="r1_certificate_reading">Lettura del certificato…</string>
+    <string name="r1_copy_fingerprint">Copia impronta</string>
+    <string name="r1_fingerprint_copied">Impronta copiata</string>
+    <string name="r1_fingerprint_copy_failed">Impossibile copiare l’impronta</string>
 </resources>

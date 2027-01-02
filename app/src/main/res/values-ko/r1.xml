@@ -16,4 +16,9 @@
     <string name="r1_changes">변경 내역</string>
     <string name="r1_credits">라이선스 및 크레딧</string>
     <string name="r1_failed">링크를 열 수 없습니다</string>
+    <string name="r1_signing_certificate">서명 인증서 (SHA-256)</string>
+    <string name="r1_certificate_reading">인증서 읽는 중…</string>
+    <string name="r1_copy_fingerprint">지문 복사</string>
+    <string name="r1_fingerprint_copied">지문을 복사했습니다</string>
+    <string name="r1_fingerprint_copy_failed">지문을 복사할 수 없습니다</string>
 </resources>

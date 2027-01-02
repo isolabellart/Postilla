@@ -16,4 +16,9 @@
     <string name="r1_changes">Histórico de alterações</string>
     <string name="r1_credits">Licenças e créditos</string>
     <string name="r1_failed">Não foi possível abrir o link</string>
+    <string name="r1_signing_certificate">Certificado de assinatura (SHA-256)</string>
+    <string name="r1_certificate_reading">A ler o certificado…</string>
+    <string name="r1_copy_fingerprint">Copiar impressão digital</string>
+    <string name="r1_fingerprint_copied">Impressão digital copiada</string>
+    <string name="r1_fingerprint_copy_failed">Não foi possível copiar a impressão digital</string>
 </resources>

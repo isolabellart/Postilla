@@ -16,4 +16,9 @@
     <string name="r1_changes">История изменений</string>
     <string name="r1_credits">Лицензии и благодарности</string>
     <string name="r1_failed">Не удалось открыть ссылку</string>
+    <string name="r1_signing_certificate">Сертификат подписи (SHA-256)</string>
+    <string name="r1_certificate_reading">Чтение сертификата…</string>
+    <string name="r1_copy_fingerprint">Копировать отпечаток</string>
+    <string name="r1_fingerprint_copied">Отпечаток скопирован</string>
+    <string name="r1_fingerprint_copy_failed">Не удалось скопировать отпечаток</string>
 </resources>

@@ -16,4 +16,9 @@
     <string name="r1_changes">更新日志</string>
     <string name="r1_credits">许可和致谢</string>
     <string name="r1_failed">无法打开链接</string>
+    <string name="r1_signing_certificate">签名证书（SHA-256）</string>
+    <string name="r1_certificate_reading">正在读取证书…</string>
+    <string name="r1_copy_fingerprint">复制指纹</string>
+    <string name="r1_fingerprint_copied">已复制指纹</string>
+    <string name="r1_fingerprint_copy_failed">无法复制指纹</string>
 </resources>

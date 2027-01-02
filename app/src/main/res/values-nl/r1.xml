@@ -16,4 +16,9 @@
     <string name="r1_changes">Wijzigingslogboek</string>
     <string name="r1_credits">Licenties en dankwoord</string>
     <string name="r1_failed">Kan link niet openen</string>
+    <string name="r1_signing_certificate">Ondertekeningscertificaat (SHA-256)</string>
+    <string name="r1_certificate_reading">Certificaat lezen…</string>
+    <string name="r1_copy_fingerprint">Vingerafdruk kopiëren</string>
+    <string name="r1_fingerprint_copied">Vingerafdruk gekopieerd</string>
+    <string name="r1_fingerprint_copy_failed">Vingerafdruk kon niet worden gekopieerd</string>
 </resources>

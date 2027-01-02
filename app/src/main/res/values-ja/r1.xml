@@ -16,4 +16,9 @@
     <string name="r1_changes">変更履歴</string>
     <string name="r1_credits">ライセンスとクレジット</string>
     <string name="r1_failed">リンクを開けません</string>
+    <string name="r1_signing_certificate">署名証明書（SHA-256）</string>
+    <string name="r1_certificate_reading">証明書を読み込み中…</string>
+    <string name="r1_copy_fingerprint">フィンガープリントをコピー</string>
+    <string name="r1_fingerprint_copied">フィンガープリントをコピーしました</string>
+    <string name="r1_fingerprint_copy_failed">フィンガープリントをコピーできませんでした</string>
 </resources>

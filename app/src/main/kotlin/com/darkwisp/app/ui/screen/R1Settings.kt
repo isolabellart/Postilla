@@ -1,5 +1,7 @@
 package com.darkwisp.app.ui.screen
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -23,7 +25,9 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import com.darkwisp.app.BuildConfig
 import com.darkwisp.app.R
@@ -35,6 +39,7 @@ import com.darkwisp.app.ui.component.HapticHelper
 import com.darkwisp.app.ui.component.PostillaDropdownMenu
 import com.darkwisp.app.ui.theme.FormaAppearance
 import com.darkwisp.app.ui.theme.FormaTextSize
+import com.darkwisp.app.util.SigningCertificateIdentity
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -184,6 +189,78 @@ internal fun R1Language(prefs: InterfacePreferences) {
 }
 
 @Composable
+private fun R1SigningCertificate() {
+    val context = LocalContext.current
+    val appContext = context.applicationContext
+    val certificates by produceState<List<String>?>(initialValue = null, key1 = appContext) {
+        value = SigningCertificateIdentity.readCurrent(appContext)
+    }
+
+    HorizontalDivider(color = rule)
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(stringResource(R.string.r1_signing_certificate), style = MaterialTheme.typography.bodyMedium)
+        when (val current = certificates) {
+            null -> Text(stringResource(R.string.r1_certificate_reading), style = MaterialTheme.typography.bodySmall)
+            else -> if (current.isEmpty()) {
+                Text(stringResource(R.string.postilla_not_available), style = MaterialTheme.typography.bodySmall)
+            } else {
+                current.forEach { fingerprint ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            fingerprint.chunked(32).joinToString("\n"),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                textDirection = TextDirection.Ltr
+                            )
+                        )
+                        IconButton(
+                            onClick = {
+                                val copied = try {
+                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                    if (clipboard == null) false else {
+                                        clipboard.setPrimaryClip(
+                                            ClipData.newPlainText(
+                                                context.getString(R.string.r1_signing_certificate),
+                                                fingerprint
+                                            )
+                                        )
+                                        true
+                                    }
+                                } catch (_: RuntimeException) {
+                                    false
+                                }
+                                Toast.makeText(
+                                    context,
+                                    if (copied) R.string.r1_fingerprint_copied
+                                    else R.string.r1_fingerprint_copy_failed,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.forma_copy),
+                                contentDescription = stringResource(R.string.r1_copy_fingerprint),
+                                modifier = Modifier.size(22.dp),
+                                tint = r1Accent()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun R1Info() {
     val context = LocalContext.current
     val handler = LocalUriHandler.current
@@ -197,6 +274,7 @@ internal fun R1Info() {
     var checking by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     SettingRow(R.string.r1_version) { Text("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})") }
+    R1SigningCertificate()
     SettingRow(if (checking) R.string.settings_update_checking else R.string.settings_check_for_updates,
         Modifier.clickable(enabled = !checking, role = Role.Button) {
             if (BuildConfig.BUILD_TYPE == "staging") {

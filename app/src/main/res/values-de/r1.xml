@@ -16,4 +16,9 @@
     <string name="r1_changes">Änderungsprotokoll</string>
     <string name="r1_credits">Lizenzen und Mitwirkende</string>
     <string name="r1_failed">Link konnte nicht geöffnet werden</string>
+    <string name="r1_signing_certificate">Signaturzertifikat (SHA-256)</string>
+    <string name="r1_certificate_reading">Zertifikat wird gelesen…</string>
+    <string name="r1_copy_fingerprint">Fingerabdruck kopieren</string>
+    <string name="r1_fingerprint_copied">Fingerabdruck kopiert</string>
+    <string name="r1_fingerprint_copy_failed">Fingerabdruck konnte nicht kopiert werden</string>
 </resources>

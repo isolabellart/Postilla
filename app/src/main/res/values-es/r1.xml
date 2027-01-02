@@ -16,4 +16,9 @@
     <string name="r1_changes">Historial de cambios</string>
     <string name="r1_credits">Licencias y créditos</string>
     <string name="r1_failed">No se puede abrir el enlace</string>
+    <string name="r1_signing_certificate">Certificado de firma (SHA-256)</string>
+    <string name="r1_certificate_reading">Leyendo el certificado…</string>
+    <string name="r1_copy_fingerprint">Copiar huella digital</string>
+    <string name="r1_fingerprint_copied">Huella digital copiada</string>
+    <string name="r1_fingerprint_copy_failed">No se pudo copiar la huella digital</string>
 </resources>
