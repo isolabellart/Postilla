@@ -26,13 +26,15 @@ printf '%s\n' "$SIGNATURE_OUTPUT" | tee "$RUNNER_TEMP/apk-signature.txt"
 # apksigner labels the signer differently across build-tools versions
 # and prints the fingerprint without colon separators. Normalize both
 # values before comparing so formatting cannot cause a false failure.
+# Reject a distinct second signer rather than choosing an arbitrary first entry.
 ACTUAL_CERT_SHA256="$(printf '%s\n' "$SIGNATURE_OUTPUT" \
   | sed -nE 's/.*certificate SHA-256 digest: ([0-9A-Fa-f:]+).*/\1/p' \
-  | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+  | tr -d ':' | tr '[:upper:]' '[:lower:]' | sort -u)"
 EXPECTED_CERT_SHA256="86868a3659729a6531f3e8a31d5dcfe04405e2a86866f3e0eb0abb6965cdb841"
 if [[ "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]]; then
   echo "::error::APK certificate mismatch. Expected $EXPECTED_CERT_SHA256, got ${ACTUAL_CERT_SHA256:-<missing>}."
   exit 1
 fi
 
+printf '%s\n' "$ACTUAL_CERT_SHA256" > "$RUNNER_TEMP/apk-cert-sha256.txt"
 sha256sum "$APK" | tee "$RUNNER_TEMP/apk-sha256.txt"

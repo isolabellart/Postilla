@@ -8,6 +8,20 @@ Postilla is an independent, open-source Nostr client for Android. Take a sketch 
 
 [Download the latest signed APK](https://github.com/isolabellart/Postilla/releases/latest) · [Zapstore](https://zapstore.dev/apps/com.isolabellart.darkwispenhanced) · [Website](https://postilla.isolabellart.it.com) · [What's changed · EN / IT](docs/releases/v2.5.0.md)
 
+## Security & Authenticity · Sicurezza e autenticità
+
+**Production package / Package di produzione:** `com.isolabellart.darkwispenhanced`
+
+**Official signing certificate / Certificato ufficiale di firma (SHA-256):**
+
+```text
+86868a3659729a6531f3e8a31d5dcfe04405e2a86866f3e0eb0abb6965cdb841
+```
+
+Compare the APK signing certificate with this fingerprint (for example using AppVerifier or `apksigner verify --print-certs`). The SHA-256 of the APK file itself is different and is listed in its [GitHub Release](https://github.com/isolabellart/Postilla/releases/latest). These checks establish authenticity and file integrity, not a guarantee of safety or exemption from Play Protect scans.
+
+Confronta il certificato di firma dell'APK con questa impronta (per esempio con AppVerifier o `apksigner verify --print-certs`). Lo SHA-256 del file APK è diverso ed è indicato nella relativa [release GitHub](https://github.com/isolabellart/Postilla/releases/latest). Questi controlli verificano autenticità e integrità del file, non garantiscono la sicurezza assoluta né l'esenzione dalle scansioni di Play Protect.
+
 ## Smart Relay Discovery
 
 **Not more relays, but more relevant ones.**

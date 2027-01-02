@@ -396,6 +396,8 @@ jobs:
           set -euo pipefail
           APK="$RUNNER_TEMP/candidate/app-release.apk"
           APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
+          CERT_SHA256="$(cat "$RUNNER_TEMP/apk-cert-sha256.txt")"
+          [[ "$CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]
           VERSION_NAME="$(grep -m1 "versionName" app/build.gradle.kts | cut -d '"' -f2)"
           VERSION_CODE="$(grep -m1 "versionCode" app/build.gradle.kts | sed -E 's/.*= ([0-9]+).*/\1/')"
           NOTES_SOURCE="docs/releases/v${VERSION_NAME}.md"
@@ -413,6 +415,7 @@ jobs:
           Version: ${VERSION_NAME} (${VERSION_CODE})
           Signed APK: Postilla-${RELEASE_TAG}.apk
           SHA-256: ${APK_SHA256}
+          Signing certificate / Certificato di firma SHA-256: ${CERT_SHA256}
           EOF
           args=()
           [[ "$IS_PRERELEASE" == "true" ]] && args+=(--prerelease)
