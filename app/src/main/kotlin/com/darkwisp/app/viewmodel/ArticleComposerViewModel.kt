@@ -30,6 +30,8 @@ import kotlinx.coroutines.CancellationException
 
 class ArticleComposerViewModel(app: Application) : AndroidViewModel(app) {
     private val keyRepo = KeyRepository(app)
+    private val localDrafts = com.darkwisp.app.repo.LocalDraftRepository(app)
+    private var draftJob: kotlinx.coroutines.Job? = null
     private val blossomRepository = BlossomRepository(app, keyRepo.getPubkeyHex())
 
     private val _title = MutableStateFlow("")
@@ -288,37 +290,29 @@ class ArticleComposerViewModel(app: Application) : AndroidViewModel(app) {
             includeClientTag = includeClientTag
         ) + _articleMediaTags.value
 
-    fun saveDraft(relayPool: RelayPool, signer: NostrSigner?, includeClientTag: Boolean = true) {
-        if (signer == null || _published.value || !dirty) return
-        if (_title.value.isBlank() && _body.value.isBlank() && _summary.value.isBlank()) return
+    fun saveDraft(relayPool: RelayPool, signer: NostrSigner?, includeClientTag: Boolean = true, onSaved: (() -> Unit)? = null) {
+        if (draftJob?.isActive == true) return
+        if (signer == null || _published.value || !dirty || (_title.value.isBlank() && _body.value.isBlank() && _summary.value.isBlank())) { onSaved?.invoke(); return }
         val draftId = currentDraftId ?: UUID.randomUUID().toString().also { currentDraftId = it }
         val tags = draftTags(includeClientTag)
         val bodyText = _body.value
-        viewModelScope.launch(Dispatchers.IO) {
+        draftJob = viewModelScope.launch {
             try {
-                val innerJson = Nip37.serializeDraftContent(
-                    pubkeyHex = signer.pubkeyHex,
-                    innerKind = Nip23.KIND_LONG_FORM,
-                    content = bodyText,
-                    tags = tags
-                )
-                val encrypted = signer.nip44Encrypt(innerJson, signer.pubkeyHex)
-                val wrapper = signer.signEvent(
-                    kind = Nip37.KIND_DRAFT,
-                    content = encrypted,
-                    tags = Nip37.buildDraftTags(draftId, Nip23.KIND_LONG_FORM)
-                )
-                val targets = relayPool.getWriteRelayUrls().toSet()
-                if (targets.isNotEmpty()) {
-                    val outcome = relayPool.publishWithConfirmation(wrapper.id, showProgress = false, targets = targets) {
-                        relayPool.sendToWriteRelays(ClientMessage.event(wrapper))
-                    }
-                    // Do not mark an unconfirmed write clean, or discard subsequent edits.
-                    if (outcome.confirmed && _body.value == bodyText && draftTags(includeClientTag) == tags &&
-                        currentDraftId == draftId) dirty = false
+                if (keyRepo.getPubkeyHex() != signer.pubkeyHex) return@launch
+                localDrafts.save(signer.pubkeyHex, Nip37.Draft(draftId, Nip23.KIND_LONG_FORM, bodyText,
+                    tags, System.currentTimeMillis() / 1000))
+                if (_body.value == bodyText && draftTags(includeClientTag) == tags &&
+                    currentDraftId == draftId && keyRepo.getPubkeyHex() == signer.pubkeyHex) {
+                    dirty = false
+                    onSaved?.invoke()
                 }
+                viewModelScope.launch {
+                    localDrafts.sync(signer.pubkeyHex, signer, relayPool) { keyRepo.getPubkeyHex() == signer.pubkeyHex }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
-                // Keep the article in the editor; a later save attempt can retry.
+                _error.value = getApplication<Application>().getString(R.string.error_draft_save_local)
             }
         }
     }
@@ -388,21 +382,12 @@ class ArticleComposerViewModel(app: Application) : AndroidViewModel(app) {
         val dTag = currentDraftId ?: return
         currentDraftId = null
         try {
-            val deletion = signer.signEvent(
-                kind = Nip09.KIND_DELETION,
-                content = "",
-                tags = Nip09.buildAddressableDeletionTags(Nip37.KIND_DRAFT, signer.pubkeyHex, dTag)
-            )
-            relayPool.sendToWriteRelays(ClientMessage.event(deletion))
-            val encrypted = signer.nip44Encrypt("", signer.pubkeyHex)
-            val replacement = signer.signEvent(
-                kind = Nip37.KIND_DRAFT,
-                content = encrypted,
-                tags = Nip37.buildDraftTags(dTag, Nip23.KIND_LONG_FORM)
-            )
-            relayPool.sendToWriteRelays(ClientMessage.event(replacement))
+            localDrafts.delete(signer.pubkeyHex, dTag, Nip23.KIND_LONG_FORM)
+            localDrafts.sync(signer.pubkeyHex, signer, relayPool) { keyRepo.getPubkeyHex() == signer.pubkeyHex }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
-            // Deletion is best effort after the article has been confirmed.
+            // Public event was already confirmed; no second public EVENT is sent.
         }
     }
 }

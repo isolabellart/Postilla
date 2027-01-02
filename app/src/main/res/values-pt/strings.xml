@@ -1611,4 +1611,7 @@
     <string name="drawer_wishlist_short">Desejos</string>
     <string name="zap_check_before_retry">Pagamento por confirmar. Verifique a carteira antes de tentar novamente.</string>
     <string name="story_reaction_unconfirmed">Nenhum relé confirmou a reação.</string>
+    <string name="error_draft_save_local">Não foi possível guardar o rascunho neste dispositivo. Tente guardar novamente.</string>
+    <string name="error_schedule_window">Agende entre 1 minuto e 90 dias a partir de agora.</string>
+    <string name="error_scheduler_unconfirmed">O relay de agendamento não confirmou a operação.</string>
 </resources>

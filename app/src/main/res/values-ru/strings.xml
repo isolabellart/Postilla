@@ -1570,4 +1570,7 @@
     <string name="drawer_wishlist_short">Желания</string>
     <string name="zap_check_before_retry">Платёж не подтверждён. Проверьте кошелёк перед повторной попыткой.</string>
     <string name="story_reaction_unconfirmed">Ни один ретранслятор не подтвердил реакцию.</string>
+    <string name="error_draft_save_local">Не удалось сохранить черновик на устройстве. Повторите сохранение.</string>
+    <string name="error_schedule_window">Запланируйте публикацию на срок от 1 минуты до 90 дней.</string>
+    <string name="error_scheduler_unconfirmed">Ретранслятор планирования не подтвердил операцию.</string>
 </resources>

@@ -1865,7 +1865,13 @@ fun WispNavHost(
                 replyTo = replyTarget,
                 quoteTo = quoteTarget,
                 initialContent = initialComposeContent,
-                onBack = { navController.popBackStack() },
+                onBack = {
+                    if (routeComposeViewModel.content.value.text.isBlank() || activeSigner == null) navController.popBackStack()
+                    else routeComposeViewModel.saveDraft(feedViewModel.relayPool, replyTarget, activeSigner) {
+                        draftConfirmed = true
+                        if (navController.currentBackStackEntry == backStackEntry) navController.popBackStack()
+                    }
+                },
                 onSaveDraft = {
                     routeComposeViewModel.saveDraft(feedViewModel.relayPool, replyTarget, activeSigner) {
                         draftConfirmed = true
@@ -1917,8 +1923,7 @@ fun WispNavHost(
                         feedViewModel.relayPool,
                         activeSigner,
                         feedViewModel.interfacePrefs.isClientTagEnabled()
-                    )
-                    navController.popBackStack()
+                    ) { navController.popBackStack() }
                 },
                 onPublished = { event ->
                     navController.popBackStack()

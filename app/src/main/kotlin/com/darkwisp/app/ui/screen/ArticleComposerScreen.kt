@@ -169,7 +169,6 @@ fun ArticleComposerScreen(
             ) {
                 OutlinedButton(
                     onClick = {
-                        viewModel.saveDraft(relayPool, signer, includeClientTag)
                         onBack()
                     },
                     enabled = !publishing,

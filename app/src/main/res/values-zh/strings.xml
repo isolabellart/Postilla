@@ -1610,4 +1610,7 @@
     <string name="drawer_wishlist_short">心愿单</string>
     <string name="zap_check_before_retry">付款尚未确认。请在重试前检查钱包。</string>
     <string name="story_reaction_unconfirmed">没有中继确认该回应。</string>
+    <string name="error_draft_save_local">无法在此设备上保存草稿。请重试保存。</string>
+    <string name="error_schedule_window">请安排在当前时间起1分钟至90天内发布。</string>
+    <string name="error_scheduler_unconfirmed">定时发布中继未确认操作。</string>
 </resources>

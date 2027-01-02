@@ -1663,4 +1663,7 @@
     <string name="drawer_wishlist_short">Envies</string>
     <string name="zap_check_before_retry">Paiement non confirmé. Vérifiez votre portefeuille avant de réessayer.</string>
     <string name="story_reaction_unconfirmed">Aucun relais n’a confirmé la réaction.</string>
+    <string name="error_draft_save_local">Impossible de sauvegarder le brouillon sur cet appareil. Réessayez.</string>
+    <string name="error_schedule_window">Programmez entre 1 minute et 90 jours à partir de maintenant.</string>
+    <string name="error_scheduler_unconfirmed">Le relais de planification n’a pas confirmé l’opération.</string>
 </resources>

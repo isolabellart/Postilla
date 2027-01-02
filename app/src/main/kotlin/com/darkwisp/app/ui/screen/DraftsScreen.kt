@@ -73,6 +73,7 @@ fun DraftsScreen(
     val drafts by viewModel.drafts.collectAsState()
     val scheduledPosts by viewModel.scheduledPosts.collectAsState()
     val scheduledLoading by viewModel.scheduledLoading.collectAsState()
+    val scheduledError by viewModel.scheduledError.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(initialTab) }
 
@@ -122,6 +123,7 @@ fun DraftsScreen(
                 1 -> ScheduledTab(
                     posts = scheduledPosts,
                     loading = scheduledLoading,
+                    error = scheduledError,
                     userProfile = userProfile,
                     onDelete = onDeleteScheduled
                 )
@@ -161,6 +163,7 @@ private fun DraftsTab(
 private fun ScheduledTab(
     posts: List<NostrEvent>,
     loading: Boolean,
+    error: Int?,
     userProfile: ProfileData?,
     onDelete: (String) -> Unit
 ) {
@@ -173,11 +176,12 @@ private fun ScheduledTab(
         posts.isEmpty() -> {
             EmptyState(
                 icon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.studio01_i033), contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)) },
-                message = stringResource(R.string.no_scheduled_posts)
+                message = stringResource(error ?: R.string.no_scheduled_posts)
             )
         }
         else -> {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
+                if (error != null) item { Text(stringResource(error), modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
                 items(items = posts, key = { it.id }) { post ->
                     ScheduledPostItem(
                         post = post,
@@ -392,13 +396,9 @@ private fun EmptyState(
     }
 }
 
-private val draftTimestampFormat = SimpleDateFormat("MMM d, h:mm a", Locale.US)
-private val scheduledSameDayFormat = SimpleDateFormat("h:mm a", Locale.US)
-private val scheduledDateFormat = SimpleDateFormat("MMM d, h:mm a", Locale.US)
-
 private fun formatDraftTimestamp(epoch: Long): String {
     if (epoch == 0L) return ""
-    return draftTimestampFormat.format(Date(epoch * 1000))
+    return java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT, Locale.getDefault()).format(Date(epoch * 1000))
 }
 
 private fun formatScheduledTime(epoch: Long): String {
@@ -408,8 +408,8 @@ private fun formatScheduledTime(epoch: Long): String {
     val targetCal = java.util.Calendar.getInstance().apply { time = date }
     return if (todayCal.get(java.util.Calendar.DAY_OF_YEAR) == targetCal.get(java.util.Calendar.DAY_OF_YEAR) &&
                todayCal.get(java.util.Calendar.YEAR) == targetCal.get(java.util.Calendar.YEAR)) {
-        scheduledSameDayFormat.format(date)
+        java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, Locale.getDefault()).format(date)
     } else {
-        scheduledDateFormat.format(date)
+        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT, Locale.getDefault()).format(date)
     }
 }
